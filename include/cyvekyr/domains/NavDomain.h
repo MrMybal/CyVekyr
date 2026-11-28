@@ -1,0 +1,204 @@
+#pragma once
+
+// INavDomain: the common contract implemented by the three first-class locomotion domains
+// (GroundNavMesh, SurfaceNavGraph, VolumetricSvo). HPA*, FastEstimate, the AnytimePathfinder,
+// flow fields, NavMemory and the TileStreamer are written once against this interface.
+//
+// Two graph levels:
+//  - Macro graph: one node per connected island of a built tile (any resolution level), plus one
+//    optimistic "unknown" node per unbuilt tile inside the world bounds.
+//  - Fine graph: polygons (Ground), faces (Surface) or free leaves (Volumetric3D) of built tiles.
+// Obstacles are never filtered inside a domain graph: edges/nodes carry obstacle ids and the
+// caller's INavQueryFilter (truth or an agent's KnowledgeView) decides.
+
+#include "cyvekyr/core/Types.h"
+#include "cyvekyr/debug/DebugDraw.h"
+
+#include <memory>
+#include <vector>
+
+namespace cyvekyr {
+
+class DynamicObstacleSet;
+
+/// Per-query obstacle / knowledge filter. nullptr => truth (DynamicObstacleSet state).
+class INavQueryFilter {
+public:
+    virtual ~INavQueryFilter() = default;
+    [[nodiscard]] virtual bool obstacleBlocks(ObstacleId id) const = 0;
+};
+
+/// What an agent (or a request) believes about the world. Implemented by memory/KnowledgeView;
+/// consumed by HPA*, FastEstimate, the AnytimePathfinder and flow fields. nullptr => omniscient.
+class INavKnowledgeView : public INavQueryFilter {
+public:
+    /// Sees 100% of geometry and obstacles (truth).
+    [[nodiscard]] virtual bool isOmniscient() const = 0;
+    /// Knows the static map everywhere (KnownMap_DynamicFog / Omniscient).
+    [[nodiscard]] virtual bool knowsStaticMap() const = 0;
+    /// Exploration state of one memory cell of a domain.
+    [[nodiscard]] virtual bool isCellKnown(LocomotionDomain domain, const MemoryCellKey& cell) const = 0;
+    /// Number of explored memory cells of a level-0 tile.
+    [[nodiscard]] virtual u32 knownCellCount(LocomotionDomain domain, const TileKey& tile) const = 0;
+    /// Cost multiplier applied in unknown territory (optimistic freespace assumption).
+    [[nodiscard]] virtual float unknownCostMultiplier() const = 0;
+    /// Learned danger / cost multiplier of a memory cell (1 = neutral).
+    [[nodiscard]] virtual float cellCostMultiplier(LocomotionDomain domain, const MemoryCellKey& cell) const = 0;
+    /// Bumped whenever any underlying memory layer changes.
+    [[nodiscard]] virtual u64 revision() const = 0;
+};
+
+enum NavWaypointFlags : u32 {
+    Waypoint_None = 0u,
+    Waypoint_OffMeshLink = 1u << 0,  ///< Segment starting here follows an off-mesh link.
+    Waypoint_Unknown = 1u << 1,      ///< In territory unknown to the agent (optimistic).
+    Waypoint_Macro = 1u << 2,        ///< Coarse macro waypoint (not refined yet).
+    Waypoint_Goal = 1u << 3,
+};
+
+/// Waypoint returned to agents. `normal` lets Surface agents align feet/wheels on walls and
+/// ceilings; `tangentForward` is the travel direction projected in the tangent plane.
+struct NavWaypoint {
+    WorldPos position{};
+    double3 normal{0.0, 1.0, 0.0};
+    double3 tangentForward{0.0, 0.0, 1.0};
+    FineNodeRef node{};
+    u32 flags = Waypoint_None;
+    ObstacleId obstacle = kNoObstacle;
+};
+
+struct NavLocation {
+    FineNodeRef node{};
+    WorldPos position{}; ///< Projected on the navigable representation.
+    double3 normal{0.0, 1.0, 0.0};
+    [[nodiscard]] bool valid() const { return node.valid(); }
+};
+
+enum MacroEdgeFlags : u8 {
+    MacroEdge_None = 0,
+    MacroEdge_Estimated = 1 << 0, ///< Involves an unbuilt / coarse tile (optimistic).
+    MacroEdge_OffMesh = 1 << 1,
+};
+
+struct MacroEdge {
+    MacroNodeId to{};
+    float cost = 0.0f;
+    u8 flags = MacroEdge_None;
+    ObstacleId obstacle = kNoObstacle;
+};
+
+struct MacroNodeInfo {
+    WorldPos position{};
+    bool exists = false;
+    bool built = false; ///< false => optimistic unknown node.
+    u8 level = 0;
+    ObstacleId obstacle = kNoObstacle;
+};
+
+enum FineEdgeFlags : u8 { FineEdge_None = 0, FineEdge_OffMesh = 1 << 0, FineEdge_CrossTile = 1 << 1 };
+
+struct FineEdge {
+    FineNodeRef to{};
+    float cost = 0.0f;
+    ObstacleId obstacle = kNoObstacle; ///< Obstacle tagging the destination node.
+    u8 flags = FineEdge_None;
+};
+
+struct NavRaycastHit {
+    bool blocked = false;
+    bool unknown = false;      ///< Ray entered an unbuilt tile before ending (no verdict past it).
+    double fraction = 1.0;     ///< Clear fraction of the segment.
+    ObstacleId obstacle = kNoObstacle;
+    u32 steps = 0;
+};
+
+/// Opaque result of a background tile build (domain specific payload).
+class TileBuildData {
+public:
+    virtual ~TileBuildData() = default;
+    TileKey key{};
+    double buildMs = 0.0;
+};
+
+class INavDomain {
+public:
+    virtual ~INavDomain() = default;
+
+    [[nodiscard]] virtual LocomotionDomain kind() const noexcept = 0;
+
+    // ---- Tiling -------------------------------------------------------------------------------
+    [[nodiscard]] virtual TileKey tileAt(const WorldPos& p, u8 level = 0) const = 0;
+    [[nodiscard]] virtual Aabb3d tileBounds(const TileKey& key) const = 0;
+    [[nodiscard]] virtual bool tileInWorld(const TileKey& key) const = 0;
+    /// Same-level neighbouring tiles (4 for Ground, 6 for SVO, 26 for Surface chunks).
+    virtual void neighborTiles(const TileKey& key, std::vector<TileKey>& out) const = 0;
+    [[nodiscard]] virtual double tileSize(u8 level) const = 0;
+    [[nodiscard]] virtual u8 maxLevel() const = 0;
+    /// True for 2.5D tilings (Ground): invokers then sample the tangent plane only.
+    [[nodiscard]] virtual bool planarTiling() const { return false; }
+    [[nodiscard]] virtual double3 upAt(const WorldPos&) const { return {0.0, 1.0, 0.0}; }
+
+    [[nodiscard]] virtual bool isTileBuilt(const TileKey& key) const = 0;
+    /// Finest built level at this place (key.level ignored), 0xFF if none.
+    [[nodiscard]] virtual u8 bestBuiltLevel(const TileKey& key) const = 0;
+    [[nodiscard]] virtual std::size_t builtTileCount() const = 0;
+    virtual void builtTiles(std::vector<TileKey>& out) const = 0;
+    /// Bumped on every commit / evict / cut.
+    [[nodiscard]] virtual u64 revision() const = 0;
+
+    // ---- Streaming (buildTile is thread-safe and pure; commit/evict on the owning thread) -----
+    [[nodiscard]] virtual std::unique_ptr<TileBuildData> buildTile(const TileKey& key) const = 0;
+    virtual void commitTile(std::unique_ptr<TileBuildData> data) = 0;
+    virtual void evictTile(const TileKey& key) = 0;
+    /// Synchronous build + commit (tools / tests).
+    bool buildTileNow(const TileKey& key);
+    /// Synchronously builds every tile at `level` overlapping `region`. Returns tiles built.
+    u32 buildTilesInRegion(const Aabb3d& region, u8 level = 0);
+    /// Re-cuts tiles touched by obstacle geometry changes. Returns tiles re-cut.
+    virtual u32 syncObstacles() { return 0; }
+
+    // ---- Fine graph ---------------------------------------------------------------------------
+    [[nodiscard]] virtual bool locate(const WorldPos& p, double maxDistance, NavLocation& out) const = 0;
+    virtual void fineNeighbors(const FineNodeRef& node, std::vector<FineEdge>& out) const = 0;
+    [[nodiscard]] virtual WorldPos fineNodePosition(const FineNodeRef& node) const = 0;
+    [[nodiscard]] virtual double3 fineNodeNormal(const FineNodeRef& node) const = 0;
+    [[nodiscard]] virtual ObstacleId fineNodeObstacle(const FineNodeRef& node) const = 0;
+    virtual void fineNodesInBox(const Aabb3d& box, u8 level, std::vector<FineNodeRef>& out) const = 0;
+    /// Converts a fine corridor into waypoints (funnel / edge relaxation / LOS pruning).
+    virtual void smoothPath(const std::vector<FineNodeRef>& corridor, const WorldPos& start, const WorldPos& goal,
+                            std::vector<NavWaypoint>& out) const = 0;
+    /// Any-angle search support (Lazy Theta*).
+    [[nodiscard]] virtual bool supportsAnyAngle() const { return false; }
+    [[nodiscard]] virtual bool lineOfSight(const WorldPos& a, const WorldPos& b, const INavQueryFilter* filter) const;
+    /// Walkability / clearance ray on the resident representation (bounded by maxSteps).
+    [[nodiscard]] virtual NavRaycastHit raycast(const WorldPos& a, const WorldPos& b, const INavQueryFilter* filter,
+                                                u32 maxSteps) const = 0;
+
+    // ---- Macro graph (HPA*) -------------------------------------------------------------------
+    /// Macro node at `p`: island of the finest built level, or the tile's unknown node.
+    [[nodiscard]] virtual bool locateMacro(const WorldPos& p, MacroNodeId& out) const = 0;
+    [[nodiscard]] virtual MacroNodeId macroNodeOf(const FineNodeRef& node) const = 0;
+    virtual void macroNeighbors(const MacroNodeId& node, std::vector<MacroEdge>& out) const = 0;
+    [[nodiscard]] virtual MacroNodeInfo macroNodeInfo(const MacroNodeId& node) const = 0;
+    /// Number of islands at the finest built level of this place (0 if unbuilt).
+    [[nodiscard]] virtual u32 macroIslandCount(const TileKey& key) const = 0;
+    /// True if `island` of the built tile may connect to `neighbor` when that neighbour is
+    /// unbuilt or built at a different level (border contact).
+    [[nodiscard]] virtual bool islandTouches(const TileKey& key, u32 island, const TileKey& neighbor) const = 0;
+
+    // ---- Memory / exploration cells -----------------------------------------------------------
+    [[nodiscard]] virtual u32 memoryCellsPerTile() const = 0;
+    [[nodiscard]] virtual MemoryCellKey memoryCellAt(const WorldPos& p) const = 0;
+    [[nodiscard]] virtual Aabb3d memoryCellBounds(const MemoryCellKey& cell) const = 0;
+    [[nodiscard]] virtual WorldPos memoryCellCenter(const MemoryCellKey& cell, const WorldPos& hint) const = 0;
+    virtual void memoryCellNeighbors(const MemoryCellKey& cell, std::vector<MemoryCellKey>& out) const = 0;
+
+    // ---- Obstacles / debug --------------------------------------------------------------------
+    [[nodiscard]] virtual const DynamicObstacleSet* obstacles() const = 0;
+    virtual void debugDraw(IDebugDraw& draw, u32 flags) const = 0;
+
+    /// Blocking decision helper: filter if any, else truth.
+    [[nodiscard]] bool obstacleBlocks(ObstacleId id, const INavQueryFilter* filter) const;
+};
+
+} // namespace cyvekyr

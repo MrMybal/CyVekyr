@@ -1,0 +1,25 @@
+---
+id: license
+title: Licence et composants
+description: Conditions MIT et périmètre distinct des dépendances documentaires.
+section: Manuel
+parent: overview
+order: 9
+sourceRevision: 1
+---
+
+## CyVekyr {#cyvekyr}
+
+CyVekyr est sous licence MIT. Copyright © 2026 MrMybal CyberAlien. Conservez le texte fourni avec sources et paquets installés. Le cœur utilise bibliothèque standard et threads système ; le pont Cyprisme optionnel utilise son runtime MIT installé séparément.
+
+## Documentation {#documentation}
+
+Ce manuel utilise CyDoc **0.2.0**, sous MIT, indépendamment de la version **0.1.0** de CyVekyr. La génération emploie marked pour Markdown, Prism pour la coloration et esbuild pour l’assemblage. Leurs notices complètes sont distribuées dans `DocData/notices/`.
+
+Ces outils ne sont pas des dépendances du runtime C++. Aucun module média optionnel ni Three.js n’est inclus.
+
+## Distribution {#distribution}
+
+Distribuez tout `Documentation/`, avec scripts, styles et notices. CMake l’installe sous `share/CyVekyr/`. Conservez les notices supplémentaires des paquets optionnels distribués.
+
+Utilisez le [dépôt](https://github.com/MrMybal/CyVekyr) pour les sources et le [suivi des problèmes](https://github.com/MrMybal/CyVekyr/issues) pour les signalements.

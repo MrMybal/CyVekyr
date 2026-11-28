@@ -1,0 +1,465 @@
+// Mass-crowd simulator (see CrowdSimulator.h).
+#include "cyvekyr/crowd/CrowdSimulator.h"
+
+#include "cyvekyr/core/Hash.h"
+#include "cyvekyr/domains/GroundNavMesh.h"
+#include "cyvekyr/domains/SurfaceNavGraph.h"
+#include "cyvekyr/domains/VolumetricSvo.h"
+#include "simd/SimdKernels.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <vector>
+
+namespace cyvekyr {
+
+namespace {
+
+struct Scratch {
+    AlignedArray<float> buf[13];
+    OrcaLine lines[kMaxOrcaNeighbors];
+    OrcaLine projLines[kMaxOrcaNeighbors];
+    OrcaPlane planes[kMaxOrcaNeighbors];
+    OrcaPlane projPlanes[kMaxOrcaNeighbors];
+    u32 nIdx[kMaxOrcaNeighbors];
+    float nDist[kMaxOrcaNeighbors];
+    Scratch() {
+        for (auto& b : buf) {
+            b.reserve(simd::padCount(kMaxOrcaNeighbors));
+            (void)b.resize(simd::padCount(kMaxOrcaNeighbors));
+        }
+    }
+};
+
+inline void tangentBasis(const Vec3& up, Vec3& e1, Vec3& e2) {
+    const Vec3 ref = std::fabs(up.x) < 0.9f ? Vec3{1.0f, 0.0f, 0.0f} : Vec3{0.0f, 0.0f, 1.0f};
+    e1 = normalizeOr(cross(up, ref), Vec3{0.0f, 0.0f, 1.0f});
+    e2 = cross(up, e1);
+}
+
+} // namespace
+
+struct CrowdSimulator::Impl {
+    CrowdConfig cfg;
+    IJobSystem* jobs = nullptr;
+    SimdLevel simd = SimdLevel::Scalar;
+    const GroundNavMesh* ground = nullptr;
+    const SurfaceNavGraph* surface = nullptr;
+    const VolumetricSvo* svo = nullptr;
+    FlowFieldManager* flows = nullptr;
+    AgentStorage a;
+    SpatialGrid grid;
+    std::vector<std::unique_ptr<Scratch>> scratch;
+    WorldPos viewers[16];
+    u32 viewerCount = 0;
+    CrowdStats stats;
+    u32 frame = 0;
+
+    [[nodiscard]] WorldPos world(u32 i) const {
+        return cfg.origin + double3{a.px[i], a.py[i], a.pz[i]};
+    }
+    void setLocal(u32 i, const WorldPos& w) {
+        const double3 l = w - cfg.origin;
+        a.px[i] = static_cast<float>(l.x);
+        a.py[i] = static_cast<float>(l.y);
+        a.pz[i] = static_cast<float>(l.z);
+    }
+
+    /// K nearest neighbours of the same domain (canonical order: distance, then index).
+    u32 gatherNeighbors(u32 i, Scratch& s) const {
+        const u32 K = std::min(cfg.maxNeighbors, kMaxOrcaNeighbors);
+        const float r2 = cfg.neighborRadius * cfg.neighborRadius;
+        const float inv = grid.invCellSize();
+        const i32 cx = SpatialGrid::cellCoord(a.px[i], inv), cy = SpatialGrid::cellCoord(a.py[i], inv),
+                  cz = SpatialGrid::cellCoord(a.pz[i], inv);
+        u32 visited[27];
+        u32 nv = 0, n = 0;
+        const u8 dom = a.domain[i];
+        for (i32 dz = -1; dz <= 1; ++dz) {
+            for (i32 dy = -1; dy <= 1; ++dy) {
+                for (i32 dx = -1; dx <= 1; ++dx) {
+                    const u32 b = grid.bucket(cx + dx, cy + dy, cz + dz);
+                    bool seen = false;
+                    for (u32 k = 0; k < nv; ++k) seen = seen || visited[k] == b;
+                    if (seen) continue;
+                    visited[nv++] = b;
+                    for (u32 slot = grid.cellBegin(b); slot < grid.cellEnd(b); ++slot) {
+                        const u32 j = grid.sortedAgent(slot);
+                        if (j == i || a.domain[j] != dom) continue;
+                        const float ddx = a.px[j] - a.px[i], ddy = a.py[j] - a.py[i], ddz = a.pz[j] - a.pz[i];
+                        const float d2 = (ddx * ddx + ddy * ddy) + ddz * ddz;
+                        if (d2 >= r2) continue;
+                        // Insertion into the sorted K-best list.
+                        u32 pos = n;
+                        while (pos > 0 && (s.nDist[pos - 1] > d2 || (s.nDist[pos - 1] == d2 && s.nIdx[pos - 1] > j))) --pos;
+                        if (pos >= K) continue;
+                        const u32 last = std::min(n, K - 1);
+                        for (u32 q = last; q > pos; --q) {
+                            s.nDist[q] = s.nDist[q - 1];
+                            s.nIdx[q] = s.nIdx[q - 1];
+                        }
+                        s.nDist[pos] = d2;
+                        s.nIdx[pos] = j;
+                        if (n < K) ++n;
+                    }
+                }
+            }
+        }
+        return n;
+    }
+
+    void computeVelocity(u32 i, float dt, Scratch& s) {
+        if (!a.active(i)) return;
+        a.nvx[i] = a.vx[i];
+        a.nvy[i] = a.vy[i];
+        a.nvz[i] = a.vz[i];
+        // Analytical LOD: pure pos += v * dt; the field direction is refreshed 1 frame in 8.
+        if (a.lod[i] == static_cast<u8>(AgentLodLevel::Lod3_Analytical) && ((frame + i) & 7u) != 0) return;
+        const WorldPos pw = world(i);
+        double3 dir{};
+        double remaining = 0.0;
+        const FlowField* f = (flows && a.flowField[i] != kNoFlowField) ? flows->get(a.flowField[i]) : nullptr;
+        if (f) {
+            bool missing = false;
+            f->direction(pw, a.node[i], dir, missing);
+            if (missing && a.node[i].valid()) flows->requestTile(a.flowField[i], a.node[i].tile);
+            remaining = distance(pw, f->goal());
+        } else {
+            const WorldPos t = cfg.origin + double3{a.tx[i], a.ty[i], a.tz[i]};
+            dir = normalizeOr(t - pw, double3{});
+            remaining = distance(pw, t);
+        }
+        const Vec3 up{a.ux[i], a.uy[i], a.uz[i]};
+        Vec3 d = toFloat(dir);
+        const LocomotionDomain dom = static_cast<LocomotionDomain>(a.domain[i]);
+        if (dom != LocomotionDomain::Volumetric3D) d = normalizeOr(d - up * dot(d, up), Vec3{});
+        float speed = a.maxSpeed[i];
+        if (remaining < cfg.arriveRadius) {
+            speed = 0.0f;
+            a.flags[i] |= AgentFlag_ReachedGoal;
+        } else if (remaining < cfg.arriveRadius * 4.0) {
+            speed *= static_cast<float>(remaining / (cfg.arriveRadius * 4.0));
+        }
+        const Vec3 pref = d * speed;
+        const AgentLodLevel lod = static_cast<AgentLodLevel>(a.lod[i]);
+        if (lod == AgentLodLevel::Lod3_Analytical) {
+            a.nvx[i] = pref.x;
+            a.nvy[i] = pref.y;
+            a.nvz[i] = pref.z;
+            return;
+        }
+        if (!lodDue(lod, i, frame, cfg.lod)) return;
+        const u32 n = gatherNeighbors(i, s);
+        Vec3 nv = pref;
+        if (lod == AgentLodLevel::Lod2_Far) {
+            // Simplified separation (no linear program).
+            Vec3 push{};
+            for (u32 k = 0; k < std::min(n, 4u); ++k) {
+                const u32 j = s.nIdx[k];
+                const Vec3 rel{a.px[i] - a.px[j], a.py[i] - a.py[j], a.pz[i] - a.pz[j]};
+                const float dist = std::sqrt(s.nDist[k]);
+                const float overlap = a.radius[i] + a.radius[j] + 0.2f - dist;
+                if (overlap > 0.0f && dist > 1e-6f) push += rel * (2.0f * overlap / dist);
+            }
+            if (dom != LocomotionDomain::Volumetric3D) push = push - up * dot(push, up);
+            nv = pref + push;
+            const float l = length(nv);
+            if (l > a.maxSpeed[i]) nv = nv * (a.maxSpeed[i] / l);
+        } else if (n > 0) {
+            OrcaNeighborBatch b;
+            b.relPosX = s.buf[0].data();
+            b.relPosY = s.buf[1].data();
+            b.relPosZ = s.buf[2].data();
+            b.relVelX = s.buf[3].data();
+            b.relVelY = s.buf[4].data();
+            b.relVelZ = s.buf[5].data();
+            b.combinedRadius = s.buf[6].data();
+            for (int k = 0; k < 6; ++k) b.outA[k] = s.buf[7 + k].data();
+            b.count = n;
+            const Vec3 vi{a.vx[i], a.vy[i], a.vz[i]};
+            const u32 padded = simd::padCount(n);
+            if (dom == LocomotionDomain::Volumetric3D) {
+                for (u32 k = 0; k < padded; ++k) {
+                    if (k < n) {
+                        const u32 j = s.nIdx[k];
+                        b.relPosX[k] = a.px[j] - a.px[i];
+                        b.relPosY[k] = a.py[j] - a.py[i];
+                        b.relPosZ[k] = a.pz[j] - a.pz[i];
+                        b.relVelX[k] = vi.x - a.vx[j];
+                        b.relVelY[k] = vi.y - a.vy[j];
+                        b.relVelZ[k] = vi.z - a.vz[j];
+                        b.combinedRadius[k] = a.radius[i] + a.radius[j];
+                    } else {
+                        b.relPosX[k] = 1000.0f;
+                        b.relPosY[k] = b.relPosZ[k] = b.relVelX[k] = b.relVelY[k] = b.relVelZ[k] = 0.0f;
+                        b.combinedRadius[k] = 1.0f;
+                    }
+                }
+                buildOrcaPlanes(simd, b, vi, cfg.timeHorizon, dt, s.planes);
+                nv = solveOrca3D(s.planes, n, a.maxSpeed[i], pref, s.projPlanes);
+            } else {
+                Vec3 e1, e2;
+                tangentBasis(up, e1, e2);
+                for (u32 k = 0; k < padded; ++k) {
+                    if (k < n) {
+                        const u32 j = s.nIdx[k];
+                        const Vec3 rp{a.px[j] - a.px[i], a.py[j] - a.py[i], a.pz[j] - a.pz[i]};
+                        const Vec3 rv{vi.x - a.vx[j], vi.y - a.vy[j], vi.z - a.vz[j]};
+                        b.relPosX[k] = dot(rp, e1);
+                        b.relPosY[k] = dot(rp, e2);
+                        b.relVelX[k] = dot(rv, e1);
+                        b.relVelY[k] = dot(rv, e2);
+                        b.combinedRadius[k] = a.radius[i] + a.radius[j];
+                    } else {
+                        b.relPosX[k] = 1000.0f;
+                        b.relPosY[k] = b.relVelX[k] = b.relVelY[k] = 0.0f;
+                        b.combinedRadius[k] = 1.0f;
+                    }
+                }
+                const Vec2 v2{dot(vi, e1), dot(vi, e2)};
+                buildOrcaLines(simd, b, v2, cfg.timeHorizon, dt, s.lines);
+                const Vec2 r = solveOrca2D(s.lines, n, a.maxSpeed[i], Vec2{dot(pref, e1), dot(pref, e2)}, s.projLines);
+                nv = e1 * r.x + e2 * r.y;
+            }
+        }
+        a.nvx[i] = nv.x;
+        a.nvy[i] = nv.y;
+        a.nvz[i] = nv.z;
+    }
+
+    void integrate(u32 i, float dt) {
+        if (!a.active(i)) return;
+        const LocomotionDomain dom = static_cast<LocomotionDomain>(a.domain[i]);
+        const AgentLodLevel lod = static_cast<AgentLodLevel>(a.lod[i]);
+        const double3 v{a.nvx[i], a.nvy[i], a.nvz[i]};
+        const WorldPos from = world(i);
+        const WorldPos to = from + v * static_cast<double>(dt);
+        WorldPos result = to;
+        if (dom == LocomotionDomain::Ground && ground) {
+            if (lod == AgentLodLevel::Lod3_Analytical) {
+                // Analytical advance; periodic cheap re-snap keeps height and fine node fresh.
+                if (((frame + i) & 15u) == 0) {
+                    WorldPos snapped;
+                    FineNodeRef nd = a.node[i];
+                    if (ground->sampleSurface(to, 2.0, snapped, &nd)) {
+                        result = snapped;
+                        a.node[i] = nd;
+                    }
+                }
+            } else {
+                FineNodeRef nd = a.node[i];
+                ground->moveAlongSurface(from, to, nd, result);
+                a.node[i] = nd;
+            }
+        } else if (dom == LocomotionDomain::Volumetric3D && svo) {
+            bool unknown = false;
+            if (svo->isBlocked(to, &unknown)) result = from;
+            FineNodeRef nd;
+            if (svo->leafAt(result, nd)) a.node[i] = nd;
+        }
+        const double invDt = dt > 0.0f ? 1.0 / dt : 0.0;
+        const double3 actual = (result - from) * invDt;
+        setLocal(i, result);
+        a.vx[i] = static_cast<float>(actual.x);
+        a.vy[i] = static_cast<float>(actual.y);
+        a.vz[i] = static_cast<float>(actual.z);
+    }
+
+    void updateLod(u32 i) {
+        if (!a.active(i)) return;
+        if (viewerCount == 0) {
+            a.lod[i] = static_cast<u8>(AgentLodLevel::Lod0_Near);
+            return;
+        }
+        const WorldPos p = world(i);
+        double best = 1e300;
+        for (u32 k = 0; k < viewerCount; ++k) best = std::min(best, distance(p, viewers[k]));
+        a.lod[i] = static_cast<u8>(classifyLod(static_cast<float>(best), static_cast<AgentLodLevel>(a.lod[i]), cfg.lod));
+    }
+};
+
+CrowdSimulator::CrowdSimulator(const CrowdConfig& config, IJobSystem* jobs) : impl_(std::make_unique<Impl>()) {
+    impl_->cfg = config;
+    impl_->cfg.maxNeighbors = std::min(config.maxNeighbors, kMaxOrcaNeighbors);
+    impl_->a.reserve(config.capacity);
+    impl_->grid.reserve(std::max(1u, config.capacity));
+    setSimdLevel(config.simd);
+    setJobSystem(jobs);
+}
+
+CrowdSimulator::~CrowdSimulator() = default;
+
+void CrowdSimulator::setGround(const GroundNavMesh* g) noexcept { impl_->ground = g; }
+void CrowdSimulator::setSurface(const SurfaceNavGraph* s) noexcept { impl_->surface = s; }
+void CrowdSimulator::setVolumetric(const VolumetricSvo* s) noexcept { impl_->svo = s; }
+void CrowdSimulator::setFlowFields(FlowFieldManager* f) noexcept { impl_->flows = f; }
+void CrowdSimulator::setSimdLevel(SimdLevel level) noexcept { impl_->simd = resolveSimdLevel(level); }
+SimdLevel CrowdSimulator::simdLevel() const noexcept { return impl_->simd; }
+
+void CrowdSimulator::setJobSystem(IJobSystem* jobs) {
+    impl_->jobs = jobs ? jobs : &defaultSerialJobSystem();
+    impl_->scratch.clear();
+    for (u32 w = 0; w < impl_->jobs->workerCount(); ++w) impl_->scratch.push_back(std::make_unique<Scratch>());
+}
+
+AgentId CrowdSimulator::addAgent(const CrowdAgentDesc& d) {
+    AgentStorage& a = impl_->a;
+    u32 i;
+    if (a.freeList.size() > 0) {
+        i = a.freeList[a.freeList.size() - 1];
+        (void)a.freeList.resize(a.freeList.size() - 1);
+    } else {
+        if (a.count >= a.cap) return AgentId{};
+        i = a.count++;
+    }
+    impl_->setLocal(i, d.position);
+    const double3 tl = d.target - impl_->cfg.origin;
+    a.tx[i] = static_cast<float>(tl.x);
+    a.ty[i] = static_cast<float>(tl.y);
+    a.tz[i] = static_cast<float>(tl.z);
+    a.vx[i] = a.nvx[i] = static_cast<float>(d.velocity.x);
+    a.vy[i] = a.nvy[i] = static_cast<float>(d.velocity.y);
+    a.vz[i] = a.nvz[i] = static_cast<float>(d.velocity.z);
+    const Vec3 up = normalizeOr(toFloat(d.up), Vec3{0, 1, 0});
+    a.ux[i] = up.x;
+    a.uy[i] = up.y;
+    a.uz[i] = up.z;
+    a.radius[i] = d.radius;
+    a.maxSpeed[i] = d.maxSpeed;
+    a.domain[i] = static_cast<u8>(d.domain);
+    a.flowField[i] = d.flowField;
+    a.flags[i] = AgentFlag_Active;
+    a.lod[i] = static_cast<u8>(AgentLodLevel::Lod0_Near);
+    a.node[i] = FineNodeRef{};
+    if (d.domain == LocomotionDomain::Ground && impl_->ground) {
+        WorldPos snapped;
+        FineNodeRef nd;
+        if (impl_->ground->sampleSurface(d.position, 2.0, snapped, &nd)) {
+            impl_->setLocal(i, snapped);
+            a.node[i] = nd;
+        }
+    } else if (d.domain == LocomotionDomain::Volumetric3D && impl_->svo) {
+        FineNodeRef nd;
+        if (impl_->svo->leafAt(d.position, nd)) a.node[i] = nd;
+    }
+    impl_->updateLod(i);
+    return AgentId{i};
+}
+
+bool CrowdSimulator::removeAgent(AgentId id) {
+    AgentStorage& a = impl_->a;
+    if (!id.valid() || id.value >= a.count || !a.active(id.value)) return false;
+    a.flags[id.value] = 0;
+    const std::size_t n = a.freeList.size();
+    (void)a.freeList.resize(n + 1);
+    a.freeList[n] = id.value;
+    return true;
+}
+
+void CrowdSimulator::setAgentTarget(AgentId id, const WorldPos& t) {
+    if (!id.valid() || id.value >= impl_->a.count) return;
+    const double3 tl = t - impl_->cfg.origin;
+    impl_->a.tx[id.value] = static_cast<float>(tl.x);
+    impl_->a.ty[id.value] = static_cast<float>(tl.y);
+    impl_->a.tz[id.value] = static_cast<float>(tl.z);
+    impl_->a.flags[id.value] &= static_cast<u8>(~AgentFlag_ReachedGoal);
+}
+
+void CrowdSimulator::setAgentFlowField(AgentId id, FlowFieldId f) {
+    if (id.valid() && id.value < impl_->a.count) impl_->a.flowField[id.value] = f;
+}
+
+void CrowdSimulator::setViewers(const WorldPos* v, u32 count) {
+    impl_->viewerCount = std::min(count, 16u);
+    for (u32 i = 0; i < impl_->viewerCount; ++i) impl_->viewers[i] = v[i];
+}
+
+void CrowdSimulator::prepare() {
+    Impl& s = *impl_;
+    if (s.flows) {
+        s.flows->refreshStale();
+        s.flows->processRequests();
+    }
+    if (s.surface) {
+        for (u32 i = 0; i < s.a.count; ++i) {
+            if (!s.a.active(i) || s.a.domain[i] != static_cast<u8>(LocomotionDomain::Surface)) continue;
+            NavLocation loc;
+            if (s.surface->locate(s.world(i), 1.5, loc)) {
+                s.setLocal(i, loc.position);
+                s.a.node[i] = loc.node;
+                const Vec3 n = toFloat(loc.normal);
+                s.a.ux[i] = n.x;
+                s.a.uy[i] = n.y;
+                s.a.uz[i] = n.z;
+            }
+        }
+    }
+}
+
+void CrowdSimulator::updateCrowd(float dt) {
+    Impl& s = *impl_;
+    const auto t0 = std::chrono::steady_clock::now();
+    AgentStorage& a = s.a;
+    const u32 n = a.count;
+    IJobSystem& js = *s.jobs;
+    // Analytical agents never look for neighbours (and are not neighbours of anybody).
+    s.grid.build(a.px.data(), a.py.data(), a.pz.data(), n, s.cfg.neighborRadius, js, [&](u32 i) {
+        return a.active(i) && a.lod[i] != static_cast<u8>(AgentLodLevel::Lod3_Analytical);
+    });
+    js.parallelFor(n, s.cfg.grain, [&](u32 b, u32 e, u32 w) {
+        Scratch& sc = *s.scratch[w];
+        for (u32 i = b; i < e; ++i) s.computeVelocity(i, dt, sc);
+    });
+    js.parallelFor(n, s.cfg.grain, [&](u32 b, u32 e, u32) {
+        for (u32 i = b; i < e; ++i) s.integrate(i, dt);
+    });
+    if (s.cfg.lod.updatePeriod == 0 || s.frame % s.cfg.lod.updatePeriod == 0) {
+        js.parallelFor(n, s.cfg.grain, [&](u32 b, u32 e, u32) {
+            for (u32 i = b; i < e; ++i) s.updateLod(i);
+        });
+    }
+    ++s.frame;
+    // Stats (serial, cheap, allocation free).
+    CrowdStats& st = s.stats;
+    st.active = 0;
+    st.reached = 0;
+    for (u32& c : st.lodCount) c = 0;
+    for (u32 i = 0; i < n; ++i) {
+        if (!a.active(i)) continue;
+        ++st.active;
+        ++st.lodCount[a.lod[i] & 3u];
+        if (a.flags[i] & AgentFlag_ReachedGoal) ++st.reached;
+    }
+    st.frame = s.frame;
+    st.lastUpdateMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+
+u64 CrowdSimulator::stateHash64() const {
+    const AgentStorage& a = impl_->a;
+    StateHasher h;
+    h.add(a.count);
+    for (u32 i = 0; i < a.count; ++i) {
+        h.add(a.flags[i]);
+        if (!a.active(i)) continue;
+        h.addFloat(a.px[i]);
+        h.addFloat(a.py[i]);
+        h.addFloat(a.pz[i]);
+        h.addFloat(a.vx[i]);
+        h.addFloat(a.vy[i]);
+        h.addFloat(a.vz[i]);
+        h.add(a.lod[i]);
+    }
+    return h.value();
+}
+
+const AgentStorage& CrowdSimulator::agents() const noexcept { return impl_->a; }
+WorldPos CrowdSimulator::agentPosition(AgentId id) const { return impl_->world(id.value); }
+double3 CrowdSimulator::agentVelocity(AgentId id) const {
+    return {impl_->a.vx[id.value], impl_->a.vy[id.value], impl_->a.vz[id.value]};
+}
+AgentLodLevel CrowdSimulator::agentLod(AgentId id) const { return static_cast<AgentLodLevel>(impl_->a.lod[id.value]); }
+const CrowdStats& CrowdSimulator::stats() const noexcept { return impl_->stats; }
+const CrowdConfig& CrowdSimulator::config() const noexcept { return impl_->cfg; }
+
+} // namespace cyvekyr

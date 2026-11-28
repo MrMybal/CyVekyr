@@ -1,0 +1,405 @@
+// HPA* macro search, connectivity components, FastEstimate probe and the time-sliced PathQueue.
+#include "cyvekyr/pathfinding/FastEstimate.h"
+#include "cyvekyr/pathfinding/HpaGraph.h"
+#include "cyvekyr/pathfinding/PathQueue.h"
+
+#include "cyvekyr/domains/DynamicObstacle.h"
+#include "cyvekyr/geometry/GravityField.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace cyvekyr {
+
+// =============================================================================================
+// HpaGraph
+// =============================================================================================
+HpaGraph::HpaGraph(const INavDomain& domain) : domain_(domain) {}
+
+bool HpaGraph::tileKnown(const TileKey& tile, const INavKnowledgeView* view) const {
+    if (!view || view->knowsStaticMap()) return true;
+    return view->knownCellCount(domain_.kind(), tile.withLevel(0)) * 2 >= domain_.memoryCellsPerTile();
+}
+
+MacroNodeId HpaGraph::beliefNode(const MacroNodeId& node, const INavKnowledgeView* view) const {
+    if (node.isUnknown()) return MacroNodeId{node.tile.withLevel(0), kUnknownIsland};
+    if (!tileKnown(node.tile, view)) return MacroNodeId{node.tile.withLevel(0), kUnknownIsland};
+    return node;
+}
+
+namespace {
+struct Dsu {
+    std::vector<u32> p;
+    explicit Dsu(std::size_t n) : p(n) {
+        for (std::size_t i = 0; i < n; ++i) p[i] = static_cast<u32>(i);
+    }
+    u32 find(u32 x) {
+        while (p[x] != x) x = p[x] = p[p[x]];
+        return x;
+    }
+    void unite(u32 a, u32 b) {
+        a = find(a);
+        b = find(b);
+        if (a != b) p[std::max(a, b)] = std::min(a, b);
+    }
+};
+} // namespace
+
+bool HpaGraph::updateComponents() {
+    const DynamicObstacleSet* obs = domain_.obstacles();
+    const u64 stateRev = obs ? obs->stateRevision() : 0;
+    if (domainRevisionSeen_ == domain_.revision() && obstacleStateSeen_ == stateRev) return false;
+    domainRevisionSeen_ = domain_.revision();
+    obstacleStateSeen_ = stateRev;
+    compStatic_.clear();
+    compDynamic_.clear();
+    compBuilt_.clear();
+    std::vector<TileKey> tiles;
+    domain_.builtTiles(tiles);
+    std::vector<MacroNodeId> nodes;
+    for (const TileKey& k : tiles) {
+        if (domain_.bestBuiltLevel(k) != k.level) continue;
+        const u32 n = domain_.macroIslandCount(k);
+        for (u32 i = 0; i < n; ++i) nodes.push_back(MacroNodeId{k, i});
+    }
+    std::unordered_map<MacroNodeId, u32, MacroNodeIdHash> index;
+    index.reserve(nodes.size() * 2);
+    for (u32 i = 0; i < nodes.size(); ++i) index.emplace(nodes[i], i + 1); // 0 = virtual unknown
+    Dsu dsS(nodes.size() + 1), dsD(nodes.size() + 1), dsB(nodes.size() + 1);
+    std::vector<MacroEdge> edges;
+    for (u32 i = 0; i < nodes.size(); ++i) {
+        const MacroNodeInfo self = domain_.macroNodeInfo(nodes[i]);
+        const bool selfBlocks = domain_.obstacleBlocks(self.obstacle, nullptr);
+        edges.clear();
+        domain_.macroNeighbors(nodes[i], edges);
+        for (const MacroEdge& e : edges) {
+            u32 j = 0;
+            if (!e.to.isUnknown()) {
+                auto it = index.find(e.to);
+                if (it == index.end()) continue;
+                j = it->second;
+            }
+            dsS.unite(i + 1, j);
+            if (j != 0) dsB.unite(i + 1, j);
+            if (selfBlocks || domain_.obstacleBlocks(e.obstacle, nullptr)) continue;
+            if (j != 0 && domain_.obstacleBlocks(domain_.macroNodeInfo(e.to).obstacle, nullptr)) continue;
+            dsD.unite(i + 1, j);
+        }
+    }
+    for (u32 i = 0; i < nodes.size(); ++i) {
+        compStatic_.emplace(nodes[i], dsS.find(i + 1)); // root 0 == kUnknownComponent
+        compDynamic_.emplace(nodes[i], dsD.find(i + 1));
+        compBuilt_.emplace(nodes[i], dsB.find(i + 1));
+    }
+    ++compRevision_;
+    return true;
+}
+
+u32 HpaGraph::componentOf(const MacroNodeId& node, bool withObstacles) const {
+    if (node.isUnknown()) return kUnknownComponent;
+    const auto& m = withObstacles ? compDynamic_ : compStatic_;
+    auto it = m.find(node);
+    return it == m.end() ? kNoComponent : it->second;
+}
+
+bool HpaGraph::definitelyDisconnected(const MacroNodeId& a, const MacroNodeId& b, bool withObstacles) const {
+    if (domainRevisionSeen_ != domain_.revision()) return false; // stale: never claim certainty
+    const DynamicObstacleSet* obs = domain_.obstacles();
+    if (withObstacles && obs && obs->stateRevision() != obstacleStateSeen_) return false;
+    const u32 ca = componentOf(a, withObstacles), cb = componentOf(b, withObstacles);
+    if (ca == kNoComponent || cb == kNoComponent) return false;
+    return ca != cb;
+}
+
+bool HpaGraph::knownConnected(const MacroNodeId& a, const MacroNodeId& b) const {
+    if (domainRevisionSeen_ != domain_.revision() || a.isUnknown() || b.isUnknown()) return false;
+    auto ia = compBuilt_.find(a), ib = compBuilt_.find(b);
+    return ia != compBuilt_.end() && ib != compBuilt_.end() && ia->second == ib->second;
+}
+
+// ---------------------------------------------------------------------------------------------
+bool HpaGraph::Search::isUnknownForView(const MacroNodeId& n) const { return n.isUnknown(); }
+
+WorldPos HpaGraph::Search::pos(const MacroNodeId& n) const {
+    if (n == startNode_) return p_.start;
+    if (n == goalNode_) return p_.goal;
+    return g_->domain_.macroNodeInfo(n).position;
+}
+
+void HpaGraph::Search::begin(const HpaGraph& graph, const MacroSearchParams& params) {
+    g_ = &graph;
+    p_ = params;
+    nodes_.clear();
+    while (!open_.empty()) open_.pop();
+    path_ = MacroPath{};
+    order_ = 0;
+    MacroNodeId s, t;
+    if (!graph.domain_.locateMacro(params.start, s) || !graph.domain_.locateMacro(params.goal, t)) {
+        status_ = SearchStatusMacro::Failed;
+        return;
+    }
+    startNode_ = graph.beliefNode(s, params.view);
+    goalNode_ = graph.beliefNode(t, params.view);
+    NodeData& d = nodes_[startNode_];
+    d.g = 0.0;
+    d.parent = startNode_;
+    open_.push({distance(params.start, params.goal), order_++, startNode_});
+    status_ = SearchStatusMacro::Running;
+}
+
+void HpaGraph::Search::neighbors(const MacroNodeId& n, std::vector<MacroEdge>& out) const {
+    const INavDomain& d = g_->domain_;
+    const INavKnowledgeView* view = p_.view;
+    const float unk = view ? view->unknownCostMultiplier() : p_.unknownCostMultiplier;
+    scratch_.clear();
+    d.macroNeighbors(n, scratch_);
+    const WorldPos self = pos(n);
+    auto banned = [&](const MacroNodeId& m) {
+        return std::find(p_.banned.begin(), p_.banned.end(), m) != p_.banned.end();
+    };
+    auto pushEdge = [&](const MacroNodeId& to, u8 flags, ObstacleId obstacle) {
+        if (to == n || banned(to)) return;
+        for (auto& e : out) {
+            if (e.to == to) return;
+        }
+        const bool unknown = n.isUnknown() || to.isUnknown();
+        const float base = static_cast<float>(distance(self, pos(to)));
+        out.push_back({to, unknown ? base * unk : base, static_cast<u8>(flags | (unknown ? MacroEdge_Estimated : 0)), obstacle});
+    };
+    for (const MacroEdge& e : scratch_) {
+        if (e.obstacle != kNoObstacle && d.obstacleBlocks(e.obstacle, view)) continue;
+        const MacroNodeId to = g_->beliefNode(e.to, view);
+        if (!to.isUnknown()) {
+            const ObstacleId o = d.macroNodeInfo(to).obstacle;
+            if (o != kNoObstacle && d.obstacleBlocks(o, view)) continue;
+        }
+        pushEdge(to, e.flags, e.obstacle);
+    }
+    // Freespace jump through contiguous unknown territory toward the goal.
+    if (p_.allowUnknownJumps && n.isUnknown() && d.kind() != LocomotionDomain::Surface) {
+        // One sample per tile along the line (world bounds are convex: only the end points need
+        // the in-world test). Cost ~0.1 us per tile, so a 20 km jump stays well under 0.1 ms.
+        const double step = d.tileSize(0);
+        const double len = distance(self, p_.goal);
+        const u32 samples = static_cast<u32>(std::min(8192.0, std::ceil(len / step)));
+        MacroNodeId last = n;
+        bool reachedGoal = d.tileInWorld(d.tileAt(p_.goal, 0));
+        for (u32 i = 1; i <= samples && reachedGoal; ++i) {
+            const WorldPos q = lerp(self, p_.goal, static_cast<double>(i) / samples);
+            const TileKey place = d.tileAt(q, 0);
+            const bool unknown = d.bestBuiltLevel(place) == 0xFF || !g_->tileKnown(place, view);
+            if (!unknown) {
+                reachedGoal = false;
+                break;
+            }
+            last = MacroNodeId{place, kUnknownIsland};
+        }
+        const MacroNodeId target = (reachedGoal && goalNode_.isUnknown()) ? goalNode_ : last;
+        if (target != n && !banned(target)) pushEdge(target, MacroEdge_Estimated, kNoObstacle);
+    }
+}
+
+void HpaGraph::Search::finish(const MacroNodeId& end) {
+    std::vector<MacroNodeId> chain;
+    for (MacroNodeId c = end;;) {
+        chain.push_back(c);
+        const NodeData& nd = nodes_[c];
+        if (nd.parent == c) break;
+        if (nd.edgeFlags & MacroEdge_Estimated) path_.usesEstimated = true;
+        if (nd.edgeObstacle != kNoObstacle) path_.obstacles.push_back(nd.edgeObstacle);
+        c = nd.parent;
+    }
+    std::reverse(chain.begin(), chain.end());
+    path_.found = true;
+    path_.nodes = chain;
+    path_.cost = nodes_[end].g;
+    path_.points.push_back(p_.start);
+    for (std::size_t i = 1; i + 1 < chain.size(); ++i) path_.points.push_back(pos(chain[i]));
+    path_.points.push_back(p_.goal);
+    for (const auto& c : chain) path_.usesUnknown = path_.usesUnknown || c.isUnknown();
+    std::sort(path_.obstacles.begin(), path_.obstacles.end());
+    path_.obstacles.erase(std::unique(path_.obstacles.begin(), path_.obstacles.end()), path_.obstacles.end());
+    status_ = SearchStatusMacro::Found;
+}
+
+SearchStatusMacro HpaGraph::Search::step(u32 maxExpansions) {
+    if (status_ != SearchStatusMacro::Running) return status_;
+    for (u32 it = 0; it < maxExpansions; ++it) {
+        if (open_.empty() || nodes_.size() > p_.maxNodes) {
+            status_ = SearchStatusMacro::Failed;
+            return status_;
+        }
+        const OpenEntry top = open_.top();
+        open_.pop();
+        NodeData& cur = nodes_[top.node];
+        if (cur.closed) continue;
+        cur.closed = true;
+        ++path_.expanded;
+        if (top.node == goalNode_) {
+            finish(top.node);
+            return status_;
+        }
+        const double g = cur.g;
+        edges_.clear();
+        neighbors(top.node, edges_);
+        for (const MacroEdge& e : edges_) {
+            NodeData& nd = nodes_[e.to];
+            if (nd.closed) continue;
+            const double ng = g + e.cost;
+            if (ng + 1e-9 < nd.g) {
+                nd.g = ng;
+                nd.parent = top.node;
+                nd.edgeFlags = e.flags;
+                nd.edgeObstacle = e.obstacle;
+                open_.push({ng + distance(pos(e.to), p_.goal), order_++, e.to});
+            }
+        }
+    }
+    return status_;
+}
+
+SearchStatusMacro HpaGraph::Search::stepUntil(std::chrono::steady_clock::time_point deadline, u32 checkEvery) {
+    while (status_ == SearchStatusMacro::Running) {
+        step(checkEvery);
+        if (std::chrono::steady_clock::now() >= deadline) break;
+    }
+    return status_;
+}
+
+MacroPath HpaGraph::findPath(const MacroSearchParams& params) const {
+    Search s;
+    s.begin(*this, params);
+    s.step(0xFFFFFFFFu);
+    MacroPath p = s.result();
+    p.found = s.status() == SearchStatusMacro::Found;
+    return p;
+}
+
+// =============================================================================================
+// FastEstimate
+// =============================================================================================
+FastEstimateResult quickPassabilityProbe(const INavDomain& domain, const HpaGraph* hpa, const WorldPos& from,
+                                         const WorldPos& to, const AgentProfile& profile, const INavKnowledgeView* view,
+                                         const ProbeOptions& opt) {
+    const auto t0 = std::chrono::steady_clock::now();
+    FastEstimateResult r;
+    auto done = [&](FeasibilityState s, float conf, EstimateReason why, double dist) {
+        r.state = s;
+        r.confidence = conf;
+        r.reason = why;
+        r.estimatedDistance = static_cast<float>(dist);
+        const float mult = r.usesUnknownTerritory ? (view ? view->unknownCostMultiplier() : profile.unknownAreaCostMultiplier) : 1.0f;
+        r.estimatedCost = static_cast<float>(dist) * mult;
+        r.elapsedUs = static_cast<float>(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count());
+        return r;
+    };
+    const double straight = distance(from, to);
+    double3 dir = to - from;
+    if (domain.planarTiling()) dir = projectOnPlane(dir, domain.upAt(from));
+    r.initialDirection = toFloat(normalizeOr(dir, double3{}));
+
+    MacroNodeId mg, ms;
+    if (!domain.locateMacro(to, mg)) return done(FeasibilityState::DefinitelyBlocked, 1.0f, EstimateReason::GoalOutsideWorld, 0.0);
+    const bool startOk = domain.locateMacro(from, ms);
+    const bool omni = !view || view->isOmniscient();
+    const bool knowStatic = !view || view->knowsStaticMap();
+    // Goal inside solid geometry (resident, and known to the agent).
+    const TileKey goalPlace = domain.tileAt(to, 0);
+    const bool goalCellKnown = knowStatic || view->isCellKnown(domain.kind(), domain.memoryCellAt(to));
+    if (domain.bestBuiltLevel(goalPlace) == 0 && goalCellKnown) {
+        NavLocation loc;
+        if (!domain.locate(to, opt.goalSnapRadius, loc)) {
+            return done(FeasibilityState::DefinitelyBlocked, knowStatic ? 0.95f : 0.8f, EstimateReason::GoalInsideSolid, 0.0);
+        }
+    }
+    // O(1) connectivity components (meso level).
+    if (hpa && startOk && knowStatic && hpa->definitelyDisconnected(ms, mg, omni)) {
+        return done(FeasibilityState::DefinitelyBlocked, omni ? 1.0f : 0.95f, EstimateReason::DisconnectedComponents, 0.0);
+    }
+    // Unknown / unstreamed territory along the straight line.
+    bool unbuilt = false, unknown = false;
+    const u32 ns = std::max<u32>(2u, opt.maxLineSamples);
+    for (u32 i = 0; i <= ns; ++i) {
+        const WorldPos q = lerp(from, to, static_cast<double>(i) / ns);
+        if (domain.bestBuiltLevel(domain.tileAt(q, 0)) == 0xFF) unbuilt = true;
+        if (!knowStatic && !view->isCellKnown(domain.kind(), domain.memoryCellAt(q))) unknown = true;
+    }
+    r.usesUnknownTerritory = unbuilt || unknown;
+    // Trivial cases on resident data (only trusted where the agent knows the terrain).
+    if (!r.usesUnknownTerritory) {
+        const NavRaycastHit hit = domain.raycast(from, to, view, opt.maxRaySteps);
+        if (!hit.blocked && !hit.unknown && hit.fraction >= 1.0) {
+            return done(FeasibilityState::LikelyPassable, 0.97f, EstimateReason::ClearLineOfSight, straight);
+        }
+        if (startOk && ms == mg) return done(FeasibilityState::LikelyPassable, 0.85f, EstimateReason::SameIsland, straight * 1.3);
+        if (startOk && hpa && knowStatic && hpa->knownConnected(ms, mg)) {
+            return done(FeasibilityState::LikelyPassable, 0.8f, EstimateReason::SameKnownComponent, straight * 1.5);
+        }
+        return done(FeasibilityState::Uncertain_NeedsRefinement, 0.5f, EstimateReason::UnbuiltTiles, straight * 1.5);
+    }
+    return done(FeasibilityState::Uncertain_NeedsRefinement, unknown ? 0.4f : 0.5f,
+                unknown ? EstimateReason::UnknownTerritory : EstimateReason::UnbuiltTiles, straight * 1.15);
+}
+
+// =============================================================================================
+// PathQueue
+// =============================================================================================
+void PathQueue::push(PathRequestId id, u8 priority) {
+    if (contains(id)) return;
+    levels_[priority].push_back(id);
+    stats_.queued = static_cast<u32>(size());
+}
+
+void PathQueue::remove(PathRequestId id) {
+    for (auto it = levels_.begin(); it != levels_.end();) {
+        auto& q = it->second;
+        q.erase(std::remove(q.begin(), q.end(), id), q.end());
+        it = q.empty() ? levels_.erase(it) : std::next(it);
+    }
+    stats_.queued = static_cast<u32>(size());
+}
+
+bool PathQueue::contains(PathRequestId id) const {
+    for (const auto& [p, q] : levels_) {
+        if (std::find(q.begin(), q.end(), id) != q.end()) return true;
+    }
+    return false;
+}
+
+std::size_t PathQueue::size() const noexcept {
+    std::size_t n = 0;
+    for (const auto& [p, q] : levels_) n += q.size();
+    return n;
+}
+
+void PathQueue::step(double budgetMs, double sliceMs, JobFn job) {
+    const auto t0 = Clock::now();
+    const auto frameDeadline = t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(budgetMs));
+    std::vector<std::pair<u8, PathRequestId>> waiting;
+    for (;;) {
+        if (Clock::now() >= frameDeadline) break;
+        auto it = levels_.begin();
+        if (it == levels_.end()) break;
+        const u8 prio = it->first;
+        const PathRequestId id = it->second.front();
+        it->second.pop_front();
+        if (it->second.empty()) levels_.erase(it);
+        const auto sliceDeadline = std::min(frameDeadline, Clock::now() + std::chrono::duration_cast<Clock::duration>(
+                                                                               std::chrono::duration<double, std::milli>(sliceMs)));
+        ++stats_.slices;
+        const JobResult res = job(id, sliceDeadline);
+        if (res == JobResult::Done) {
+            ++stats_.completed;
+        } else if (res == JobResult::Yield) {
+            levels_[prio].push_back(id); // round-robin within the priority
+        } else {
+            waiting.emplace_back(prio, id);
+        }
+    }
+    for (const auto& [p, id] : waiting) levels_[p].push_back(id);
+    stats_.lastStepMs = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+    stats_.maxStepMs = std::max(stats_.maxStepMs, stats_.lastStepMs);
+    stats_.queued = static_cast<u32>(size());
+}
+
+} // namespace cyvekyr

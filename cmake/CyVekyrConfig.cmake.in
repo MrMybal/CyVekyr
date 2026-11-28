@@ -1,0 +1,15 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+if(@CYVEKYR_ENABLE_CYPRISME@)
+    # Hint: the Cyprisme package this CyVekyr was built against.
+    find_dependency(Cyprisme CONFIG HINTS "@Cyprisme_DIR@")
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/CyVekyrTargets.cmake")
+
+set(CyVekyr_DETERMINISTIC @CYVEKYR_DETERMINISTIC@)
+set(CyVekyr_HAS_CYPRISME_BRIDGE @CYVEKYR_ENABLE_CYPRISME@)
+
+check_required_components(CyVekyr)

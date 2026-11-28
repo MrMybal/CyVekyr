@@ -1,0 +1,58 @@
+#pragma once
+
+// Optional target CyVekyr::CyprismeBridge (CYVEKYR_ENABLE_CYPRISME=ON).
+// Implements INavGeometryProvider on top of Cyprisme::extractCollisionSource: Ground tiles,
+// Surface graphs and SVOs are built straight from cooked .cyprisme assets placed in the world
+// with double-precision (LWC) transforms. CyVekyr::Core never depends on this header.
+
+#include "cyvekyr/core/Status.h"
+#include "cyvekyr/geometry/NavGeometryProvider.h"
+
+#include "cyprisme/runtime/Asset.h"
+#include "cyprisme/runtime/GeometryExtract.h"
+
+#include <string_view>
+
+namespace cyvekyr::bridge {
+
+struct CyprismeBridgeOptions {
+    cyprisme::CollisionExtractOptions extract{}; ///< source mode (LOD0 / DAG / collision proxy)...
+    bool excludeRenderOnly = true;               ///< skip SurfaceFlags::RenderOnly triangles
+    bool requireBlocksCollision = true;          ///< keep only SurfaceFlags::BlocksCollision triangles
+    double boundsPadding = 4.0;
+};
+
+struct CyprismeBridgeStats {
+    u32 instances = 0;
+    u64 trianglesIn = 0;
+    u64 trianglesKept = 0;
+};
+
+class CyprismeGeometryProvider final : public INavGeometryProvider {
+public:
+    explicit CyprismeGeometryProvider(const CyprismeBridgeOptions& options = {});
+
+    /// Adds one placed asset. `navFlags` (NavTriangleFlags) are applied to all its triangles.
+    Status addInstance(const cyprisme::CyprismeAsset& asset, const cyprisme::Mat4d& worldTransform, u32 navFlags = 0);
+    /// Reads a .cyprisme file and adds it.
+    Status addFile(std::string_view path, const cyprisme::Mat4d& worldTransform, u32 navFlags = 0);
+    /// Must be called after the last add*() (builds the BVH).
+    void build();
+
+    [[nodiscard]] Aabb3d worldBounds() const override { return mesh_.worldBounds(); }
+    void collectTriangles(const Aabb3d& region, std::vector<NavTriangle>& out) const override {
+        mesh_.collectTriangles(region, out);
+    }
+    [[nodiscard]] bool hasGeometry(const Aabb3d& region) const override { return mesh_.hasGeometry(region); }
+    [[nodiscard]] u64 revision() const override { return mesh_.revision(); }
+
+    [[nodiscard]] const CyprismeBridgeStats& stats() const noexcept { return stats_; }
+    [[nodiscard]] std::size_t triangleCount() const noexcept { return mesh_.triangleCount(); }
+
+private:
+    CyprismeBridgeOptions options_;
+    TriangleMeshProvider mesh_;
+    CyprismeBridgeStats stats_;
+};
+
+} // namespace cyvekyr::bridge

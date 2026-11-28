@@ -1,0 +1,25 @@
+---
+id: license
+title: License and components
+description: MIT terms and the separate scope of documentation dependencies.
+section: Manual
+parent: overview
+order: 9
+revision: 1
+---
+
+## CyVekyr {#cyvekyr}
+
+CyVekyr is MIT licensed. Copyright © 2026 MrMybal CyberAlien. Preserve the license text accompanying sources and installed packages. The core uses the standard library and system threads; the optional Cyprisme bridge uses its separately installed MIT runtime.
+
+## Documentation {#documentation}
+
+This manual uses CyDoc **0.2.0**, under MIT, independently of the CyVekyr **0.1.0** library version. Generation uses marked for Markdown, Prism for highlighting and esbuild for bundling. Their full notices are distributed in `DocData/notices/`.
+
+These tools are not C++ runtime dependencies. No optional media module or Three.js is included.
+
+## Distribution {#distribution}
+
+Distribute the complete `Documentation/` directory, including scripts, styles and notices. CMake installs it below `share/CyVekyr/`. Preserve additional notices for optional packages you distribute.
+
+Use the [repository](https://github.com/MrMybal/CyVekyr) for sources and the [issue tracker](https://github.com/MrMybal/CyVekyr/issues) for reports.

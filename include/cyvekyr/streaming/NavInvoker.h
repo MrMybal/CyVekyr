@@ -1,0 +1,65 @@
+#pragma once
+
+// Navigation invokers: who needs navigation data, where, and at which resolution.
+// A slow invoker requests a sphere (disc for Ground) of tiles around itself. A fast invoker
+// (speed > predictiveSpeedThreshold) additionally projects a forward cone/capsule of length
+//     lookAhead = speed * lookAheadSeconds + speed^2 / (2 * maxDeceleration)
+// and raises the tile resolution level (coarser cells / shallower SVO) with its speed: no
+// micro-detail at 300 m/s, but much longer range for the same budget.
+
+#include "cyvekyr/domains/NavDomain.h"
+
+#include <vector>
+
+namespace cyvekyr {
+
+struct NavInvokerDesc {
+    WorldPos position{};
+    double3 velocity{};
+    double radius = 48.0;                  ///< Near radius (always requested).
+    double predictiveSpeedThreshold = 15.0; ///< m/s above which the forward cone kicks in.
+    double lookAheadSeconds = 2.0;
+    double maxDeceleration = 12.0;         ///< m/s^2, braking distance term.
+    double coneHalfAngleDeg = 20.0;        ///< Cone aperture at the threshold speed (narrows with speed).
+    double levelSpeedStep = 40.0;          ///< Speed per resolution level (L = floor(log2(v / step))).
+    u32 domainMask = 0x7u;                 ///< Bit per LocomotionDomain.
+    float priorityBias = 0.0f;             ///< Added to priorities (lower = sooner).
+};
+
+struct TileRequest {
+    LocomotionDomain domain = LocomotionDomain::Ground;
+    TileKey key{};
+    float priority = 0.0f; ///< Estimated time-to-reach in seconds (+ bias). Lower = sooner.
+    bool operator<(const TileRequest& o) const {
+        if (priority != o.priority) return priority < o.priority;
+        if (domain != o.domain) return domain < o.domain;
+        return key < o.key;
+    }
+};
+
+class NavInvoker {
+public:
+    NavInvoker() = default;
+    explicit NavInvoker(const NavInvokerDesc& desc) : desc_(desc) {}
+
+    void setDesc(const NavInvokerDesc& d) { desc_ = d; }
+    void setMotion(const WorldPos& position, const double3& velocity) {
+        desc_.position = position;
+        desc_.velocity = velocity;
+    }
+    [[nodiscard]] const NavInvokerDesc& desc() const noexcept { return desc_; }
+
+    [[nodiscard]] double speed() const { return length(desc_.velocity); }
+    [[nodiscard]] bool isPredictive() const { return speed() > desc_.predictiveSpeedThreshold; }
+    [[nodiscard]] double lookAheadDistance() const;
+    [[nodiscard]] u8 resolutionLevel(u8 maxLevel) const;
+    [[nodiscard]] double coneHalfAngleRad() const;
+
+    /// Appends deduplicated tile requests for `domain` (sorted by priority).
+    void collectRequests(const INavDomain& domain, std::vector<TileRequest>& out) const;
+
+private:
+    NavInvokerDesc desc_{};
+};
+
+} // namespace cyvekyr

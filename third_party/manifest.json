@@ -1,0 +1,15 @@
+{
+  "project": "CyVekyr",
+  "description": "CyVekyr::Core has zero external dependencies (C++20 STL only). Optional bridges are resolved with find_package from locally installed Cyngine packages; nothing is downloaded at configure time.",
+  "dependencies": [],
+  "optional": [
+    {
+      "name": "Cyprisme",
+      "target": "Cyprisme::Runtime",
+      "used_by": "CyVekyr::CyprismeBridge",
+      "cmake_option": "CYVEKYR_ENABLE_CYPRISME",
+      "default": "OFF",
+      "source": "local install prefix supplied by CYPRISME_PREFIX or CYVEKYR_CYPRISME_PREFIX"
+    }
+  ]
+}

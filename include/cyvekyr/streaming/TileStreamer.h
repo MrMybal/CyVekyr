@@ -1,0 +1,74 @@
+#pragma once
+
+// TileStreamer: on-demand generation / rebuild / eviction of tiles for every registered domain.
+//
+//  Async mode (default): background worker threads run INavDomain::buildTile (pure, thread-safe);
+//  finished tiles are committed on the owning thread in update(), in canonical order, under a
+//  commit budget. The game thread never waits for a build.
+//  Deterministic mode: update() builds a fixed number of tiles per call through the injected
+//  IJobSystem (parallel) and commits them in canonical order: identical results for any thread
+//  count, useful for lockstep / replays / tests.
+
+#include "cyvekyr/core/JobSystem.h"
+#include "cyvekyr/streaming/NavInvoker.h"
+
+#include <memory>
+#include <vector>
+
+namespace cyvekyr {
+
+struct TileStreamerConfig {
+    bool deterministic = false;
+    u32 workerThreads = 1;          ///< Async mode background builders.
+    u32 maxInFlight = 16;           ///< Async: queued + building.
+    u32 maxBuildsPerUpdate = 8;     ///< Deterministic mode.
+    u32 maxCommitsPerUpdate = 16;
+    double commitBudgetMs = 2.0;    ///< Owning-thread time budget for commits per update.
+    double evictAfterSeconds = 8.0; ///< Unrequested tiles older than this are evicted.
+    u32 maxEvictionsPerUpdate = 32;
+};
+
+struct TileStreamerStats {
+    u64 built = 0;
+    u64 committed = 0;
+    u64 evicted = 0;
+    u32 pending = 0;  ///< Wanted but not built nor in flight.
+    u32 inFlight = 0;
+    u32 wanted = 0;
+    double lastCommitMs = 0.0;
+    double maxBuildMs = 0.0;
+};
+
+class TileStreamer {
+public:
+    explicit TileStreamer(const TileStreamerConfig& config = {}, IJobSystem* jobs = nullptr);
+    ~TileStreamer();
+    TileStreamer(const TileStreamer&) = delete;
+    TileStreamer& operator=(const TileStreamer&) = delete;
+
+    void addDomain(INavDomain* domain);
+
+    u32 addInvoker(const NavInvokerDesc& desc);
+    void updateInvoker(u32 id, const WorldPos& position, const double3& velocity);
+    void setInvokerDesc(u32 id, const NavInvokerDesc& desc);
+    void removeInvoker(u32 id);
+    [[nodiscard]] const NavInvoker* invoker(u32 id) const;
+
+    /// Explicit requests (path refinement windows, flow fields...). Kept alive for ttlSeconds.
+    void requestTiles(LocomotionDomain domain, const std::vector<TileKey>& keys, float priority, double ttlSeconds = 2.0);
+
+    /// Advances time, schedules builds, commits finished tiles, evicts stale tiles.
+    void update(double dt);
+    /// Blocks until every wanted tile is built and committed (tools / tests).
+    void flush(double maxSeconds = 30.0);
+
+    [[nodiscard]] const TileStreamerStats& stats() const noexcept;
+    /// Current wanted set (sorted by priority), for debugging and tests.
+    [[nodiscard]] const std::vector<TileRequest>& wanted() const noexcept;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace cyvekyr

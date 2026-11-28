@@ -1,0 +1,228 @@
+// Hierarchical flow fields.
+#include "cyvekyr/pathfinding/FlowField.h"
+
+#include "cyvekyr/domains/DynamicObstacle.h"
+
+#include <algorithm>
+#include <queue>
+
+namespace cyvekyr {
+
+FlowField::FlowField(const INavDomain& domain, const WorldPos& goal, const INavKnowledgeView* view)
+    : domain_(domain), goal_(goal), view_(view) {}
+
+bool FlowField::blocks(ObstacleId id) const { return id != kNoObstacle && domain_.obstacleBlocks(id, view_); }
+
+float FlowField::macroDist(const MacroNodeId& n) const {
+    auto it = macro_.find(n);
+    return it == macro_.end() ? 3.0e38f : it->second.dist;
+}
+
+void FlowField::computeMacro(u32 maxNodes) {
+    macro_.clear();
+    tiles_.clear();
+    domainRevision_ = domain_.revision();
+    goalValid_ = domain_.locateMacro(goal_, goalMacro_);
+    NavLocation loc;
+    goalNode_ = domain_.locate(goal_, 2.0, loc) ? loc.node : FineNodeRef{};
+    if (!goalValid_) return;
+    using E = std::pair<float, MacroNodeId>;
+    auto cmp = [](const E& a, const E& b) {
+        if (a.first != b.first) return a.first > b.first;
+        return b.second < a.second;
+    };
+    std::priority_queue<E, std::vector<E>, decltype(cmp)> open(cmp);
+    MacroEntry g;
+    g.dist = 0.0f;
+    g.nextPos = goal_;
+    macro_[goalMacro_] = g;
+    open.push({0.0f, goalMacro_});
+    std::vector<MacroEdge> edges;
+    while (!open.empty() && macro_.size() < maxNodes) {
+        const auto [d, u] = open.top();
+        open.pop();
+        if (d > macroDist(u)) continue;
+        const MacroNodeInfo ui = domain_.macroNodeInfo(u);
+        if (!ui.exists || blocks(ui.obstacle)) continue;
+        const WorldPos upos = u == goalMacro_ ? goal_ : ui.position;
+        edges.clear();
+        domain_.macroNeighbors(u, edges); // treated as symmetric
+        for (const MacroEdge& e : edges) {
+            if (blocks(e.obstacle)) continue;
+            const float nd = d + e.cost;
+            auto it = macro_.find(e.to);
+            if (it != macro_.end() && it->second.dist <= nd) continue;
+            MacroEntry me;
+            me.dist = nd;
+            me.nextPos = upos;
+            macro_[e.to] = me;
+            open.push({nd, e.to});
+        }
+    }
+}
+
+bool FlowField::computeTile(const TileKey& tile) {
+    if (!domain_.isTileBuilt(tile)) return false;
+    std::vector<FineNodeRef> nodes;
+    domain_.fineNodesInBox(domain_.tileBounds(tile), tile.level, nodes);
+    nodes.erase(std::remove_if(nodes.begin(), nodes.end(), [&](const FineNodeRef& n) { return n.tile != tile; }), nodes.end());
+    if (nodes.empty()) return false;
+    u32 maxIdx = 0;
+    for (const auto& n : nodes) maxIdx = std::max(maxIdx, n.node);
+    TileFlow tf;
+    tf.target.assign(maxIdx + 1, WorldPos{});
+    tf.dist.assign(maxIdx + 1, 3.0e38f);
+    using E = std::pair<float, u32>;
+    std::priority_queue<E, std::vector<E>, std::greater<E>> open;
+    std::vector<FineEdge> edges;
+    bool any = false;
+    for (const FineNodeRef& n : nodes) {
+        if (blocks(domain_.fineNodeObstacle(n))) continue;
+        if (goalNode_.valid() && n == goalNode_) {
+            tf.dist[n.node] = 0.0f;
+            tf.target[n.node] = goal_;
+            open.push({0.0f, n.node});
+            any = true;
+            continue;
+        }
+        const MacroNodeId mn = domain_.macroNodeOf(n);
+        const float dm = macroDist(mn);
+        edges.clear();
+        domain_.fineNeighbors(n, edges);
+        for (const FineEdge& e : edges) {
+            if (blocks(e.obstacle)) continue;
+            const MacroNodeId me = domain_.macroNodeOf(e.to);
+            if (me == mn) continue;
+            const float d2 = macroDist(me);
+            if (d2 >= 3.0e38f || !(d2 < dm || dm >= 3.0e38f)) continue;
+            const float c = e.cost + d2;
+            if (c < tf.dist[n.node]) {
+                tf.dist[n.node] = c;
+                tf.target[n.node] = domain_.fineNodePosition(e.to);
+                any = true;
+            }
+        }
+        if (tf.dist[n.node] < 3.0e38f) open.push({tf.dist[n.node], n.node});
+    }
+    if (!any) return false;
+    while (!open.empty()) {
+        const auto [d, u] = open.top();
+        open.pop();
+        if (d > tf.dist[u]) continue;
+        const FineNodeRef uref{tile, u};
+        const WorldPos upos = (goalNode_.valid() && uref == goalNode_) ? goal_ : domain_.fineNodePosition(uref);
+        edges.clear();
+        domain_.fineNeighbors(uref, edges);
+        for (const FineEdge& e : edges) {
+            if (e.to.tile != tile || e.to.node > maxIdx) continue;
+            if (blocks(e.obstacle)) continue;
+            const float nd = d + e.cost;
+            if (nd < tf.dist[e.to.node]) {
+                tf.dist[e.to.node] = nd;
+                tf.target[e.to.node] = upos;
+                open.push({nd, e.to.node});
+            }
+        }
+    }
+    tiles_[tile] = std::move(tf);
+    return true;
+}
+
+u32 FlowField::computeAllBuiltTiles() {
+    std::vector<TileKey> keys;
+    domain_.builtTiles(keys);
+    u32 n = 0;
+    for (const TileKey& k : keys) n += computeTile(k) ? 1u : 0u;
+    return n;
+}
+
+bool FlowField::direction(const WorldPos& p, const FineNodeRef& node, double3& dir, bool& tileMissing) const {
+    tileMissing = false;
+    if (node.valid()) {
+        auto it = tiles_.find(node.tile);
+        if (it != tiles_.end() && node.node < it->second.dist.size() && it->second.dist[node.node] < 3.0e38f) {
+            dir = normalizeOr(it->second.target[node.node] - p, double3{});
+            if (lengthSq(dir) == 0.0) dir = normalizeOr(goal_ - p, double3{});
+            return true;
+        }
+        tileMissing = it == tiles_.end();
+        const MacroNodeId mn = domain_.macroNodeOf(node);
+        auto mit = macro_.find(mn);
+        if (mit != macro_.end()) {
+            dir = normalizeOr((mn == goalMacro_ ? goal_ : mit->second.nextPos) - p, double3{});
+            return true;
+        }
+    }
+    dir = normalizeOr(goal_ - p, double3{});
+    return false;
+}
+
+float FlowField::distanceToGoal(const FineNodeRef& node) const {
+    auto it = tiles_.find(node.tile);
+    if (it != tiles_.end() && node.node < it->second.dist.size() && it->second.dist[node.node] < 3.0e38f) return it->second.dist[node.node];
+    const float d = macroDist(domain_.macroNodeOf(node));
+    return d < 3.0e38f ? d : -1.0f;
+}
+
+// ---------------------------------------------------------------------------------------------
+FlowFieldManager::FlowFieldManager() { reserveRequests(4096); }
+FlowFieldManager::~FlowFieldManager() = default;
+
+FlowFieldId FlowFieldManager::create(const INavDomain& domain, const WorldPos& goal, const INavKnowledgeView* view) {
+    auto f = std::make_unique<FlowField>(domain, goal, view);
+    f->computeMacro();
+    fields_.push_back(std::move(f));
+    return static_cast<FlowFieldId>(fields_.size());
+}
+
+FlowField* FlowFieldManager::get(FlowFieldId id) {
+    return (id == kNoFlowField || id > fields_.size()) ? nullptr : fields_[id - 1].get();
+}
+const FlowField* FlowFieldManager::get(FlowFieldId id) const {
+    return (id == kNoFlowField || id > fields_.size()) ? nullptr : fields_[id - 1].get();
+}
+
+void FlowFieldManager::reserveRequests(u32 capacity) {
+    ring_ = std::make_unique<Request[]>(capacity);
+    ringCapacity_ = capacity;
+    ringCount_.store(0);
+}
+
+void FlowFieldManager::requestTile(FlowFieldId id, const TileKey& tile) const noexcept {
+    const u32 slot = ringCount_.fetch_add(1, std::memory_order_relaxed);
+    if (slot < ringCapacity_) ring_[slot] = Request{id, tile};
+}
+
+u32 FlowFieldManager::processRequests(u32 maxTiles) {
+    const u32 n = std::min(ringCount_.load(), ringCapacity_);
+    std::vector<std::pair<FlowFieldId, TileKey>> reqs;
+    reqs.reserve(n);
+    for (u32 i = 0; i < n; ++i) reqs.emplace_back(ring_[i].id, ring_[i].tile);
+    ringCount_.store(0);
+    std::sort(reqs.begin(), reqs.end(), [](const auto& a, const auto& b) {
+        if (a.first != b.first) return a.first < b.first;
+        return a.second < b.second;
+    });
+    reqs.erase(std::unique(reqs.begin(), reqs.end()), reqs.end());
+    u32 done = 0;
+    for (const auto& [id, tile] : reqs) {
+        if (done >= maxTiles) break;
+        FlowField* f = get(id);
+        if (!f || f->hasTile(tile)) continue;
+        if (f->computeTile(tile)) ++done;
+    }
+    return done;
+}
+
+u32 FlowFieldManager::refreshStale() {
+    u32 n = 0;
+    for (auto& f : fields_) {
+        if (f->domainRevision() != f->domain().revision()) {
+            f->computeMacro();
+            ++n;
+        }
+    }
+    return n;
+}
+
+} // namespace cyvekyr

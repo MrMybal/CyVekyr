@@ -1,0 +1,390 @@
+// NavInvoker (predictive cone) and TileStreamer (async / deterministic).
+#include "cyvekyr/streaming/NavInvoker.h"
+#include "cyvekyr/streaming/TileStreamer.h"
+
+#include "cyvekyr/geometry/GravityField.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <deque>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <thread>
+
+namespace cyvekyr {
+
+// ---------------------------------------------------------------------------------------------
+// NavInvoker
+// ---------------------------------------------------------------------------------------------
+double NavInvoker::lookAheadDistance() const {
+    const double v = speed();
+    if (v <= desc_.predictiveSpeedThreshold) return 0.0;
+    const double decel = std::max(0.1, desc_.maxDeceleration);
+    return v * desc_.lookAheadSeconds + (v * v) / (2.0 * decel);
+}
+
+u8 NavInvoker::resolutionLevel(u8 maxLevel) const {
+    const double v = speed();
+    if (v <= desc_.predictiveSpeedThreshold || desc_.levelSpeedStep <= 0.0) return 0;
+    const double r = v / desc_.levelSpeedStep;
+    if (r < 2.0) return 0;
+    const int l = static_cast<int>(std::floor(std::log2(r)));
+    return static_cast<u8>(std::clamp(l, 0, static_cast<int>(maxLevel)));
+}
+
+double NavInvoker::coneHalfAngleRad() const {
+    const double v = std::max(speed(), 1e-3);
+    const double base = degToRad(desc_.coneHalfAngleDeg);
+    // Narrower cone when faster (turning ability shrinks relative to distance).
+    const double ratio = std::clamp(desc_.predictiveSpeedThreshold / v, 0.25, 1.0);
+    return base * ratio;
+}
+
+void NavInvoker::collectRequests(const INavDomain& domain, std::vector<TileRequest>& out) const {
+    if (!(desc_.domainMask & (1u << static_cast<u32>(domain.kind())))) return;
+    const u8 level = resolutionLevel(domain.maxLevel());
+    const double step = domain.tileSize(level) * 0.5;
+    const double v = speed();
+    const double invSpeed = 1.0 / std::max(v, 1.0);
+    std::map<TileKey, float> best;
+    auto add = [&](const WorldPos& p) {
+        const TileKey k = domain.tileAt(p, level);
+        if (!domain.tileInWorld(k)) return;
+        const float pr = static_cast<float>(distance(desc_.position, p) * invSpeed) + desc_.priorityBias;
+        auto it = best.find(k);
+        if (it == best.end() || pr < it->second) best[k] = pr;
+    };
+    const bool planar = domain.planarTiling();
+    const TangentFrame tf = makeTangentFrame(domain.upAt(desc_.position), desc_.velocity);
+    // Near disc (planar) or sphere.
+    const double r = desc_.radius;
+    const int n = static_cast<int>(std::ceil(r / step));
+    for (int a = -n; a <= n; ++a) {
+        for (int b = -n; b <= n; ++b) {
+            if (planar) {
+                const double x = a * step, z = b * step;
+                if (x * x + z * z > r * r + step * step) continue;
+                add(desc_.position + tf.right * x + tf.forward * z);
+            } else {
+                for (int c = -n; c <= n; ++c) {
+                    const double x = a * step, y = b * step, z = c * step;
+                    if (x * x + y * y + z * z > r * r + step * step) continue;
+                    add(desc_.position + double3{x, y, z});
+                }
+            }
+        }
+    }
+    // Predictive forward cone / capsule.
+    if (isPredictive()) {
+        double3 dir = planar ? projectOnPlane(desc_.velocity, tf.up) : desc_.velocity;
+        dir = normalizeOr(dir, double3{});
+        if (lengthSq(dir) > 0.5) {
+            const TangentFrame cf = makeTangentFrame(dir, planar ? tf.up : double3{0, 1, 0});
+            const double look = lookAheadDistance();
+            const double tanA = std::tan(coneHalfAngleRad());
+            for (double d = 0.0; d <= look + 1e-9; d += step) {
+                const double rad = std::max(step * 0.5, r * 0.5 + d * tanA);
+                const int m = static_cast<int>(std::ceil(rad / step));
+                const WorldPos c = desc_.position + dir * d;
+                for (int a = -m; a <= m; ++a) {
+                    if (planar) {
+                        add(c + cross(tf.up, dir) * (a * step));
+                    } else {
+                        for (int b = -m; b <= m; ++b) {
+                            const double x = a * step, y = b * step;
+                            if (x * x + y * y > rad * rad + step * step) continue;
+                            add(c + cf.right * x + cf.forward * y);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    const std::size_t base = out.size();
+    for (const auto& [k, p] : best) out.push_back({domain.kind(), k, p});
+    std::sort(out.begin() + static_cast<std::ptrdiff_t>(base), out.end());
+}
+
+// ---------------------------------------------------------------------------------------------
+// TileStreamer
+// ---------------------------------------------------------------------------------------------
+namespace {
+using SlotKey = std::pair<u8, TileKey>;
+}
+
+struct TileStreamer::Impl {
+    TileStreamerConfig cfg;
+    IJobSystem* jobs;
+    std::vector<INavDomain*> domains;
+    std::vector<std::optional<NavInvoker>> invokers;
+    struct Explicit {
+        LocomotionDomain d;
+        TileKey k;
+        float priority;
+        double expires;
+    };
+    std::vector<Explicit> explicitReqs;
+    std::map<SlotKey, double> lastWanted;
+    std::vector<TileRequest> wanted;
+    TileStreamerStats stats;
+    double now = 0.0;
+
+    // Async machinery.
+    struct Job {
+        INavDomain* domain;
+        TileKey key;
+    };
+    struct Done {
+        INavDomain* domain;
+        std::unique_ptr<TileBuildData> data;
+    };
+    std::vector<std::thread> workers;
+    std::mutex m;
+    std::condition_variable cv;
+    std::deque<Job> queue;
+    std::vector<Done> done;
+    std::set<SlotKey> inFlight;
+    bool quit = false;
+
+    INavDomain* domainOf(LocomotionDomain d) const {
+        for (INavDomain* x : domains) {
+            if (x->kind() == d) return x;
+        }
+        return nullptr;
+    }
+
+    void workerMain() {
+        for (;;) {
+            Job job{};
+            {
+                std::unique_lock<std::mutex> lock(m);
+                cv.wait(lock, [&] { return quit || !queue.empty(); });
+                if (quit) return;
+                job = queue.front();
+                queue.pop_front();
+            }
+            auto data = job.domain->buildTile(job.key);
+            std::lock_guard<std::mutex> lock(m);
+            done.push_back({job.domain, std::move(data)});
+        }
+    }
+
+    void startWorkers() {
+        if (cfg.deterministic || !workers.empty()) return;
+        const u32 n = std::max(1u, cfg.workerThreads);
+        for (u32 i = 0; i < n; ++i) workers.emplace_back([this] { workerMain(); });
+    }
+
+    void stopWorkers() {
+        {
+            std::lock_guard<std::mutex> lock(m);
+            quit = true;
+        }
+        cv.notify_all();
+        for (auto& t : workers) t.join();
+        workers.clear();
+    }
+
+    void collectWanted() {
+        wanted.clear();
+        std::map<SlotKey, float> best;
+        std::vector<TileRequest> tmp;
+        for (INavDomain* d : domains) {
+            for (const auto& inv : invokers) {
+                if (!inv) continue;
+                tmp.clear();
+                inv->collectRequests(*d, tmp);
+                for (const auto& r : tmp) {
+                    const SlotKey sk{static_cast<u8>(r.domain), r.key};
+                    auto it = best.find(sk);
+                    if (it == best.end() || r.priority < it->second) best[sk] = r.priority;
+                }
+            }
+        }
+        explicitReqs.erase(std::remove_if(explicitReqs.begin(), explicitReqs.end(), [&](const Explicit& e) { return e.expires < now; }),
+                           explicitReqs.end());
+        for (const auto& e : explicitReqs) {
+            if (!domainOf(e.d)) continue;
+            const SlotKey sk{static_cast<u8>(e.d), e.k};
+            auto it = best.find(sk);
+            if (it == best.end() || e.priority < it->second) best[sk] = e.priority;
+        }
+        for (const auto& [sk, p] : best) {
+            wanted.push_back({static_cast<LocomotionDomain>(sk.first), sk.second, p});
+            lastWanted[sk] = now;
+        }
+        std::sort(wanted.begin(), wanted.end());
+    }
+
+    void commitDone() {
+        std::vector<Done> ready;
+        {
+            std::lock_guard<std::mutex> lock(m);
+            ready.swap(done);
+        }
+        if (ready.empty()) return;
+        std::sort(ready.begin(), ready.end(), [](const Done& a, const Done& b) {
+            if (a.domain->kind() != b.domain->kind()) return a.domain->kind() < b.domain->kind();
+            return a.data->key < b.data->key;
+        });
+        const auto t0 = std::chrono::steady_clock::now();
+        std::size_t i = 0;
+        u32 commits = 0;
+        for (; i < ready.size(); ++i) {
+            if (commits >= cfg.maxCommitsPerUpdate) break;
+            if (commits > 0 && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() >= cfg.commitBudgetMs) break;
+            Done& d = ready[i];
+            inFlight.erase({static_cast<u8>(d.domain->kind()), d.data->key});
+            stats.maxBuildMs = std::max(stats.maxBuildMs, d.data->buildMs);
+            ++stats.built;
+            d.domain->commitTile(std::move(d.data));
+            ++stats.committed;
+            ++commits;
+        }
+        if (i < ready.size()) {
+            std::lock_guard<std::mutex> lock(m);
+            for (; i < ready.size(); ++i) done.push_back(std::move(ready[i]));
+        }
+        stats.lastCommitMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    }
+
+    void schedule() {
+        stats.pending = 0;
+        std::vector<Job> toBuild;
+        for (const auto& r : wanted) {
+            INavDomain* d = domainOf(r.domain);
+            if (!d || d->isTileBuilt(r.key)) continue;
+            const SlotKey sk{static_cast<u8>(r.domain), r.key};
+            if (inFlight.count(sk)) continue;
+            ++stats.pending;
+            if (cfg.deterministic) {
+                if (toBuild.size() < cfg.maxBuildsPerUpdate) toBuild.push_back({d, r.key});
+            } else if (inFlight.size() < cfg.maxInFlight) {
+                inFlight.insert(sk);
+                std::lock_guard<std::mutex> lock(m);
+                queue.push_back({d, r.key});
+                cv.notify_one();
+            }
+        }
+        if (cfg.deterministic && !toBuild.empty()) {
+            std::vector<std::unique_ptr<TileBuildData>> results(toBuild.size());
+            IJobSystem& js = jobs ? *jobs : defaultSerialJobSystem();
+            js.parallelFor(static_cast<u32>(toBuild.size()), 1, [&](u32 b, u32 e, u32) {
+                for (u32 i = b; i < e; ++i) results[i] = toBuild[i].domain->buildTile(toBuild[i].key);
+            });
+            for (std::size_t i = 0; i < toBuild.size(); ++i) {
+                stats.maxBuildMs = std::max(stats.maxBuildMs, results[i]->buildMs);
+                toBuild[i].domain->commitTile(std::move(results[i]));
+                ++stats.built;
+                ++stats.committed;
+            }
+            stats.pending -= static_cast<u32>(toBuild.size());
+        }
+        stats.inFlight = static_cast<u32>(inFlight.size());
+        stats.wanted = static_cast<u32>(wanted.size());
+    }
+
+    void evict() {
+        u32 evicted = 0;
+        std::vector<TileKey> keys;
+        for (INavDomain* d : domains) {
+            keys.clear();
+            d->builtTiles(keys);
+            for (const TileKey& k : keys) {
+                if (evicted >= cfg.maxEvictionsPerUpdate) return;
+                auto it = lastWanted.find({static_cast<u8>(d->kind()), k});
+                if (it == lastWanted.end()) continue; // not managed by the streamer
+                if (now - it->second <= cfg.evictAfterSeconds) continue;
+                d->evictTile(k);
+                lastWanted.erase(it);
+                ++stats.evicted;
+                ++evicted;
+            }
+        }
+    }
+};
+
+TileStreamer::TileStreamer(const TileStreamerConfig& config, IJobSystem* jobs) : impl_(std::make_unique<Impl>()) {
+    impl_->cfg = config;
+    impl_->jobs = jobs;
+}
+
+TileStreamer::~TileStreamer() { impl_->stopWorkers(); }
+
+void TileStreamer::addDomain(INavDomain* domain) {
+    if (domain) impl_->domains.push_back(domain);
+}
+
+u32 TileStreamer::addInvoker(const NavInvokerDesc& desc) {
+    impl_->invokers.emplace_back(NavInvoker(desc));
+    return static_cast<u32>(impl_->invokers.size());
+}
+
+void TileStreamer::updateInvoker(u32 id, const WorldPos& position, const double3& velocity) {
+    if (id == 0 || id > impl_->invokers.size() || !impl_->invokers[id - 1]) return;
+    impl_->invokers[id - 1]->setMotion(position, velocity);
+}
+
+void TileStreamer::setInvokerDesc(u32 id, const NavInvokerDesc& desc) {
+    if (id == 0 || id > impl_->invokers.size() || !impl_->invokers[id - 1]) return;
+    impl_->invokers[id - 1]->setDesc(desc);
+}
+
+void TileStreamer::removeInvoker(u32 id) {
+    if (id == 0 || id > impl_->invokers.size()) return;
+    impl_->invokers[id - 1].reset();
+}
+
+const NavInvoker* TileStreamer::invoker(u32 id) const {
+    if (id == 0 || id > impl_->invokers.size() || !impl_->invokers[id - 1]) return nullptr;
+    return &*impl_->invokers[id - 1];
+}
+
+void TileStreamer::requestTiles(LocomotionDomain domain, const std::vector<TileKey>& keys, float priority, double ttl) {
+    for (const auto& k : keys) {
+        bool merged = false;
+        for (auto& e : impl_->explicitReqs) {
+            if (e.d == domain && e.k == k) {
+                e.priority = std::min(e.priority, priority);
+                e.expires = std::max(e.expires, impl_->now + ttl);
+                merged = true;
+                break;
+            }
+        }
+        if (!merged) impl_->explicitReqs.push_back({domain, k, priority, impl_->now + ttl});
+    }
+}
+
+void TileStreamer::update(double dt) {
+    Impl& s = *impl_;
+    s.now += dt;
+    s.startWorkers();
+    s.collectWanted();
+    s.commitDone();
+    s.schedule();
+    s.evict();
+}
+
+void TileStreamer::flush(double maxSeconds) {
+    const auto t0 = std::chrono::steady_clock::now();
+    for (;;) {
+        update(0.0);
+        bool idle = false;
+        {
+            std::lock_guard<std::mutex> lock(impl_->m);
+            idle = impl_->stats.pending == 0 && impl_->inFlight.empty() && impl_->done.empty();
+        }
+        if (idle) return;
+        if (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() > maxSeconds) return;
+        if (!impl_->cfg.deterministic) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+
+const TileStreamerStats& TileStreamer::stats() const noexcept { return impl_->stats; }
+const std::vector<TileRequest>& TileStreamer::wanted() const noexcept { return impl_->wanted; }
+
+} // namespace cyvekyr
