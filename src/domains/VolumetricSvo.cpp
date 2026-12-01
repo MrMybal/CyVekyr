@@ -300,8 +300,10 @@ struct VolumetricSvo::Impl {
         }
     }
 
-    /// First blocked-leaf entry parameter along a->b inside tile t (1e300 if none).
-    static double segmentHit(const SvoTile& t, const DVec3& a, const DVec3& b) {
+    /// First blocked-leaf entry parameter along the segment prepared in `slabs` (raySlabs of a->b)
+    /// inside tile t (1e300 if none). The prepared ray gives the bits of intersect(segment, box)
+    /// without a division per node.
+    static double segmentHit(const SvoTile& t, const cyskalyr::DRaySlabs& slabs) {
         double best = 1e300;
         u32 stack[64 * 8];
         u32 sp = 0;
@@ -310,7 +312,7 @@ struct VolumetricSvo::Impl {
             const u32 ni = stack[--sp];
             const SvoNode& n = t.nodes[ni];
             const DAabb nb = t.nodeBox(n);
-            const cyskalyr::TRayInterval<double> span = cyskalyr::intersect(cyskalyr::DSegment{a, b}, nb);
+            const cyskalyr::DRayInterval span = cyskalyr::intersect(slabs, nb, 1.0);
             if (!span) continue;
             const double t0 = span.entry;
             if (t0 >= best) continue;
@@ -385,6 +387,7 @@ struct VolumetricSvo::Impl {
         seg.expand(b);
         const TileKey k0 = grid3d::tileAt(cfg.origin, cfg.tileSize, seg.lower, 0);
         const TileKey k1 = grid3d::tileAt(cfg.origin, cfg.tileSize, seg.upper, 0);
+        const cyskalyr::DRaySlabs slabs = cyskalyr::raySlabs(cyskalyr::DSegment{a, b});
         for (i32 z = k0.z; z <= k1.z; ++z) {
             for (i32 y = k0.y; y <= k1.y; ++y) {
                 for (i32 x = k0.x; x <= k1.x; ++x) {
@@ -393,10 +396,10 @@ struct VolumetricSvo::Impl {
                     k.y = y;
                     k.z = z;
                     const DAabb tb = grid3d::tileBounds(cfg.origin, cfg.tileSize, k);
-                    if (!cyskalyr::intersect(cyskalyr::DSegment{a, b}, tb)) continue;
+                    if (!cyskalyr::intersect(slabs, tb, 1.0)) continue;
                     const u8 l = bestLevel(k);
                     if (l == 0xFF) return false; // unknown space
-                    if (segmentHit(*tile(k.withLevel(l)), a, b) < 1e299) return false;
+                    if (segmentHit(*tile(k.withLevel(l)), slabs) < 1e299) return false;
                 }
             }
         }
@@ -619,6 +622,7 @@ NavRaycastHit VolumetricSvo::raycast(const DVec3& a, const DVec3& b, const INavQ
     seg.expand(a);
     seg.expand(b);
     const TileKey k0 = tileAt(seg.lower, 0), k1 = tileAt(seg.upper, 0);
+    const cyskalyr::DRaySlabs slabs = cyskalyr::raySlabs(cyskalyr::DSegment{a, b});
     double best = 1e300;
     for (i32 z = k0.z; z <= k1.z; ++z) {
         for (i32 y = k0.y; y <= k1.y; ++y) {
@@ -632,7 +636,7 @@ NavRaycastHit VolumetricSvo::raycast(const DVec3& a, const DVec3& b, const INavQ
                 k.y = y;
                 k.z = z;
                 const DAabb tb = tileBounds(k);
-                const cyskalyr::TRayInterval<double> span = cyskalyr::intersect(cyskalyr::DSegment{a, b}, tb);
+                const cyskalyr::DRayInterval span = cyskalyr::intersect(slabs, tb, 1.0);
                 if (!span) continue;
                 const u8 l = impl_->bestLevel(k);
                 if (l == 0xFF) {
@@ -640,7 +644,7 @@ NavRaycastHit VolumetricSvo::raycast(const DVec3& a, const DVec3& b, const INavQ
                     best = std::min(best, span.entry);
                     continue;
                 }
-                best = std::min(best, Impl::segmentHit(*impl_->tile(k.withLevel(l)), a, b));
+                best = std::min(best, Impl::segmentHit(*impl_->tile(k.withLevel(l)), slabs));
             }
         }
     }
