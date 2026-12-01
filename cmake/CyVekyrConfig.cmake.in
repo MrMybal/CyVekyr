@@ -2,6 +2,7 @@
 
 include(CMakeFindDependencyMacro)
 find_dependency(Threads)
+find_dependency(CySkalyr 0.9 CONFIG)  # finds CySokl 0.2 itself; use the flavour CyVekyr was built with
 if(@CYVEKYR_ENABLE_CYPRISME@)
     # Hint: the Cyprisme package this CyVekyr was built against.
     find_dependency(Cyprisme CONFIG HINTS "@Cyprisme_DIR@")

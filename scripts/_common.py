@@ -8,6 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 IS_WINDOWS = os.name == "nt"
+CYNGINE = ROOT.parent  # sibling checkouts: CySkalyr, CySokl, Cyprism
 
 
 def find_tool(name: str) -> str:
@@ -23,30 +24,51 @@ def find_tool(name: str) -> str:
     raise RuntimeError(f"{name} not found in PATH or Visual Studio 2022")
 
 
-def run(cmd, cwd=ROOT, check=True):
+def run(cmd, cwd=ROOT, check=True, env=None):
     print(">>", " ".join(str(c) for c in cmd), flush=True)
-    return subprocess.run([str(c) for c in cmd], cwd=cwd, check=check)
+    return subprocess.run([str(c) for c in cmd], cwd=cwd, check=check, env=env)
 
 
-def default_test_preset() -> str:
-    return "windows-x64-tests" if IS_WINDOWS else "portable-tests"
+def default_test_preset(shared: bool = False) -> str:
+    base = "windows-x64-tests" if IS_WINDOWS else "portable-tests"
+    return base + ("-shared" if shared else "")
 
 
 def build_dir(preset: str) -> Path:
     return ROOT / "build" / preset
 
 
-def configure_and_build(preset: str, config: str = "Release", extra=None):
+def dependency_prefixes(shared: bool = False) -> list:
+    """Release prefixes of CySkalyr and CySokl published next to this checkout (same flavour)."""
+    suffix = ("install" if IS_WINDOWS else "install-linux") + ("-shared" if shared else "")
+    return [CYNGINE / "CySkalyr" / "build" / suffix, CYNGINE / "CySokl" / "build" / suffix]
+
+
+def deps_variant_prefixes(variant: str) -> list:
+    """Prefixes built by scripts/build_deps.py for configurations the published prefixes lack."""
+    base = ROOT / "build" / "deps" / variant
+    return [base / "cyskalyr", base / "cysokl"]
+
+
+def prefix_path(prefixes) -> str:
+    return ";".join(str(p).replace("\\", "/") for p in prefixes)
+
+
+def configure_and_build(preset: str, config: str = "Release", extra=None, binary_dir=None):
     cmake = find_tool("cmake")
-    run([cmake, "--preset", preset] + list(extra or []))
-    cmd = [cmake, "--build", build_dir(preset), "--parallel"]
+    out = Path(binary_dir) if binary_dir else build_dir(preset)
+    cmd = [cmake, "--preset", preset] + (["-B", out] if binary_dir else []) + list(extra or [])
+    run(cmd)
+    cmd = [cmake, "--build", out, "--parallel"]
     if IS_WINDOWS:
         cmd += ["--config", config]
     run(cmd)
+    return out
 
 
-def ctest(preset: str, config: str = "Release", label: str = "") -> int:
-    cmd = [find_tool("ctest"), "--test-dir", build_dir(preset), "--output-on-failure"]
+def ctest(preset: str, config: str = "Release", label: str = "", binary_dir=None) -> int:
+    out = Path(binary_dir) if binary_dir else build_dir(preset)
+    cmd = [find_tool("ctest"), "--test-dir", out, "--output-on-failure"]
     if IS_WINDOWS:
         cmd += ["-C", config]
     if label:

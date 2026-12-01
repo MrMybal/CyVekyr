@@ -16,6 +16,11 @@
 
 #include "simd/SimdKernels.h"
 
+#include <cyskalyr/core/Approx.h>
+#include <cyskalyr/core/Version.h>
+#include <cysokl/platform/Cpu.h>
+#include <cysokl/types/Version.h>
+
 #include <atomic>
 #include <cstring>
 #include <new>
@@ -47,6 +52,33 @@ TEST_CASE("Version.and.Status") {
     CHECK(r.ok() && r.value() == 42);
     Result<int> e = Status::Error(StatusCode::NotFound, "missing");
     CHECK(!e.ok() && e.status().code == StatusCode::NotFound);
+}
+
+TEST_CASE("Link.CySkalyrAndCySokl") {
+    // Headers and linked libraries are the same versions, one CySokl copy in the process.
+    CHECK(cyskalyr::linkedVersion() == cyskalyr::kCySkalyrVersion);
+    CHECK(cysokl::linkedVersion() == cysokl::kCySoklVersion);
+    CHECK(cyskalyr::builtAgainstCySoklVersion() == cysokl::linkedVersion());
+    CHECK(cyskalyr::kCySkalyrVersion.major == 0 && cyskalyr::kCySkalyrVersion.minor >= 9);
+    CHECK(cysokl::kCySoklVersion.major == 0 && cysokl::kCySoklVersion.minor >= 2);
+    // No contraction, no fast-math: in this test, in CyVekyr's library and in CySkalyr's.
+    CHECK(cyskalyr::floatEnvironmentIsStrict());
+    CHECK(cyvekyr::libraryFloatEnvironmentIsStrict());
+    CHECK(cyskalyr::libraryFloatEnvironmentIsStrict());
+    std::printf("  CySkalyr %u.%u.%u, CySokl %u.%u.%u, float environment strict\n",
+                unsigned{cyskalyr::kCySkalyrVersion.major}, unsigned{cyskalyr::kCySkalyrVersion.minor},
+                unsigned{cyskalyr::kCySkalyrVersion.patch}, unsigned{cysokl::kCySoklVersion.major},
+                unsigned{cysokl::kCySoklVersion.minor}, unsigned{cysokl::kCySoklVersion.patch});
+}
+
+TEST_CASE("Cpu.Dispatch.FollowsCySoklCeiling") {
+    const SimdLevel best = resolveSimdLevel(SimdLevel::Automatic);
+    cysokl::setMaxCpuBackend(cysokl::CpuBackend::Scalar);
+    CHECK(resolveSimdLevel(SimdLevel::Automatic) == SimdLevel::Scalar);
+    CHECK(!isSimdLevelSupported(best) || best == SimdLevel::Scalar);
+    cysokl::resetMaxCpuBackend();
+    CHECK(resolveSimdLevel(SimdLevel::Automatic) == best);
+    CHECK(cpuFeatures().logicalCores == cysokl::cpuInfo().logicalCores);
 }
 
 TEST_CASE("SoA.AlignedArray.64B") {

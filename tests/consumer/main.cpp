@@ -1,6 +1,10 @@
 // Downstream smoke test built against an installed CyVekyr package.
 #include <cyvekyr/CyVekyr.h>
 
+#include <cyskalyr/core/Approx.h>
+#include <cyskalyr/core/Version.h>
+#include <cysokl/types/Version.h>
+
 #include <cstdio>
 
 int main() {
@@ -17,5 +21,14 @@ int main() {
     const FastEstimateResult e = world.quickProbe({10, 0, 10}, {20, 0, 10}, AgentProfile{});
     std::printf("CyVekyr %s consumer: path found=%d (%.1f m), probe=%s, SIMD=%s\n", kVersionString, r.found, r.length,
                 toString(e.state), toString(resolveSimdLevel(SimdLevel::Automatic)));
-    return r.found ? 0 : 1;
+    const bool linked = cyskalyr::linkedVersion() == cyskalyr::kCySkalyrVersion &&
+                        cyskalyr::builtAgainstCySoklVersion() == cysokl::linkedVersion() &&
+                        cysokl::linkedVersion() == cysokl::kCySoklVersion;
+    const bool strict = cyskalyr::floatEnvironmentIsStrict() && libraryFloatEnvironmentIsStrict() &&
+                        cyskalyr::libraryFloatEnvironmentIsStrict();
+    std::printf("  CySkalyr %u.%u, CySokl %u.%u, versions match=%d, float environment strict=%d\n",
+                unsigned{cyskalyr::kCySkalyrVersion.major}, unsigned{cyskalyr::kCySkalyrVersion.minor},
+                unsigned{cysokl::kCySoklVersion.major}, unsigned{cysokl::kCySoklVersion.minor}, linked ? 1 : 0,
+                strict ? 1 : 0);
+    return r.found && linked && strict ? 0 : 1;
 }

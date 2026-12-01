@@ -36,6 +36,11 @@ function(cyvekyr_configure_simd target_name)
                 target_sources(${target_name} PRIVATE src/simd/Avx512.cpp)
                 if(MSVC)
                     set_source_files_properties(src/simd/Avx512.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
+                elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+                    # Clang makes AVX-512F depend on FMA: -mno-fma would turn AVX-512 off again.
+                    # No contraction instead: the kernels never call an fma intrinsic.
+                    set_source_files_properties(src/simd/Avx512.cpp PROPERTIES
+                        COMPILE_OPTIONS "-mavx512f;-mavx512dq;-mavx512cd;-mavx512bw;-mavx512vl;-ffp-contract=off")
                 else()
                     set_source_files_properties(src/simd/Avx512.cpp PROPERTIES
                         COMPILE_OPTIONS "-mavx512f;-mavx512dq;-mavx512cd;-mavx512bw;-mavx512vl;-mno-fma")

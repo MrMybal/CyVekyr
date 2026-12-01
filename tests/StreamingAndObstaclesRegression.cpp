@@ -181,7 +181,7 @@ TEST_CASE("Obstacles.FastCuttingAndStateToggle") {
     const u32 cut = nav.syncObstacles();
     CHECK(cut >= 1);
     const double cutMs = nav.lastCutMs();
-    CHECK_MSG(cutMs < 1.0, "cut %.3f ms", cutMs);
+    CYV_CHECK_LATENCY(cutMs < 1.0, "cut %.3f ms", cutMs);
     CHECK(nav.polyCount(k) > polysBefore);
     const FinePathResult blocked = findFinePath(nav, s, e);
     REQUIRE(blocked.found);

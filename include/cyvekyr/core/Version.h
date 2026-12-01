@@ -7,4 +7,8 @@ inline constexpr int kVersionMinor = 1;
 inline constexpr int kVersionPatch = 0;
 inline constexpr const char* kVersionString = "0.1.0";
 
+/// False when CyVekyr's compiled library was built with floating-point contraction or fast-math
+/// (the probe of CySkalyr, run inside the library). Results are reproducible only when true.
+[[nodiscard]] bool libraryFloatEnvironmentIsStrict() noexcept;
+
 } // namespace cyvekyr

@@ -107,8 +107,8 @@ TEST_CASE("FastEstimate.StatesAndLatency") {
     mean /= static_cast<double>(us.size());
     const double p50 = us[us.size() / 2], p90 = us[us.size() * 9 / 10], p99 = us[us.size() * 99 / 100];
     // Percentiles, not max: the host may preempt the thread; the probe itself is bounded work.
-    CHECK_MSG(p90 < 50.0, "p90 %.2f us", p90);
-    CHECK_MSG(p50 < 50.0, "p50 %.2f us", p50);
+    CYV_CHECK_LATENCY(p90 < 50.0, "p90 %.2f us", p90);
+    CYV_CHECK_LATENCY(p50 < 50.0, "p50 %.2f us", p50);
     std::printf("  quickPassabilityProbe: mean %.2f us, p50 %.2f us, p90 %.2f us, p99 %.2f us, max %.2f us\n", mean, p50, p90,
                 p99, us.back());
 }
@@ -130,7 +130,7 @@ TEST_CASE("Hpa.MacroRoute20kmUnstreamed") {
     CHECK(m.usesUnknown);
     CHECK_NEAR(m.length(), 19980.0, 1.0);
     CHECK(m.expanded < 16);
-    CHECK_MSG(ms < 0.5, "macro %.3f ms", ms);
+    CYV_CHECK_LATENCY(ms < 0.5, "macro %.3f ms", ms);
     std::printf("  LOD1 macro 20 km: %.3f ms, %u expansions, %zu nodes\n", ms, m.expanded, m.nodes.size());
 }
 
@@ -162,7 +162,7 @@ TEST_CASE("Anytime.LodProgression20kmUnderFrameBudget") {
     CHECK(s->estimate.state == FeasibilityState::Uncertain_NeedsRefinement);
     CHECK(s->estimate.usesUnknownTerritory);
     CHECK(s->estimate.initialDirection.x > 0.99f);
-    CHECK(s->estimate.elapsedUs < 50.0f);
+    CYV_CHECK_LATENCY(s->estimate.elapsedUs < 50.0f, "estimate %.2f us", static_cast<double>(s->estimate.elapsedUs));
 
     const double budgetMs = 1.0;
     double maxStep = 0.0;
@@ -206,9 +206,9 @@ TEST_CASE("Anytime.LodProgression20kmUnderFrameBudget") {
     std::size_t over = 0;
     for (double v : stepMs) over += v > budgetMs + 0.25 ? 1u : 0u;
     // Strict budget on the 99th percentile; isolated outliers = OS preemption on a loaded host.
-    CHECK_MSG(p99Step <= budgetMs + 0.25, "p99 step %.3f ms (budget %.1f)", p99Step, budgetMs);
-    CHECK_MSG(meanStep <= budgetMs, "mean step %.3f ms", meanStep);
-    CHECK_MSG(over * 100 <= stepMs.size(), "%zu steps over budget", over);
+    CYV_CHECK_LATENCY(p99Step <= budgetMs + 0.25, "p99 step %.3f ms (budget %.1f)", p99Step, budgetMs);
+    CYV_CHECK_LATENCY(meanStep <= budgetMs, "mean step %.3f ms", meanStep);
+    CYV_CHECK_LATENCY(over * 100 <= stepMs.size(), "%zu steps over budget", over);
     std::printf("  frame budget %.1f ms: mean %.3f ms, p99 %.3f ms, max %.3f ms, %zu/%zu over budget+0.25\n", budgetMs, meanStep,
                 p99Step, maxStep, over, stepMs.size());
     // Walls force the route through the gaps (z > 40) near every wall.
@@ -249,7 +249,7 @@ TEST_CASE("Anytime.VolumetricTurnRadiusAndQueueFairness") {
     double minClear = 1e9;
     for (const auto& p : w) minClear = std::min(minClear, distance(p.position, WorldPos{64, 64, 64}) - 20.0);
     CHECK_MSG(minClear > 0.0, "clearance %.2f", minClear);
-    CHECK(pf.queue().stats().lastStepMs < 1.35);
+    CYV_CHECK_LATENCY(pf.queue().stats().lastStepMs < 1.35, "last step %.3f ms", pf.queue().stats().lastStepMs);
     // PathQueue: priorities first, round-robin, budget respected.
     PathQueue q;
     q.push(1, 50);
@@ -265,7 +265,7 @@ TEST_CASE("Anytime.VolumetricTurnRadiusAndQueueFairness") {
     });
     REQUIRE(order.size() >= 3);
     CHECK(order[0] == 2 && order[1] == 3 && order[2] == 2);
-    CHECK(q.stats().lastStepMs < 2.3);
+    CYV_CHECK_LATENCY(q.stats().lastStepMs < 2.3, "last step %.3f ms", q.stats().lastStepMs);
 }
 
 CYV_TEST_MAIN()

@@ -96,5 +96,21 @@ inline double nowMs() {
 
 #define CHECK_NEAR(a, b, eps) CHECK_MSG(std::abs(static_cast<double>(a) - static_cast<double>(b)) <= (eps), "%g vs %g", static_cast<double>(a), static_cast<double>(b))
 
+// Time limits (latency, frame budgets, cut times) hold for optimised builds only: Debug and
+// AddressSanitizer runs check results, not speed (the probe takes 60-80 us there, 20-25 us in Release).
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define CYV_SANITIZED 1
+#endif
+#endif
+#if defined(__SANITIZE_ADDRESS__)
+#define CYV_SANITIZED 1
+#endif
+#if defined(NDEBUG) && !defined(CYV_SANITIZED)
+#define CYV_CHECK_LATENCY(cond, ...) CHECK_MSG(cond, __VA_ARGS__)
+#else
+#define CYV_CHECK_LATENCY(cond, ...) ((void)(cond))
+#endif
+
 #define CYV_TEST_MAIN()                                                                                           \
     int main(int argc, char** argv) { return ::cyvtest::runAll(argc, argv); }

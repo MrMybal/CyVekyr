@@ -1,9 +1,11 @@
 #pragma once
 
-// Runtime CPU feature detection and SIMD dispatch (inspired by cydsp/core/Cpu.h).
+// SIMD dispatch of CyVekyr's own kernels. The CPU is detected by CySokl (cysokl::cpuInfo), once
+// per process, and cysokl::setMaxCpuBackend() caps these kernels as it caps CySkalyr's.
 // Kernels are compiled per source file (src/simd/*.cpp) with their own ISA flags; no global
-// -march=native, no fast-math. resolveSimdLevel() picks the best level that is both compiled in
-// and supported by the running CPU / OS.
+// -march=native, no fast-math. resolveSimdLevel() picks the best level that is compiled in,
+// supported by the running CPU / OS and not above the CySokl ceiling. Every level gives the same
+// bits.
 
 #include "cyvekyr/core/Types.h"
 

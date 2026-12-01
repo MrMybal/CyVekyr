@@ -8,6 +8,7 @@
       "architecture": "x64",
       "binaryDir": "${sourceDir}/build/windows-x64",
       "cacheVariables": {
+        "CMAKE_PREFIX_PATH": "${sourceDir}/../CySkalyr/build/install;${sourceDir}/../CySokl/build/install",
         "CYVEKYR_DETERMINISTIC": "ON",
         "CYVEKYR_ENABLE_SIMD": "ON",
         "CYVEKYR_ENABLE_CYPRISME": "OFF",
@@ -23,6 +24,14 @@
         "CYVEKYR_BUILD_TESTS": "ON",
         "CYVEKYR_BUILD_EXAMPLES": "ON",
         "CYVEKYR_WARNINGS_AS_ERRORS": "ON"
+      }
+    },
+    {
+      "name": "windows-x64-tests-shared",
+      "inherits": "windows-x64-tests",
+      "binaryDir": "${sourceDir}/build/windows-x64-tests-shared",
+      "cacheVariables": {
+        "CMAKE_PREFIX_PATH": "${sourceDir}/../CySkalyr/build/install-shared;${sourceDir}/../CySokl/build/install-shared"
       }
     },
     {
@@ -46,7 +55,7 @@
       "binaryDir": "${sourceDir}/build/windows-x64-cyprisme",
       "cacheVariables": {
         "CYVEKYR_ENABLE_CYPRISME": "ON",
-        "CMAKE_PREFIX_PATH": "$env{CYPRISME_PREFIX}"
+        "CMAKE_PREFIX_PATH": "$env{CYPRISME_PREFIX};${sourceDir}/../Cyprism/build/install;${sourceDir}/../CySkalyr/build/install;${sourceDir}/../CySokl/build/install"
       }
     },
     {
@@ -55,6 +64,7 @@
       "binaryDir": "${sourceDir}/build/portable",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_PREFIX_PATH": "${sourceDir}/../CySkalyr/build/install-linux;${sourceDir}/../CySokl/build/install-linux",
         "CYVEKYR_DETERMINISTIC": "ON",
         "CYVEKYR_ENABLE_SIMD": "ON"
       }
@@ -63,7 +73,19 @@
       "name": "portable-tests",
       "inherits": "portable",
       "binaryDir": "${sourceDir}/build/portable-tests",
-      "cacheVariables": { "CYVEKYR_BUILD_TESTS": "ON", "CYVEKYR_BUILD_EXAMPLES": "ON" }
+      "cacheVariables": {
+        "CYVEKYR_BUILD_TESTS": "ON",
+        "CYVEKYR_BUILD_EXAMPLES": "ON",
+        "CYVEKYR_WARNINGS_AS_ERRORS": "ON"
+      }
+    },
+    {
+      "name": "portable-tests-shared",
+      "inherits": "portable-tests",
+      "binaryDir": "${sourceDir}/build/portable-tests-shared",
+      "cacheVariables": {
+        "CMAKE_PREFIX_PATH": "${sourceDir}/../CySkalyr/build/install-linux-shared;${sourceDir}/../CySokl/build/install-linux-shared"
+      }
     },
     {
       "name": "android-arm64",
@@ -73,7 +95,9 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "ANDROID_ABI": "arm64-v8a",
-        "ANDROID_PLATFORM": "android-26",
+        "ANDROID_PLATFORM": "android-28",
+        "CySkalyr_DIR": "${sourceDir}/../CySkalyr/build/install-android-arm64-v8a/lib/cmake/CySkalyr",
+        "CySokl_DIR": "${sourceDir}/../CySokl/build/install-android-arm64-v8a/lib/cmake/CySokl",
         "CYVEKYR_BUILD_TESTS": "OFF"
       }
     }
@@ -81,14 +105,22 @@
   "buildPresets": [
     { "name": "windows-x64", "configurePreset": "windows-x64", "configuration": "Release" },
     { "name": "windows-x64-tests", "configurePreset": "windows-x64-tests", "configuration": "Release" },
+    { "name": "windows-x64-tests-shared", "configurePreset": "windows-x64-tests-shared", "configuration": "Release" },
     { "name": "windows-x64-scalar", "configurePreset": "windows-x64-scalar", "configuration": "Release" },
     { "name": "windows-x64-measurements", "configurePreset": "windows-x64-measurements", "configuration": "Release" },
-    { "name": "portable-tests", "configurePreset": "portable-tests" }
+    { "name": "portable-tests", "configurePreset": "portable-tests" },
+    { "name": "portable-tests-shared", "configurePreset": "portable-tests-shared" }
   ],
   "testPresets": [
     {
       "name": "windows-x64-tests",
       "configurePreset": "windows-x64-tests",
+      "configuration": "Release",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "windows-x64-tests-shared",
+      "configurePreset": "windows-x64-tests-shared",
       "configuration": "Release",
       "output": { "outputOnFailure": true }
     },
@@ -101,6 +133,11 @@
     {
       "name": "portable-tests",
       "configurePreset": "portable-tests",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "portable-tests-shared",
+      "configurePreset": "portable-tests-shared",
       "output": { "outputOnFailure": true }
     }
   ]

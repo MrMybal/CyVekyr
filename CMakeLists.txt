@@ -21,6 +21,18 @@ option(CYVEKYR_BUILD_EXAMPLES "Build CyVekyr example executables" OFF)
 option(CYVEKYR_SANITIZE_ADDRESS "Enable AddressSanitizer (validation builds only)" OFF)
 option(CYVEKYR_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 
+# ---------------------------------------------------------------------------
+# Cyngine base: CySkalyr (maths) and, through it, CySokl (base types). Static or shared, one
+# flavour per process: the flavour is the one of the prefix found on CMAKE_PREFIX_PATH.
+# ---------------------------------------------------------------------------
+find_package(CySkalyr 0.9 CONFIG REQUIRED)
+get_target_property(CYVEKYR_CYSKALYR_TYPE CySkalyr::CySkalyr TYPE)
+if(CYVEKYR_CYSKALYR_TYPE STREQUAL "SHARED_LIBRARY")
+    set(CYVEKYR_DEPENDENCIES_SHARED ON)
+else()
+    set(CYVEKYR_DEPENDENCIES_SHARED OFF)
+endif()
+
 function(cyvekyr_apply_compiler_flags target_name)
     if(MSVC)
         target_compile_options(${target_name} PRIVATE /W4 /wd4324 /permissive- /utf-8 /Zc:__cplusplus)
@@ -43,11 +55,31 @@ function(cyvekyr_apply_compiler_flags target_name)
     endif()
 endfunction()
 
+# Windows has no run path: copy the DLLs of shared CySkalyr / CySokl next to an executable.
+# One copy step per output directory: executables built in parallel never write the same file.
+function(cyvekyr_copy_runtime_dlls target_name)
+    if(WIN32 AND CYVEKYR_DEPENDENCIES_SHARED)
+        string(MD5 cyv_dir_key "${CMAKE_CURRENT_BINARY_DIR}")
+        set(cyv_copy_target "cyvekyr_runtime_dlls_${cyv_dir_key}")
+        if(NOT TARGET ${cyv_copy_target})
+            add_custom_target(${cyv_copy_target}
+                COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:${target_name}>
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:${target_name}> $<TARGET_FILE_DIR:${target_name}>
+                COMMAND_EXPAND_LISTS
+                COMMENT "Copying the CySkalyr / CySokl DLLs next to the executables")
+        endif()
+        add_dependencies(${target_name} ${cyv_copy_target})
+    endif()
+endfunction()
+
 function(cyvekyr_apply_sanitizer target_name)
     if(CYVEKYR_SANITIZE_ADDRESS AND TARGET ${target_name})
         if(MSVC)
             target_compile_options(${target_name} PRIVATE /fsanitize=address /Zi)
             target_link_options(${target_name} PRIVATE /DEBUG /INCREMENTAL:NO)
+            # MSVC's ASan runtime DLL lives next to cl.exe: tests find it through PATH.
+            get_filename_component(cyv_cl_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
+            set(CYVEKYR_ASAN_RUNTIME_DIR "${cyv_cl_dir}" CACHE INTERNAL "")
         else()
             target_compile_options(${target_name} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
             target_link_options(${target_name} PRIVATE -fsanitize=address,undefined)
@@ -100,7 +132,7 @@ target_include_directories(CyVekyrCore
         ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 find_package(Threads REQUIRED)
-target_link_libraries(CyVekyrCore PUBLIC Threads::Threads)
+target_link_libraries(CyVekyrCore PUBLIC Threads::Threads CySkalyr::CySkalyr)
 cyvekyr_configure_simd(CyVekyrCore)
 cyvekyr_apply_compiler_flags(CyVekyrCore)
 cyvekyr_apply_sanitizer(CyVekyrCore)
@@ -197,4 +229,4 @@ install(DIRECTORY Documentation DESTINATION ${CMAKE_INSTALL_DATADIR}/CyVekyr)
 
 message(STATUS "CyVekyr ${PROJECT_VERSION}: SIMD sse2=${CYVEKYR_COMPILED_SSE2} avx2=${CYVEKYR_COMPILED_AVX2} "
                "avx512=${CYVEKYR_COMPILED_AVX512} neon=${CYVEKYR_COMPILED_NEON} deterministic=${CYVEKYR_DETERMINISTIC} "
-               "cyprisme=${CYVEKYR_ENABLE_CYPRISME}")
+               "cyprisme=${CYVEKYR_ENABLE_CYPRISME} CySkalyr=${CySkalyr_VERSION} (${CYVEKYR_CYSKALYR_TYPE})")

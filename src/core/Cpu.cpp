@@ -2,111 +2,65 @@
 
 #include "simd/SimdKernels.h"
 
-#include <thread>
-
-#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
-#define CYVEKYR_ARCH_X86 1
-#if defined(_MSC_VER)
-#include <intrin.h>
-#include <immintrin.h>
-#else
-#include <cpuid.h>
-#endif
-#else
-#define CYVEKYR_ARCH_X86 0
-#endif
-
-#if defined(_M_ARM64) || defined(__aarch64__) || defined(__arm__) || defined(_M_ARM)
-#define CYVEKYR_ARCH_ARM 1
-#if defined(__linux__) && (defined(__aarch64__))
-#include <sys/auxv.h>
-#endif
-#else
-#define CYVEKYR_ARCH_ARM 0
-#endif
+#include <cysokl/platform/Cpu.h>
 
 namespace cyvekyr {
 
 namespace {
 
-#if CYVEKYR_ARCH_X86
-void cpuid(int leaf, int sub, int regs[4]) {
-#if defined(_MSC_VER)
-    __cpuidex(regs, leaf, sub);
-#else
-    unsigned a = 0, b = 0, c = 0, d = 0;
-    __cpuid_count(static_cast<unsigned>(leaf), static_cast<unsigned>(sub), a, b, c, d);
-    regs[0] = static_cast<int>(a);
-    regs[1] = static_cast<int>(b);
-    regs[2] = static_cast<int>(c);
-    regs[3] = static_cast<int>(d);
-#endif
-}
-
-u64 xgetbv0() {
-#if defined(_MSC_VER)
-    return static_cast<u64>(_xgetbv(0));
-#else
-    unsigned lo = 0, hi = 0;
-    __asm__ volatile(".byte 0x0f, 0x01, 0xd0" : "=a"(lo), "=d"(hi) : "c"(0));
-    return (static_cast<u64>(hi) << 32) | lo;
-#endif
-}
-#endif
-
-CpuFeatures detect() {
+// The CPU is detected once per process by CySokl (CPUID + XGETBV on x86, HWCAP on ARM), the same
+// detection CySkalyr dispatches on. Its ceiling (cysokl::setMaxCpuBackend, CYSOKL_MAX_CPU_BACKEND)
+// caps CyVekyr's kernels as well. Every level gives the same bits: only the speed depends on it.
+CpuFeatures fromCySokl() {
+    using cysokl::CpuFeature;
+    const cysokl::CpuInfo& c = cysokl::cpuInfo();
     CpuFeatures f{};
-    const unsigned hw = std::thread::hardware_concurrency();
-    f.logicalCores = hw == 0 ? 1u : hw;
-#if CYVEKYR_ARCH_X86
-    f.x86 = true;
-    int r[4] = {0, 0, 0, 0};
-    cpuid(0, 0, r);
-    const int maxLeaf = r[0];
-    if (maxLeaf >= 1) {
-        cpuid(1, 0, r);
-        f.sse2 = (r[3] & (1 << 26)) != 0;
-        f.sse41 = (r[2] & (1 << 19)) != 0;
-        f.fma = (r[2] & (1 << 12)) != 0;
-        const bool osxsave = (r[2] & (1 << 27)) != 0;
-        f.avx = (r[2] & (1 << 28)) != 0;
-        if (osxsave) {
-            const u64 xcr0 = xgetbv0();
-            f.osAvx = (xcr0 & 0x6) == 0x6;
-            f.osAvx512 = (xcr0 & 0xE6) == 0xE6;
-        }
-    }
-    if (maxLeaf >= 7) {
-        cpuid(7, 0, r);
-        f.avx2 = (r[1] & (1 << 5)) != 0;
-        f.avx512f = (r[1] & (1 << 16)) != 0;
-        f.avx512dq = (r[1] & (1 << 17)) != 0;
-        f.avx512bw = (r[1] & (1 << 30)) != 0;
-        f.avx512vl = (r[1] & (1 << 31)) != 0;
-    }
-#endif
-#if CYVEKYR_ARCH_ARM
-    f.arm = true;
-    f.neon = true;
-#if defined(__linux__) && defined(__aarch64__) && defined(HWCAP_SVE)
-    f.sve = (getauxval(AT_HWCAP) & HWCAP_SVE) != 0;
-#endif
-#endif
+    f.x86 = c.architecture == cysokl::Architecture::X86 || c.architecture == cysokl::Architecture::X64;
+    f.arm = c.architecture == cysokl::Architecture::Arm32 || c.architecture == cysokl::Architecture::Arm64;
+    f.sse2 = c.has(CpuFeature::Sse2);
+    f.sse41 = c.has(CpuFeature::Sse41);
+    f.avx = c.has(CpuFeature::Avx);
+    f.avx2 = c.has(CpuFeature::Avx2);
+    f.fma = c.has(CpuFeature::Fma);
+    f.avx512f = c.has(CpuFeature::Avx512F);
+    f.avx512dq = c.has(CpuFeature::Avx512DQ);
+    f.avx512bw = c.has(CpuFeature::Avx512BW);
+    f.avx512vl = c.has(CpuFeature::Avx512VL);
+    f.osAvx = c.osSupportsAvx;
+    f.osAvx512 = c.osSupportsAvx512;
+    f.neon = c.has(CpuFeature::Neon);
+    f.sve = c.has(CpuFeature::Sve);
+    f.logicalCores = c.logicalCores == 0 ? 1u : c.logicalCores;
     return f;
 }
 
-bool cpuCanRun(SimdLevel level, const CpuFeatures& f) {
+bool toBackend(SimdLevel level, cysokl::CpuBackend& out) {
     switch (level) {
     case SimdLevel::Automatic:
-    case SimdLevel::Scalar: return true;
-    case SimdLevel::Sse2: return f.sse2;
-    case SimdLevel::Avx2: return f.avx2 && f.avx && f.osAvx;
-    case SimdLevel::Avx512:
-        return f.avx512f && f.avx512dq && f.avx512bw && f.avx512vl && f.osAvx && f.osAvx512;
-    case SimdLevel::Neon: return f.neon;
-    case SimdLevel::Sve: return f.sve;
+    case SimdLevel::Scalar: out = cysokl::CpuBackend::Scalar; return true;
+    case SimdLevel::Sse2: out = cysokl::CpuBackend::Sse2; return true;
+    case SimdLevel::Avx2: out = cysokl::CpuBackend::Avx2; return true;
+    case SimdLevel::Avx512: out = cysokl::CpuBackend::Avx512; return true;
+    case SimdLevel::Neon: out = cysokl::CpuBackend::Neon; return true;
+    case SimdLevel::Sve: out = cysokl::CpuBackend::Sve; return true;
     }
     return false;
+}
+
+bool isArmBackend(cysokl::CpuBackend b) { return b == cysokl::CpuBackend::Neon || b == cysokl::CpuBackend::Sve; }
+
+/// True if `b` is at or below the process ceiling `active` (same instruction-set family).
+bool withinCeiling(cysokl::CpuBackend b, cysokl::CpuBackend active) {
+    if (b == cysokl::CpuBackend::Scalar) return true;
+    if (active == cysokl::CpuBackend::Scalar || isArmBackend(b) != isArmBackend(active)) return false;
+    return static_cast<u8>(b) <= static_cast<u8>(active);
+}
+
+bool cpuCanRun(SimdLevel level) {
+    cysokl::CpuBackend b{};
+    if (!toBackend(level, b)) return false;
+    if (b == cysokl::CpuBackend::Scalar) return true;
+    return cysokl::cpuInfo().supports(b) && withinCeiling(b, cysokl::activeCpuBackend());
 }
 
 } // namespace
@@ -125,7 +79,7 @@ const char* toString(SimdLevel level) noexcept {
 }
 
 const CpuFeatures& cpuFeatures() noexcept {
-    static const CpuFeatures features = detect();
+    static const CpuFeatures features = fromCySokl();
     return features;
 }
 
@@ -134,7 +88,7 @@ bool isSimdLevelCompiled(SimdLevel level) noexcept {
 }
 
 bool isSimdLevelSupported(SimdLevel level) noexcept {
-    return isSimdLevelCompiled(level) && cpuCanRun(level, cpuFeatures());
+    return isSimdLevelCompiled(level) && cpuCanRun(level);
 }
 
 SimdLevel resolveSimdLevel(SimdLevel requested) noexcept {

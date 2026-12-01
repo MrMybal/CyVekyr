@@ -2,6 +2,9 @@
 #include "cyvekyr/core/FrameAllocator.h"
 #include "cyvekyr/core/Hash.h"
 #include "cyvekyr/core/JobSystem.h"
+#include "cyvekyr/core/Version.h"
+
+#include <cyskalyr/core/Approx.h>
 
 #include <algorithm>
 #include <atomic>
@@ -16,6 +19,8 @@
 #endif
 
 namespace cyvekyr {
+
+bool libraryFloatEnvironmentIsStrict() noexcept { return cyskalyr::floatEnvironmentIsStrict(); }
 
 // ---------------------------------------------------------------------------------------------
 // Hash

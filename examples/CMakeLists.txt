@@ -8,4 +8,6 @@ foreach(example
     add_executable(${example} ${example}.cpp)
     target_link_libraries(${example} PRIVATE CyVekyr::CyVekyr)
     cyvekyr_apply_compiler_flags(${example})
+    cyvekyr_apply_sanitizer(${example})
+    cyvekyr_copy_runtime_dlls(${example})
 endforeach()
