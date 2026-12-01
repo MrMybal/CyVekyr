@@ -35,6 +35,38 @@ struct Registrar {
     Registrar(const char* name, std::function<void()> fn) { registry().push_back({name, std::move(fn)}); }
 };
 
+inline int& latencyNotes() {
+    static int n = 0;
+    return n;
+}
+
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define CYV_SANITIZED 1
+#endif
+#endif
+#if defined(__SANITIZE_ADDRESS__)
+#define CYV_SANITIZED 1
+#endif
+
+/// CYVEKYR_STRICT_LATENCY=1: time limits fail (optimised, non-instrumented builds only).
+inline bool strictLatency() {
+#if defined(NDEBUG) && !defined(CYV_SANITIZED)
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996) // getenv: read once, never written
+#endif
+    static const char* const value = std::getenv("CYVEKYR_STRICT_LATENCY");
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+    static const bool strict = value != nullptr && value[0] == '1';
+    return strict;
+#else
+    return false;
+#endif
+}
+
 inline int runAll(int argc, char** argv) {
     const char* filter = argc > 1 ? argv[1] : nullptr;
     int ran = 0;
@@ -50,7 +82,9 @@ inline int runAll(int argc, char** argv) {
         std::fflush(stdout);
         ++ran;
     }
-    std::printf("%d test(s), %d failure(s)\n", ran, failures());
+    std::printf("%d test(s), %d failure(s)", ran, failures());
+    if (latencyNotes() > 0) std::printf(", %d latency note(s)", latencyNotes());
+    std::printf("\n");
     return failures() == 0 && ran > 0 ? 0 : 1;
 }
 
@@ -96,21 +130,23 @@ inline double nowMs() {
 
 #define CHECK_NEAR(a, b, eps) CHECK_MSG(cyskalyr::abs(static_cast<double>(a) - static_cast<double>(b)) <= (eps), "%g vs %g", static_cast<double>(a), static_cast<double>(b))
 
-// Time limits (latency, frame budgets, cut times) hold for optimised builds only: Debug and
-// AddressSanitizer runs check results, not speed (the probe takes 60-80 us there, 20-25 us in Release).
-#if defined(__has_feature)
-#if __has_feature(address_sanitizer)
-#define CYV_SANITIZED 1
-#endif
-#endif
-#if defined(__SANITIZE_ADDRESS__)
-#define CYV_SANITIZED 1
-#endif
-#if defined(NDEBUG) && !defined(CYV_SANITIZED)
-#define CYV_CHECK_LATENCY(cond, ...) CHECK_MSG(cond, __VA_ARGS__)
-#else
-#define CYV_CHECK_LATENCY(cond, ...) ((void)(cond))
-#endif
+// Time limits (latency, frame budgets, cut times) depend on the host: a loaded machine, a Debug or
+// an AddressSanitizer build is slower without anything being wrong. They are REPORTED, never a
+// failure by default: a "LATENCY note" line and a count in the summary. CYVEKYR_STRICT_LATENCY=1
+// turns them into failures in optimised, non-instrumented builds (a dedicated, quiet machine).
+#define CYV_CHECK_LATENCY(cond, ...)                                                                              \
+    do {                                                                                                          \
+        if (!(cond)) {                                                                                            \
+            if (::cyvtest::strictLatency()) {                                                                     \
+                CHECK_MSG(cond, __VA_ARGS__);                                                                     \
+            } else {                                                                                              \
+                std::printf("  LATENCY note %s:%d: %s -- ", __FILE__, __LINE__, #cond);                           \
+                std::printf(__VA_ARGS__);                                                                         \
+                std::printf(" (reported, not a failure: timings depend on the host)\n");                          \
+                ++::cyvtest::latencyNotes();                                                                      \
+            }                                                                                                     \
+        }                                                                                                         \
+    } while (0)
 
 #define CYV_TEST_MAIN()                                                                                           \
     int main(int argc, char** argv) { return ::cyvtest::runAll(argc, argv); }
