@@ -4,9 +4,9 @@ Version des sources : **0.2.0**. Aucun statut Alpha, Beta ou Stable n’est éta
 
 ## Changements depuis la 0.1.0 (incompatibles)
 
-CyVekyr repose désormais sur la base Cyngine : CySokl **0.2** (types de base) et CySkalyr **0.9**
-(maths), trouvés par `find_package(CySkalyr 0.9 CONFIG REQUIRED)`, en statique ou en partagé (une
-seule variante par processus).
+CyVekyr repose désormais sur la base Cyngine : CySokl **0.2** (types de base) et CySkalyr **0.9** ou
+plus (maths ; vérifié avec la 0.10), trouvés par `find_package(CySkalyr 0.9 CONFIG REQUIRED)`, en
+statique ou en partagé (une seule variante par processus, sous Windows, Linux et Android).
 
 - **Repère et unité.** +X avant, +Y droite, +Z haut, main gauche ; **1.0 = 1 cm**. Toutes les
   positions, longueurs, vitesses et valeurs par défaut sont en cm (gravité 981 cm/s²). Faces avant :
@@ -41,7 +41,7 @@ seule variante par processus).
 
 ## Limites connues
 
-- Cibles exécutées : Windows x64 (MSVC 19.44, dépendances statiques et partagées, Debug, ASan), Linux x64 (GCC 13, Clang 18), Android arm64-v8a (NDK r27, API 28, Meta Quest 3). macOS n’a jamais été construit. La variante partagée n’est pas encore proposée sur Android.
+- Cibles exécutées : Windows x64 (MSVC 19.44, dépendances statiques et partagées, Debug, ASan), Linux x64 (GCC 13, Clang 18), Android arm64-v8a (NDK r27, API 28, Meta Quest 3, statique et partagé). macOS n’a jamais été construit.
 - Certains seuils sont des longueurs absolues (pas du lancer contre les obstacles, marges du sol) : convertis en cm, mais pas relatifs à l’échelle.
 - Les indices de tuiles du sol sont des `i32` : ils débordent au-delà d’environ 6,9e12 cm de l’origine.
 - Les agents Surface sont reprojetés dans `CrowdSimulator::prepare()`, hors de la boucle critique.

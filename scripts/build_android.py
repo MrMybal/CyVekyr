@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Cross-compiles CyVekyr::Core for Android arm64-v8a (NEON kernels) with the NDK CMake toolchain,
-against the static Android prefixes of CySkalyr and CySokl (API level 28). With --run-tests the
-tests are built too, pushed to a device with adb and run there.
-NDK lookup: --ndk, $ANDROID_NDK_HOME, $ANDROID_NDK_ROOT, then the newest <Android SDK>/ndk/*.
-
-The shared flavour is not offered: the shared Android prefix of CySokl is still 0.1.0."""
+against the Android prefixes of CySkalyr and CySokl (API level 28): static by default, shared with
+--shared (libcyskalyr.so and libcysokl.so are then pushed next to the programs run on the device).
+With --run-tests the tests are built too, pushed to a device with adb and run there.
+NDK lookup: --ndk, $ANDROID_NDK_HOME, $ANDROID_NDK_ROOT, then the newest <Android SDK>/ndk/*."""
 
 import argparse
 import os
@@ -32,14 +31,22 @@ def adb() -> str:
     raise SystemExit(1)
 
 
-def run_on_device(out: Path) -> None:
+def push_libraries(a: str, remote: str, libraries: list) -> str:
+    """Pushes the shared libraries a program needs; returns the shell prefix that finds them."""
+    for lib in libraries:
+        subprocess.run([a, "push", str(lib), f"{remote}/{lib.name}"], check=True, capture_output=True)
+    return f"LD_LIBRARY_PATH={remote} " if libraries else ""
+
+
+def run_on_device(out: Path, libraries: list) -> None:
     a = adb()
     remote = "/data/local/tmp/cyvekyr-tests"
     subprocess.run([a, "shell", f"mkdir -p {remote}"], check=True)
+    env = push_libraries(a, remote, libraries)
     failures = []
     for name in TESTS:
         subprocess.run([a, "push", str(out / "tests" / name), f"{remote}/{name}"], check=True, capture_output=True)
-        rc = subprocess.run([a, "shell", f"chmod 755 {remote}/{name} && cd {remote} && ./{name}"]).returncode
+        rc = subprocess.run([a, "shell", f"chmod 755 {remote}/{name} && cd {remote} && {env}./{name}"]).returncode
         print(f"=== {name}: {'OK' if rc == 0 else 'FAILED'}", flush=True)
         if rc != 0:
             failures.append(name)
@@ -69,21 +76,26 @@ def main() -> int:
     ap.add_argument("--ndk", default="")
     ap.add_argument("--abi", default="arm64-v8a")
     ap.add_argument("--platform", default="android-28")
+    ap.add_argument("--shared", action="store_true", help="link the shared CySkalyr / CySokl prefixes")
+    ap.add_argument("--clean", action="store_true", help="rebuild everything (after the dependency prefixes changed)")
     ap.add_argument("--run-tests", action="store_true", help="build the tests and run them on a device (adb)")
     ap.add_argument("--install", action="store_true",
                     help="install to build/staging/install-android-<abi> and build the consumer against it "
                          "(run on the device when one is connected)")
     ap.add_argument("--publish", action="store_true",
-                    help="after --install passed, copy the package to build/install-android-<abi>, file by file")
+                    help="after --install passed, copy the package to build/install-android-<abi>[-shared], "
+                         "file by file")
     args = ap.parse_args()
     ndk = find_ndk(args.ndk)
     cmake = find_tool("cmake")
-    out = ROOT / "build" / f"android-{args.abi}"
-    skalyr = CYNGINE / "CySkalyr" / "build" / f"install-android-{args.abi}"
-    sokl = CYNGINE / "CySokl" / "build" / f"install-android-{args.abi}"
+    flavour = f"android-{args.abi}" + ("-shared" if args.shared else "")
+    out = ROOT / "build" / flavour
+    skalyr = CYNGINE / "CySkalyr" / "build" / f"install-{flavour}"
+    sokl = CYNGINE / "CySokl" / "build" / f"install-{flavour}"
     for p in (skalyr, sokl):
         if not (p / "lib" / "cmake").exists():
             die(f"Android prefix missing: {p}")
+    libraries = [skalyr / "lib" / "libcyskalyr.so", sokl / "lib" / "libcysokl.so"] if args.shared else []
     gen = []
     ninja = None
     try:
@@ -97,19 +109,19 @@ def main() -> int:
          # The NDK toolchain restricts find_package to its sysroot: name both packages.
          f"-DCySkalyr_DIR={skalyr / 'lib' / 'cmake' / 'CySkalyr'}", f"-DCySokl_DIR={sokl / 'lib' / 'cmake' / 'CySokl'}",
          f"-DCYVEKYR_BUILD_TESTS={'ON' if args.run_tests else 'OFF'}", "-DCYVEKYR_WARNINGS_AS_ERRORS=ON"])
-    run([cmake, "--build", out, "--parallel"])
+    run([cmake, "--build", out, "--parallel", *(["--clean-first"] if args.clean else [])])
     print(f"Android {args.abi} build: OK ({out})")
     if args.run_tests:
-        run_on_device(out)
+        run_on_device(out, libraries)
         print("Android tests on the device: OK")
     if args.publish and not args.install:
         die("--publish needs --install (the package is checked before it is published)")
     if args.install:
-        staging = ROOT / "build" / "staging" / f"install-android-{args.abi}"
+        staging = ROOT / "build" / "staging" / f"install-{flavour}"
         if staging.exists():
             shutil.rmtree(staging)  # a staging prefix only: the published one is never removed
         run([cmake, "--install", out, "--prefix", staging])
-        consumer = ROOT / "build" / f"consumer-check-android-{args.abi}"
+        consumer = ROOT / "build" / f"consumer-check-{flavour}"
         if consumer.exists():
             shutil.rmtree(consumer)
         run([cmake, "-S", ROOT / "tests" / "consumer", "-B", consumer, *gen,
@@ -121,17 +133,21 @@ def main() -> int:
         devices = subprocess.run([adb(), "devices"], capture_output=True, text=True).stdout.splitlines()[1:]
         if any(line.strip().endswith("device") for line in devices):
             a = adb()
-            remote = "/data/local/tmp/cyvekyr_consumer"
-            subprocess.run([a, "push", str(consumer / "cyvekyr_consumer"), remote], check=True, capture_output=True)
-            rc = subprocess.run([a, "shell", f"chmod 755 {remote} && {remote}"]).returncode
-            subprocess.run([a, "shell", f"rm -f {remote}"], check=False)
+            remote = "/data/local/tmp/cyvekyr-consumer"
+            subprocess.run([a, "shell", f"mkdir -p {remote}"], check=True)
+            env = push_libraries(a, remote, libraries)
+            subprocess.run([a, "push", str(consumer / "cyvekyr_consumer"), f"{remote}/cyvekyr_consumer"], check=True,
+                           capture_output=True)
+            rc = subprocess.run([a, "shell", f"chmod 755 {remote}/cyvekyr_consumer && cd {remote} && "
+                                             f"{env}./cyvekyr_consumer"]).returncode
+            subprocess.run([a, "shell", f"rm -rf {remote}"], check=False)
             if rc != 0:
                 die("the consumer failed on the device")
             print("Android consumer on the device: OK")
         else:
             print("Android consumer built (no device connected: not run)")
         if args.publish:
-            publish(staging, ROOT / "build" / f"install-android-{args.abi}")
+            publish(staging, ROOT / "build" / f"install-{flavour}")
     return 0
 
 

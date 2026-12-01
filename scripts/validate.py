@@ -55,6 +55,7 @@ def main() -> int:
     ap.add_argument("--measurements", action="store_true")
     ap.add_argument("--install-prefix", default="", help="staging prefix (default build/staging/install[-shared])")
     ap.add_argument("--skip-install", action="store_true")
+    ap.add_argument("--clean", action="store_true", help="rebuild everything (after the dependency prefixes changed)")
     ap.add_argument("--publish", action="store_true", help="after a full pass, copy the staged package to build/install[-shared]")
     args = ap.parse_args()
 
@@ -80,7 +81,7 @@ def main() -> int:
     if args.asan:
         extra.append("-DCYVEKYR_SANITIZE_ADDRESS=ON")
     binary_dir = build_dir(preset).with_name(f"{preset}-{variant}") if variant else build_dir(preset)
-    configure_and_build(preset, args.config, extra, binary_dir)
+    configure_and_build(preset, args.config, extra, binary_dir, args.clean)
     for jalon in range(6):
         label = f"jalon{jalon}"
         print(f"=== {label} ===", flush=True)
@@ -90,14 +91,14 @@ def main() -> int:
         scalar = "windows-x64-scalar" if IS_WINDOWS else "portable-tests"
         scalar_dir = build_dir(scalar) if IS_WINDOWS else build_dir("portable-tests-scalar")
         scalar_extra = [f"-DCMAKE_PREFIX_PATH={prefix_path(dependencies)}", "-DCYVEKYR_ENABLE_SIMD=OFF"]
-        configure_and_build(scalar, args.config, scalar_extra, scalar_dir)
+        configure_and_build(scalar, args.config, scalar_extra, scalar_dir, args.clean)
         if ctest(scalar, args.config, "", scalar_dir) != 0:
             die("scalar-only build failed")
     if args.measurements:
         meas = "windows-x64-measurements" if IS_WINDOWS else preset
         meas_dir = build_dir(meas) if IS_WINDOWS else build_dir("portable-tests-measurements")
         configure_and_build(meas, args.config, [f"-DCMAKE_PREFIX_PATH={prefix_path(dependencies)}",
-                                                "-DCYVEKYR_BUILD_MEASUREMENTS=ON"], meas_dir)
+                                                "-DCYVEKYR_BUILD_MEASUREMENTS=ON"], meas_dir, args.clean)
         exe = meas_dir / "tests" / (f"{args.config}/Measurements.exe" if IS_WINDOWS else "Measurements")
         run([exe, meas_dir / "measurements.json"])
     if args.asan and not args.skip_install:

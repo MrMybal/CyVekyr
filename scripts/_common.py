@@ -54,7 +54,7 @@ def prefix_path(prefixes) -> str:
     return ";".join(str(p).replace("\\", "/") for p in prefixes)
 
 
-def configure_and_build(preset: str, config: str = "Release", extra=None, binary_dir=None):
+def configure_and_build(preset: str, config: str = "Release", extra=None, binary_dir=None, clean: bool = False):
     cmake = find_tool("cmake")
     out = Path(binary_dir) if binary_dir else build_dir(preset)
     cmd = [cmake, "--preset", preset] + (["-B", out] if binary_dir else []) + list(extra or [])
@@ -62,6 +62,10 @@ def configure_and_build(preset: str, config: str = "Release", extra=None, binary
     cmd = [cmake, "--build", out, "--parallel"]
     if IS_WINDOWS:
         cmd += ["--config", config]
+    if clean:
+        # Published prefixes keep the dates of their sources: a new CySkalyr / CySokl can have older
+        # header dates than the objects built against the previous one. Rebuild everything.
+        cmd += ["--clean-first"]
     run(cmd)
     return out
 

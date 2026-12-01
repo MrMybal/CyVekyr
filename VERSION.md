@@ -4,8 +4,9 @@ Source version: **0.2.0**. No Alpha, Beta or Stable designation is established f
 
 ## Changes since 0.1.0 (breaking)
 
-CyVekyr now stands on the Cyngine base: CySokl **0.2** (base types) and CySkalyr **0.9** (maths),
-found with `find_package(CySkalyr 0.9 CONFIG REQUIRED)`, static or shared (one flavour per process).
+CyVekyr now stands on the Cyngine base: CySokl **0.2** (base types) and CySkalyr **0.9** or later
+(maths; checked with 0.10), found with `find_package(CySkalyr 0.9 CONFIG REQUIRED)`, static or
+shared (one flavour per process, on Windows, Linux and Android).
 
 - **Frame and unit.** +X forward, +Y right, +Z up, left-handed; **1.0 = 1 cm**. Every position,
   length, speed and default is in cm (gravity 981 cm/s^2). Front faces: `cross(b - a, c - a)`,
@@ -40,8 +41,8 @@ found with `find_package(CySkalyr 0.9 CONFIG REQUIRED)`, static or shared (one f
 ## Known limitations
 
 - Exercised targets: Windows x64 (MSVC 19.44, static and shared dependencies, Debug, ASan),
-  Linux x64 (GCC 13, Clang 18), Android arm64-v8a (NDK r27, API 28, Meta Quest 3). macOS has never
-  been built. The shared flavour is not offered on Android yet.
+  Linux x64 (GCC 13, Clang 18), Android arm64-v8a (NDK r27, API 28, Meta Quest 3, static and
+  shared). macOS has never been built.
 - Some thresholds are absolute lengths (obstacle sphere tracing step, Ground margins), converted to
   cm but not relative to the scale.
 - Ground tile indices are `i32`: beyond about 6.9e12 cm from the origin they overflow.
