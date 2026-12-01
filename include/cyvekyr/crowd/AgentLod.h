@@ -15,9 +15,9 @@ namespace cyvekyr {
 enum class AgentLodLevel : cysokl::u8 { Lod0_Near = 0, Lod1_Mid = 1, Lod2_Far = 2, Lod3_Analytical = 3 };
 
 struct AgentLodConfig {
-    float nearDistance = 40.0f;
-    float midDistance = 120.0f;
-    float farDistance = 300.0f;
+    float nearDistance = 4000.0f; ///< cm
+    float midDistance = 12000.0f; ///< cm
+    float farDistance = 30000.0f; ///< cm
     cysokl::u32 midPeriod = 2;   ///< 2..4
     cysokl::u32 farPeriod = 8;   ///< 8..16
     cysokl::u32 updatePeriod = 4;

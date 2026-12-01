@@ -16,9 +16,9 @@ inline constexpr LaneId kInvalidLane = 0;
 
 struct LaneDesc {
     std::vector<cyskalyr::DVec3> points;
-    float width = 3.0f;
+    float width = 300.0f;    ///< cm
     bool bidirectional = false;
-    float speedLimit = 0.0f; ///< 0 = unlimited
+    float speedLimit = 0.0f; ///< cm/s, 0 = unlimited
     cysokl::u32 tags = 0;
 };
 
@@ -40,8 +40,8 @@ public:
     LaneId addLane(const LaneDesc& desc);
     /// Connects the end of `from` to the start of `to`.
     void connect(LaneId from, LaneId to);
-    /// Connects every lane end to lane starts within `tolerance` metres. Returns connections made.
-    cysokl::u32 autoConnect(double tolerance = 0.5);
+    /// Connects every lane end to lane starts within `tolerance` cm. Returns connections made.
+    cysokl::u32 autoConnect(double tolerance = 50.0);
 
     [[nodiscard]] LaneId reverseOf(LaneId id) const;
     [[nodiscard]] double laneLength(LaneId id) const;

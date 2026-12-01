@@ -27,7 +27,7 @@ void FlowField::computeMacro(u32 maxNodes) {
     domainRevision_ = domain_.revision();
     goalValid_ = domain_.locateMacro(goal_, goalMacro_);
     NavLocation loc;
-    goalNode_ = domain_.locate(goal_, 2.0, loc) ? loc.node : FineNodeRef{};
+    goalNode_ = domain_.locate(goal_, 200.0, loc) ? loc.node : FineNodeRef{};
     if (!goalValid_) return;
     using E = std::pair<float, MacroNodeId>;
     auto cmp = [](const E& a, const E& b) {

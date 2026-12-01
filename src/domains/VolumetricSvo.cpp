@@ -45,7 +45,7 @@ struct SIsland {
 
 struct SvoTile final : TileBuildData {
     u8 D = 6;
-    double unit = 1.0;
+    double unit = 100.0;
     DVec3 minCorner{};
     std::vector<SvoNode> nodes;
     std::vector<u32> leaves;   ///< free leaf -> node
@@ -493,7 +493,7 @@ bool VolumetricSvo::locate(const DVec3& p, double maxDistance, NavLocation& out)
     if (!blocked && leaf != kNone) {
         out.node = FineNodeRef{t->key, leaf};
         out.position = p;
-        out.normal = {0, 1, 0};
+        out.normal = {0, 0, 1};
         return true;
     }
     std::vector<FineNodeRef> cands;
@@ -512,7 +512,7 @@ bool VolumetricSvo::locate(const DVec3& p, double maxDistance, NavLocation& out)
             found = true;
         }
     }
-    out.normal = {0, 1, 0};
+    out.normal = {0, 0, 1};
     return found;
 }
 
@@ -539,7 +539,7 @@ DVec3 VolumetricSvo::fineNodePosition(const FineNodeRef& node) const {
     const SvoTile* t = impl_->tile(node.tile);
     return t && node.node < t->leaves.size() ? t->leafCenter(node.node) : DVec3{};
 }
-DVec3 VolumetricSvo::fineNodeNormal(const FineNodeRef&) const { return {0, 1, 0}; }
+DVec3 VolumetricSvo::fineNodeNormal(const FineNodeRef&) const { return {0, 0, 1}; }
 ObstacleId VolumetricSvo::fineNodeObstacle(const FineNodeRef& node) const {
     const SvoTile* t = impl_->tile(node.tile);
     return t && node.node < t->leaves.size() ? impl_->leafObstacle(*t, node.node) : kNoObstacle;
@@ -593,9 +593,9 @@ void VolumetricSvo::smoothPath(const std::vector<FineNodeRef>& corridor, const D
     for (std::size_t k = 0; k < pruned.size(); ++k) {
         NavWaypoint w;
         w.position = pruned[k];
-        w.normal = {0, 1, 0};
-        const DVec3 dir = k + 1 < pruned.size() ? pruned[k + 1] - pruned[k] : (k > 0 ? pruned[k] - pruned[k - 1] : DVec3{0, 0, 1});
-        w.tangentForward = normalizeOr(dir, DVec3{0, 0, 1}, 1e-300);
+        w.normal = {0, 0, 1};
+        const DVec3 dir = k + 1 < pruned.size() ? pruned[k + 1] - pruned[k] : (k > 0 ? pruned[k] - pruned[k - 1] : DVec3{1, 0, 0});
+        w.tangentForward = normalizeOr(dir, DVec3{1, 0, 0}, 1e-300);
         NavLocation loc;
         if (locate(pruned[k], impl_->cfg.agentRadius * 2.0, loc)) w.node = loc.node;
         if (k + 1 == pruned.size()) w.flags = Waypoint_Goal;

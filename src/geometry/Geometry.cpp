@@ -19,12 +19,12 @@ namespace cyvekyr {
 // ---------------------------------------------------------------------------------------------
 // Gravity
 // ---------------------------------------------------------------------------------------------
-UniformGravity::UniformGravity(const DVec3& upDir, double g) : up_(normalizeOr(upDir, DVec3{0.0, 1.0, 0.0}, 1e-300)), g_(g) {}
+UniformGravity::UniformGravity(const DVec3& upDir, double g) : up_(normalizeOr(upDir, DVec3{0.0, 0.0, 1.0}, 1e-300)), g_(g) {}
 
 RadialGravity::RadialGravity(const DVec3& center, double surfaceRadius, double surfaceG)
     : center_(center), radius_(surfaceRadius), g_(surfaceG) {}
 
-DVec3 RadialGravity::up(const DVec3& p) const noexcept { return normalizeOr(p - center_, DVec3{0.0, 1.0, 0.0}, 1e-300); }
+DVec3 RadialGravity::up(const DVec3& p) const noexcept { return normalizeOr(p - center_, DVec3{0.0, 0.0, 1.0}, 1e-300); }
 
 double RadialGravity::magnitude(const DVec3& p) const noexcept {
     const double r = std::max(distance(p, center_), radius_ * 1e-3);
@@ -34,12 +34,12 @@ double RadialGravity::magnitude(const DVec3& p) const noexcept {
 
 TangentFrame makeTangentFrame(const DVec3& up, const DVec3& forwardHint) noexcept {
     TangentFrame f;
-    f.up = normalizeOr(up, DVec3{0.0, 1.0, 0.0}, 1e-300);
+    f.up = normalizeOr(up, DVec3{0.0, 0.0, 1.0}, 1e-300);
     DVec3 fwd = projectOnPlane(forwardHint, f.up);
     if (lengthSquared(fwd) < 1e-12) {
-        fwd = projectOnPlane(cyskalyr::abs(f.up.x) < 0.9 ? DVec3{1.0, 0.0, 0.0} : DVec3{0.0, 0.0, 1.0}, f.up);
+        fwd = projectOnPlane(cyskalyr::abs(f.up.y) < 0.9 ? DVec3{0.0, 1.0, 0.0} : DVec3{1.0, 0.0, 0.0}, f.up);
     }
-    f.forward = normalizeOr(fwd, DVec3{0.0, 1.0, 0.0}, 1e-300);
+    f.forward = normalizeOr(fwd, DVec3{0.0, 0.0, 1.0}, 1e-300);
     f.right = cross(f.up, f.forward);
     return f;
 }
@@ -82,14 +82,14 @@ void TriangleMeshProvider::addQuad(const DVec3& a, const DVec3& b, const DVec3& 
 void TriangleMeshProvider::addBox(const DVec3& center, const DVec3& h, const DQuat& rot, u32 subdiv, bool inward,
                                   u32 flags) {
     auto P = [&](double x, double y, double z) { return center + cyskalyr::rotate(rot, DVec3{x * h.x, y * h.y, z * h.z}); };
-    // Each face: corners counter-clockwise seen from outside.
+    // Each face: cross(q1 - q0, q2 - q0) points out of the box (clockwise seen from outside, left-handed).
     const std::array<std::array<DVec3, 4>, 6> faces = {{
-        {{{1, -1, -1}, {1, 1, -1}, {1, 1, 1}, {1, -1, 1}}},     // +X
-        {{{-1, -1, 1}, {-1, 1, 1}, {-1, 1, -1}, {-1, -1, -1}}}, // -X
         {{{-1, 1, -1}, {-1, 1, 1}, {1, 1, 1}, {1, 1, -1}}},     // +Y
-        {{{-1, -1, 1}, {-1, -1, -1}, {1, -1, -1}, {1, -1, 1}}}, // -Y
+        {{{1, -1, -1}, {1, -1, 1}, {-1, -1, 1}, {-1, -1, -1}}}, // -Y
         {{{-1, -1, 1}, {1, -1, 1}, {1, 1, 1}, {-1, 1, 1}}},     // +Z
         {{{1, -1, -1}, {-1, -1, -1}, {-1, 1, -1}, {1, 1, -1}}}, // -Z
+        {{{1, -1, -1}, {1, 1, -1}, {1, 1, 1}, {1, -1, 1}}},     // +X
+        {{{-1, 1, -1}, {-1, -1, -1}, {-1, -1, 1}, {-1, 1, 1}}}, // -X
     }};
     for (const auto& f : faces) {
         DVec3 q[4];
@@ -102,9 +102,9 @@ void TriangleMeshProvider::addBox(const DVec3& center, const DVec3& h, const DQu
 void TriangleMeshProvider::addIcosphere(const DVec3& center, double radius, u32 subdivisions, bool inward,
                                         u32 flags) {
     const double t = (1.0 + cyskalyr::sqrt(5.0)) / 2.0;
-    std::vector<DVec3> v = {{-1, t, 0}, {1, t, 0}, {-1, -t, 0}, {1, -t, 0}, {0, -1, t}, {0, 1, t},
-                              {0, -1, -t}, {0, 1, -t}, {t, 0, -1}, {t, 0, 1}, {-t, 0, -1}, {-t, 0, 1}};
-    for (auto& p : v) p = normalizeOr(p, DVec3{0.0, 1.0, 0.0}, 1e-300);
+    std::vector<DVec3> v = {{0, -1, t}, {0, 1, t}, {0, -1, -t}, {0, 1, -t}, {t, 0, -1}, {t, 0, 1},
+                              {-t, 0, -1}, {-t, 0, 1}, {-1, t, 0}, {1, t, 0}, {-1, -t, 0}, {1, -t, 0}};
+    for (auto& p : v) p = normalizeOr(p, DVec3{0.0, 0.0, 1.0}, 1e-300);
     std::vector<std::array<u32, 3>> f = {{0, 11, 5}, {0, 5, 1},  {0, 1, 7},   {0, 7, 10}, {0, 10, 11},
                                          {1, 5, 9},  {5, 11, 4}, {11, 10, 2}, {10, 7, 6}, {7, 1, 8},
                                          {3, 9, 4},  {3, 4, 2},  {3, 2, 6},   {3, 6, 8},  {3, 8, 9},
@@ -116,7 +116,7 @@ void TriangleMeshProvider::addIcosphere(const DVec3& center, double radius, u32 
             const auto key = std::make_pair(std::min(a, b), std::max(a, b));
             auto it = mid.find(key);
             if (it != mid.end()) return it->second;
-            v.push_back(normalizeOr((v[a] + v[b]) * 0.5, DVec3{0.0, 1.0, 0.0}, 1e-300));
+            v.push_back(normalizeOr((v[a] + v[b]) * 0.5, DVec3{0.0, 0.0, 1.0}, 1e-300));
             const u32 idx = static_cast<u32>(v.size() - 1);
             mid.emplace(key, idx);
             return idx;
@@ -223,7 +223,7 @@ void TriangleMeshProvider::build() {
 
 DAabb TriangleMeshProvider::worldBounds() const {
     if (hasExplicitBounds_) return explicitBounds_;
-    if (bounds_.isEmpty()) return DAabb({-1, -1, -1}, {1, 1, 1});
+    if (bounds_.isEmpty()) return DAabb({-100, -100, -100}, {100, 100, 100});
     return cyskalyr::inflated(bounds_, padding_);
 }
 

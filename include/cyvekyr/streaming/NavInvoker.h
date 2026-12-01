@@ -16,12 +16,12 @@ namespace cyvekyr {
 struct NavInvokerDesc {
     cyskalyr::DVec3 position{};
     cyskalyr::DVec3 velocity{};
-    double radius = 48.0;                  ///< Near radius (always requested).
-    double predictiveSpeedThreshold = 15.0; ///< m/s above which the forward cone kicks in.
+    double radius = 4800.0;                ///< Near radius (always requested), cm.
+    double predictiveSpeedThreshold = 1500.0; ///< cm/s above which the forward cone kicks in.
     double lookAheadSeconds = 2.0;
-    double maxDeceleration = 12.0;         ///< m/s^2, braking distance term.
+    double maxDeceleration = 1200.0;       ///< cm/s^2, braking distance term.
     double coneHalfAngleDeg = 20.0;        ///< Cone aperture at the threshold speed (narrows with speed).
-    double levelSpeedStep = 40.0;          ///< Speed per resolution level (L = floor(log2(v / step))).
+    double levelSpeedStep = 4000.0;        ///< cm/s per resolution level (L = floor(log2(v / step))).
     cysokl::u32 domainMask = 0x7u;                 ///< Bit per LocomotionDomain.
     float priorityBias = 0.0f;             ///< Added to priorities (lower = sooner).
 };

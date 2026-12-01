@@ -28,7 +28,7 @@ void applyTurnRadius(std::vector<NavWaypoint>& w, double radius) {
         const DVec3 d1 = normalizeOr(b - a, DVec3{}, 1e-300), d2 = normalizeOr(c - b, DVec3{}, 1e-300);
         const double cosT = std::clamp(dot(d1, d2), -1.0, 1.0);
         const double theta = cyskalyr::acos(cosT);
-        if (theta < 1e-3 || lab < 1e-6 || lbc < 1e-6 || (w[i].flags & Waypoint_OffMeshLink)) {
+        if (theta < 1e-3 || lab < 1e-4 || lbc < 1e-4 || (w[i].flags & Waypoint_OffMeshLink)) {
             out.push_back(w[i]);
             continue;
         }
@@ -138,7 +138,7 @@ struct AnytimePathfinder::Impl {
                 }
             }
             if (stop) {
-                const bool atEnd = i + 1 == path.size() && distance(carrot, path.back()) < 1e-6;
+                const bool atEnd = i + 1 == path.size() && distance(carrot, path.back()) < 1e-4;
                 r.windowGoal = atEnd;
                 break;
             }

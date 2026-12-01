@@ -164,7 +164,7 @@ struct FinePathResult {
 };
 
 FinePathResult findFinePath(const INavDomain& domain, const cyskalyr::DVec3& start, const cyskalyr::DVec3& goal,
-                            const INavQueryFilter* filter = nullptr, double locateRadius = 2.0);
+                            const INavQueryFilter* filter = nullptr, double locateRadius = 200.0);
 
 /// Length of a waypoint polyline.
 [[nodiscard]] double waypointsLength(const std::vector<NavWaypoint>& wps);

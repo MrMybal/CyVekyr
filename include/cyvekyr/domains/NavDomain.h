@@ -60,8 +60,8 @@ enum NavWaypointFlags : cysokl::u32 {
 /// ceilings; `tangentForward` is the travel direction projected in the tangent plane.
 struct NavWaypoint {
     cyskalyr::DVec3 position{};
-    cyskalyr::DVec3 normal{0.0, 1.0, 0.0};
-    cyskalyr::DVec3 tangentForward{0.0, 0.0, 1.0};
+    cyskalyr::DVec3 normal{0.0, 0.0, 1.0};
+    cyskalyr::DVec3 tangentForward{1.0, 0.0, 0.0};
     FineNodeRef node{};
     cysokl::u32 flags = Waypoint_None;
     ObstacleId obstacle = kNoObstacle;
@@ -70,7 +70,7 @@ struct NavWaypoint {
 struct NavLocation {
     FineNodeRef node{};
     cyskalyr::DVec3 position{}; ///< Projected on the navigable representation.
-    cyskalyr::DVec3 normal{0.0, 1.0, 0.0};
+    cyskalyr::DVec3 normal{0.0, 0.0, 1.0};
     [[nodiscard]] bool valid() const { return node.valid(); }
 };
 
@@ -136,7 +136,7 @@ public:
     [[nodiscard]] virtual cysokl::u8 maxLevel() const = 0;
     /// True for 2.5D tilings (Ground): invokers then sample the tangent plane only.
     [[nodiscard]] virtual bool planarTiling() const { return false; }
-    [[nodiscard]] virtual cyskalyr::DVec3 upAt(const cyskalyr::DVec3&) const { return {0.0, 1.0, 0.0}; }
+    [[nodiscard]] virtual cyskalyr::DVec3 upAt(const cyskalyr::DVec3&) const { return {0.0, 0.0, 1.0}; }
 
     [[nodiscard]] virtual bool isTileBuilt(const TileKey& key) const = 0;
     /// Finest built level at this place (key.level ignored), 0xFF if none.

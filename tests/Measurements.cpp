@@ -1,6 +1,6 @@
 // Jalon 5 measurements (CYVEKYR_BUILD_MEASUREMENTS=ON). Prints a table and, with an argument,
 // writes the same numbers as JSON. Numbers depend on the host; they are not pass/fail gates
-// except for sanity (finite, non-zero work).
+// except for sanity (finite, non-zero work). Cyngine frame: +X forward, +Y right, +Z up, 1 unit = 1 cm.
 
 #if defined(_MSC_VER)
 #define _CRT_SECURE_NO_WARNINGS
@@ -59,8 +59,10 @@ double median(std::vector<double> v) {
 
 TEST_CASE("Measure.TileBuildAndObstacleCut") {
     TriangleMeshProvider geo;
-    geo.addQuad({0, 0, 0}, {0, 0, 256}, {256, 0, 256}, {256, 0, 0}, 16, 16);
-    for (int i = 0; i < 40; ++i) geo.addBox({10.0 + (i % 8) * 30.0, 1.5, 15.0 + (i / 8) * 45.0}, {2.0, 1.5, 4.0});
+    geo.addQuad({0, 0, 0}, {25600, 0, 0}, {25600, 25600, 0}, {0, 25600, 0}, 16, 16);
+    for (int i = 0; i < 40; ++i) {
+        geo.addBox({1500.0 + (i / 8) * 4500.0, 1000.0 + (i % 8) * 3000.0, 150.0}, {400.0, 200.0, 150.0});
+    }
     geo.build();
     UniformGravity g;
     DynamicObstacleSet obs;
@@ -79,9 +81,9 @@ TEST_CASE("Measure.TileBuildAndObstacleCut") {
     report("Ground tile build (32 m, 0.5 m cells) median", median(ms), "ms");
     std::vector<double> cut;
     ObstacleDesc b;
-    b.halfExtents = {0.6, 1.0, 2.0};
+    b.halfExtents = {200.0, 60.0, 100.0};
     for (int i = 0; i < 50; ++i) {
-        b.center = {40.0 + (i % 10) * 18.0, 1.0, 50.0 + (i / 10) * 30.0};
+        b.center = {5000.0 + (i / 10) * 3000.0, 4000.0 + (i % 10) * 1800.0, 100.0};
         const ObstacleId id = obs.add(b);
         nav.syncObstacles();
         cut.push_back(nav.lastCutMs());
@@ -91,9 +93,14 @@ TEST_CASE("Measure.TileBuildAndObstacleCut") {
     report("Obstacle cutting (add, 1-2 tiles) median", median(cut), "ms");
     TriangleMeshProvider air;
     cysokl::Pcg32 rng(1);
-    const auto U = [](cysokl::Pcg32& g) { return cyskalyr::uniform(g, 8.0, 56.0); };
-    for (int i = 0; i < 3; ++i) air.addIcosphere({U(rng), U(rng), U(rng)}, 6.0, 3);
-    air.setWorldBounds(DAabb({0, 0, 0}, {64, 64, 64}));
+    const auto U = [](cysokl::Pcg32& g) { return cyskalyr::uniform(g, 800.0, 5600.0); };
+    for (int i = 0; i < 3; ++i) {
+        const double right = U(rng); // drawn in order: right, up, forward
+        const double up = U(rng);
+        const double forward = U(rng);
+        air.addIcosphere({forward, right, up}, 600.0, 3);
+    }
+    air.setWorldBounds(DAabb({0, 0, 0}, {6400, 6400, 6400}));
     air.build();
     VolumetricSvo svo(air);
     auto t = svo.buildTile(TileKey{});
@@ -103,21 +110,27 @@ TEST_CASE("Measure.TileBuildAndObstacleCut") {
 
 TEST_CASE("Measure.QuickProbeThroughputAndHpa20km") {
     TriangleMeshProvider geo;
-    geo.addQuad({0, 0, 0}, {0, 0, 512}, {512, 0, 512}, {512, 0, 0}, 16, 16);
-    for (int i = 0; i < 60; ++i) geo.addBox({20.0 + (i % 10) * 48.0, 1.5, 20.0 + (i / 10) * 80.0}, {3.0, 1.5, 3.0});
+    geo.addQuad({0, 0, 0}, {51200, 0, 0}, {51200, 51200, 0}, {0, 51200, 0}, 16, 16);
+    for (int i = 0; i < 60; ++i) {
+        geo.addBox({2000.0 + (i / 10) * 8000.0, 2000.0 + (i % 10) * 4800.0, 150.0}, {300.0, 300.0, 150.0});
+    }
     geo.build();
     UniformGravity g;
     GroundNavMesh nav(geo, g);
-    nav.buildTilesInRegion(DAabb({0, -1, 0}, {511.9, 3, 511.9}));
+    nav.buildTilesInRegion(DAabb({0, 0, -100}, {51190, 51190, 300}));
     HpaGraph hpa(nav);
     hpa.updateComponents();
     cysokl::Pcg32 rng(9);
-    const auto U = [](cysokl::Pcg32& g) { return cyskalyr::uniform(g, 2.0, 510.0); };
+    const auto U = [](cysokl::Pcg32& g) { return cyskalyr::uniform(g, 200.0, 51000.0); };
     const u32 N = 20000;
     std::vector<DVec3> a(N), b(N);
     for (u32 i = 0; i < N; ++i) {
-        a[i] = {U(rng), 0, U(rng)};
-        b[i] = {U(rng), 0, U(rng)};
+        const double ay = U(rng); // drawn in order: right then forward
+        const double ax = U(rng);
+        a[i] = {ax, ay, 0};
+        const double by = U(rng);
+        const double bx = U(rng);
+        b[i] = {bx, by, 0};
     }
     const double t0 = cyvtest::nowMs();
     u32 states[4] = {0, 0, 0, 0};
@@ -126,13 +139,13 @@ TEST_CASE("Measure.QuickProbeThroughputAndHpa20km") {
     report("quickPassabilityProbe mean latency (resident 512 m map)", ms * 1000.0 / N, "us");
     report("quickPassabilityProbe throughput (1 thread)", N / (ms / 1000.0), "probes/s");
     TriangleMeshProvider strip;
-    strip.addQuad({0, 0, 0}, {0, 0, 64}, {20000, 0, 64}, {20000, 0, 0}, 400, 2);
+    strip.addQuad({0, 0, 0}, {6400, 0, 0}, {6400, 2000000, 0}, {0, 2000000, 0}, 400, 2);
     strip.build();
     GroundNavMesh far(strip, g);
     HpaGraph h2(far);
     MacroSearchParams p;
-    p.start = {10, 0, 20};
-    p.goal = {19990, 0, 20};
+    p.start = {2000, 1000, 0};
+    p.goal = {2000, 1999000, 0};
     std::vector<double> mt;
     for (int i = 0; i < 50; ++i) {
         const double s = cyvtest::nowMs();
@@ -142,7 +155,7 @@ TEST_CASE("Measure.QuickProbeThroughputAndHpa20km") {
     }
     report("HPA* LOD-1 macro route 20 km (unstreamed, freespace jump)", median(mt), "ms");
     // 20 km macro route over a fully built coarse level-3 corridor.
-    far.buildTilesInRegion(DAabb({0, -1, 0}, {19999, 3, 63.9}), 3);
+    far.buildTilesInRegion(DAabb({0, 0, -100}, {6390, 1999900, 300}), 3);
     h2.updateComponents();
     mt.clear();
     for (int i = 0; i < 5; ++i) {
@@ -157,14 +170,14 @@ TEST_CASE("Measure.QuickProbeThroughputAndHpa20km") {
 
 TEST_CASE("Measure.Crowd50kAnd100k") {
     TriangleMeshProvider geo;
-    geo.addQuad({0, 0, 0}, {0, 0, 640}, {640, 0, 640}, {640, 0, 0}, 16, 16);
+    geo.addQuad({0, 0, 0}, {64000, 0, 0}, {64000, 64000, 0}, {0, 64000, 0}, 16, 16);
     geo.build();
     UniformGravity g;
     GroundNavMesh nav(geo, g);
-    nav.buildTilesInRegion(DAabb({0, -1, 0}, {639.9, 3, 639.9}));
+    nav.buildTilesInRegion(DAabb({0, 0, -100}, {63990, 63990, 300}));
     FlowFieldManager flows;
     flows.reserveRequests(200000);
-    const FlowFieldId fa = flows.create(nav, {620, 0, 320}), fb = flows.create(nav, {20, 0, 320});
+    const FlowFieldId fa = flows.create(nav, {32000, 62000, 0}), fb = flows.create(nav, {32000, 2000, 0});
     flows.get(fa)->computeAllBuiltTiles();
     flows.get(fb)->computeAllBuiltTiles();
     const u32 hw = std::max(1u, std::thread::hardware_concurrency());
@@ -174,9 +187,9 @@ TEST_CASE("Measure.Crowd50kAnd100k") {
             CrowdConfig cfg;
             cfg.capacity = count;
             cfg.simd = lvl;
-            cfg.lod.nearDistance = 40.0f;
-            cfg.lod.midDistance = 100.0f;
-            cfg.lod.farDistance = 200.0f;
+            cfg.lod.nearDistance = 4000.0f;
+            cfg.lod.midDistance = 10000.0f;
+            cfg.lod.farDistance = 20000.0f;
             CrowdSimulator c(cfg, &pool);
             c.setGround(&nav);
             c.setFlowFields(&flows);
@@ -185,13 +198,15 @@ TEST_CASE("Measure.Crowd50kAnd100k") {
                 CrowdAgentDesc d;
                 const u32 grp = k & 1u, idx = k >> 1;
                 const double rows = static_cast<double>(count / 2 / cols);
-                d.position = {grp ? 324.0 + (idx % cols) * 1.2 : 316.0 - (idx % cols) * 1.2, 0,
-                              320.0 + (static_cast<double>(idx / cols) - rows * 0.5) * 1.5};
-                if (d.position.x < 1.0 || d.position.x > 639.0 || d.position.z > 639.0) d.position = {320.0 + (k % 7), 0, 320.0};
+                d.position = {32000.0 + (static_cast<double>(idx / cols) - rows * 0.5) * 150.0,
+                              grp ? 32400.0 + (idx % cols) * 120.0 : 31600.0 - (idx % cols) * 120.0, 0};
+                if (d.position.y < 100.0 || d.position.y > 63900.0 || d.position.x > 63900.0) {
+                    d.position = {32000.0, 32000.0 + (k % 7) * 100.0, 0};
+                }
                 d.flowField = grp ? fb : fa;
                 c.addAgent(d);
             }
-            const DVec3 viewer{320, 0, 320};
+            const DVec3 viewer{32000, 32000, 0};
             c.setViewers(&viewer, 1);
             std::vector<double> fm;
             for (int f = 0; f < 40; ++f) {
@@ -218,11 +233,11 @@ TEST_CASE("Measure.Crowd50kAnd100k") {
     c.setFlowFields(&flows);
     for (u32 k = 0; k < 100000; ++k) {
         CrowdAgentDesc d;
-        d.position = {5.0 + (k % 600), 0, 5.0 + (k / 600) * 3.0};
+        d.position = {500.0 + (k / 600) * 300.0, 500.0 + (k % 600) * 100.0, 0};
         d.flowField = fa;
         c.addAgent(d);
     }
-    const DVec3 viewer{-10000, 0, -10000};
+    const DVec3 viewer{-1000000, -1000000, 0};
     c.setViewers(&viewer, 1);
     std::vector<double> fm;
     for (int f = 0; f < 30; ++f) {

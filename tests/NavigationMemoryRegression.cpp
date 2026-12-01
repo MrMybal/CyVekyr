@@ -30,8 +30,9 @@ namespace {
 
 constexpr bool kTraceDiscovery = false;
 
-void addFloor(TriangleMeshProvider& p, double x0, double z0, double x1, double z1, double y, u32 sub = 4) {
-    p.addQuad({x0, y, z0}, {x0, y, z1}, {x1, y, z1}, {x1, y, z0}, sub, sub);
+/// Horizontal floor [x0, x1] x [y0, y1] at height z (cm), normal +Z.
+void addFloor(TriangleMeshProvider& p, double x0, double y0, double x1, double y1, double z, u32 sub = 4) {
+    p.addQuad({x0, y0, z}, {x1, y0, z}, {x1, y1, z}, {x0, y1, z}, sub, sub);
 }
 
 /// Follows refined waypoints on the TRUE walkable surface (cannot cross walls / blocking obstacles).
@@ -45,7 +46,7 @@ struct Follower {
         double best = 1e300;
         for (std::size_t i = 0; i + 1 < path.size(); ++i) {
             const double t = std::clamp(dot(pos - path[i].position, path[i + 1].position - path[i].position) /
-                                            std::max(1e-12, lengthSquared(path[i + 1].position - path[i].position)),
+                                            std::max(1e-8, lengthSquared(path[i + 1].position - path[i].position)),
                                         0.0, 1.0);
             const double d = distance(pos, lerp(path[i].position, path[i + 1].position, t));
             if (d < best) {
@@ -54,9 +55,9 @@ struct Follower {
             }
         }
         DVec3 target = path[seg + 1].position;
-        if (distance(pos, target) < 0.3 && seg + 2 < path.size()) target = path[seg + 2].position;
+        if (distance(pos, target) < 30.0 && seg + 2 < path.size()) target = path[seg + 2].position;
         const double dd = distance(pos, target);
-        if (dd < 1e-9) return;
+        if (dd < 1e-7) return;
         const DVec3 want = lerp(pos, target, std::min(1.0, speed * dt / dd));
         DVec3 out = pos;
         nav.moveAlongSurface(pos, want, node, out);
@@ -72,17 +73,17 @@ struct CorridorMap {
     std::unique_ptr<GroundNavMesh> nav;
     ObstacleId barricade = kNoObstacle;
     CorridorMap() {
-        addFloor(geo, 0, 0, 96, 64, 0.0, 8);
-        geo.addBox({48, 1.5, 28}, {16, 1.5, 16}); // central block, corridors at z [6,12] and [44,50]
-        geo.addBox({48, 1.5, 57}, {16, 1.5, 7});
-        geo.addBox({48, 1.5, 3}, {16, 1.5, 3});
+        addFloor(geo, 0, 0, 6400, 9600, 0.0, 8);
+        geo.addBox({2800, 4800, 150}, {1600, 1600, 150}); // central block, corridors at x [600,1200] and [4400,5000]
+        geo.addBox({5700, 4800, 150}, {700, 1600, 150});
+        geo.addBox({300, 4800, 150}, {300, 1600, 150});
         geo.build();
         nav = std::make_unique<GroundNavMesh>(geo, g, GroundNavConfig{}, &obstacles);
         ObstacleDesc b;
-        b.center = {48, 1, 47};
-        b.halfExtents = {0.5, 1.0, 4.0};
+        b.center = {4700, 4800, 100};
+        b.halfExtents = {400, 50, 100};
         barricade = obstacles.add(b);
-        nav->buildTilesInRegion(DAabb({-4, -1, -4}, {100, 3, 68}));
+        nav->buildTilesInRegion(DAabb({-400, -400, -100}, {6800, 10000, 300}));
     }
 };
 
@@ -103,7 +104,7 @@ DiscoveryRun runDiscovery(CorridorMap& m, KnowledgeMode mode, NavMemoryLayer* ba
     if (baseMap) view.pushLayer(baseMap);
     AnytimePathfinder pf;
     pf.setDomain(m.nav.get());
-    const DVec3 start{8, 0, 47}, goal{88, 0, 47};
+    const DVec3 start{4700, 800, 0}, goal{4700, 8800, 0};
     PathRequestDesc rq;
     rq.start = start;
     rq.goal = goal;
@@ -111,12 +112,12 @@ DiscoveryRun runDiscovery(CorridorMap& m, KnowledgeMode mode, NavMemoryLayer* ba
     rq.profile.refineWindowTiles = window;
     Follower f{start};
     double t = 0.0;
-    observeArea(personal, *m.nav, f.pos, 12.0, t, &m.obstacles);
+    observeArea(personal, *m.nav, f.pos, 1200.0, t, &m.obstacles);
     const PathRequestId id = pf.request(rq);
     bool firstPlan = true;
     for (int tick = 0; tick < 6000; ++tick) {
         t += 0.1;
-        observeArea(personal, *m.nav, f.pos, 12.0, t, &m.obstacles);
+        observeArea(personal, *m.nav, f.pos, 1200.0, t, &m.obstacles);
         pf.updateAgentPosition(id, f.pos);
         pf.step(4.0);
         const PathState* s = pf.get(id);
@@ -126,18 +127,18 @@ DiscoveryRun runDiscovery(CorridorMap& m, KnowledgeMode mode, NavMemoryLayer* ba
             for (std::size_t i = 1; i < s->refined.size(); ++i) {
                 const DVec3& a = s->refined[i - 1].position;
                 const DVec3& b = s->refined[i].position;
-                if ((a.x - 48) * (b.x - 48) <= 0 && std::max(a.z, b.z) > 40.0) out.firstPlanThroughNorth = true;
+                if ((a.y - 4800) * (b.y - 4800) <= 0 && std::max(a.x, b.x) > 4000.0) out.firstPlanThroughNorth = true;
             }
         }
         out.invalidated = out.invalidated || (s->flags & PathFlag_PathInvalidatedByDiscovery);
-        f.step(*m.nav, s->refined, 4.0, 0.1);
+        f.step(*m.nav, s->refined, 400.0, 0.1);
         if (kTraceDiscovery && tick % 20 == 0) {
-            std::printf("    t%d pos %.1f %.1f stage %d flags %u replans %u refined %zu macro %zu found %d\n", tick, f.pos.x, f.pos.z,
+            std::printf("    t%d pos %.1f %.1f stage %d flags %u replans %u refined %zu macro %zu found %d\n", tick, f.pos.x, f.pos.y,
                         static_cast<int>(s->stage), s->flags, s->replans, s->refined.size(), s->macro.nodes.size(), s->macro.found);
-            for (const auto& w : s->refined) std::printf("      wp %.1f %.1f fl %u\n", w.position.x, w.position.z, w.flags);
+            for (const auto& w : s->refined) std::printf("      wp %.1f %.1f fl %u\n", w.position.x, w.position.y, w.flags);
         }
         out.ticks = tick;
-        if (distance(f.pos, goal) < 1.0) {
+        if (distance(f.pos, goal) < 100.0) {
             out.reached = true;
             out.replans = s->replans;
             break;
@@ -192,9 +193,9 @@ TEST_CASE("Memory.LayerViewBasics") {
 TEST_CASE("Memory.NaiveExplorerDiscoversHiddenBarricade") {
     CorridorMap m;
     // Reference: omniscient agent goes straight to the south corridor.
-    const FinePathResult truth = findFinePath(*m.nav, {8, 0, 47}, {88, 0, 47});
+    const FinePathResult truth = findFinePath(*m.nav, {4700, 800, 0}, {4700, 8800, 0});
     REQUIRE(truth.found);
-    CHECK(truth.length > 100.0);
+    CHECK(truth.length > 10000.0);
     // A short window (3 tiles) used to make the window end oscillate across a tile border.
     for (u32 window : {3u, 5u}) {
         CorridorMap mw;
@@ -206,7 +207,8 @@ TEST_CASE("Memory.NaiveExplorerDiscoversHiddenBarricade") {
     CHECK(r.invalidated);           // saw the barricade -> PathInvalidatedByDiscovery
     CHECK(r.reached);               // replanned through the south corridor
     CHECK(r.travelled > truth.length);
-    std::printf("  naive explorer: reached=%d invalidated=%d travelled %.1f m (omniscient %.1f m), %u replans, %d ticks\n",
+    std::printf("  naive explorer: reached=%d invalidated=%d travelled %.1f cm (omniscient %.1f cm), %u replans, "
+                "%d ticks\n",
                 r.reached, r.invalidated, r.travelled, truth.length, r.replans, r.ticks);
 }
 
@@ -216,23 +218,24 @@ TEST_CASE("Memory.DynamicFogAgentDiscoversHiddenBarricade") {
     CHECK(r.firstPlanThroughNorth);
     CHECK(r.invalidated);
     CHECK(r.reached);
-    std::printf("  dynamic-fog agent: reached=%d travelled %.1f m, %u replans, %d ticks\n", r.reached, r.travelled, r.replans, r.ticks);
+    std::printf("  dynamic-fog agent: reached=%d travelled %.1f cm, %u replans, %d ticks\n", r.reached, r.travelled, r.replans,
+                r.ticks);
 }
 
 TEST_CASE("Memory.SharedSquadMemoryAvoidsDestroyedBridge") {
     TriangleMeshProvider geo;
-    addFloor(geo, 0, 0, 40, 100, 0.0, 6);
-    addFloor(geo, 60, 0, 100, 100, 0.0, 6);
-    addFloor(geo, 40, 45, 60, 55, 0.0, 4); // main bridge
-    addFloor(geo, 40, 90, 60, 100, 0.0, 4); // far bridge
+    addFloor(geo, 0, 0, 10000, 4000, 0.0, 6);
+    addFloor(geo, 0, 6000, 10000, 10000, 0.0, 6);
+    addFloor(geo, 4500, 4000, 5500, 6000, 0.0, 4);  // main bridge
+    addFloor(geo, 9000, 4000, 10000, 6000, 0.0, 4); // far bridge
     geo.build();
     UniformGravity g;
     DynamicObstacleSet truth;
     GroundNavMesh nav(geo, g, {}, &truth);
-    nav.buildTilesInRegion(DAabb({-4, -1, -4}, {104, 3, 104}));
+    nav.buildTilesInRegion(DAabb({-400, -400, -100}, {10400, 10400, 300}));
     ObstacleDesc wreck;
-    wreck.center = {50, 1, 50};
-    wreck.halfExtents = {9.5, 1.0, 5.5};
+    wreck.center = {5000, 5000, 100};
+    wreck.halfExtents = {550, 950, 100};
     wreck.state = ObstacleState::Destroyed;
     const ObstacleId bridge = truth.add(wreck);
     nav.syncObstacles();
@@ -251,10 +254,10 @@ TEST_CASE("Memory.SharedSquadMemoryAvoidsDestroyedBridge") {
         for (std::size_t i = 1; i < w.size(); ++i) {
             const DVec3& a = w[i - 1].position;
             const DVec3& b = w[i].position;
-            if ((a.x - 50) * (b.x - 50) <= 0) {
-                const double t = (50 - a.x) / (b.x - a.x + 1e-12);
-                const double z = a.z + (b.z - a.z) * t;
-                if (z > 44 && z < 56) return true;
+            if ((a.y - 5000) * (b.y - 5000) <= 0) {
+                const double t = (5000 - a.y) / (b.y - a.y + 1e-10);
+                const double x = a.x + (b.x - a.x) * t;
+                if (x > 4400 && x < 5600) return true;
             }
         }
         return false;
@@ -263,8 +266,8 @@ TEST_CASE("Memory.SharedSquadMemoryAvoidsDestroyedBridge") {
         AnytimePathfinder pf;
         pf.setDomain(&nav);
         PathRequestDesc rq;
-        rq.start = {10, 0, 40};
-        rq.goal = {90, 0, 40};
+        rq.start = {4000, 1000, 0};
+        rq.goal = {4000, 9000, 0};
         rq.view = view;
         rq.profile.refineWindowTiles = 8;
         const PathRequestId id = pf.request(rq);
@@ -273,7 +276,7 @@ TEST_CASE("Memory.SharedSquadMemoryAvoidsDestroyedBridge") {
     };
 
     // Scout A sees the wreck.
-    const ObservationResult seen = observeArea(aMem, nav, {35, 0, 50}, 20.0, 100.0, &truth);
+    const ObservationResult seen = observeArea(aMem, nav, {5000, 3500, 0}, 2000.0, 100.0, &truth);
     CHECK(seen.newlyBlocking.size() == 1 && seen.newlyBlocking[0] == bridge);
     auto viewC = makeView(&cMem, nullptr, nullptr);
     auto viewB = makeView(&bMem, &squad, &faction);
@@ -288,7 +291,7 @@ TEST_CASE("Memory.SharedSquadMemoryAvoidsDestroyedBridge") {
     const auto pathB1 = plan(viewB.get());
     REQUIRE(!pathB1.empty());
     CHECK(!crossesMainBridge(pathB1));
-    CHECK(waypointsLength(pathB1) > waypointsLength(pathB0) + 40.0);
+    CHECK(waypointsLength(pathB1) > waypointsLength(pathB0) + 4000.0);
     CHECK(crossesMainBridge(plan(viewC.get()))); // C (not in the squad) still believes it is intact
     // Squad radio -> faction (hearsay, lower confidence) -> D avoids it too.
     MergePolicy hearsay;
@@ -305,7 +308,7 @@ TEST_CASE("Memory.SharedSquadMemoryAvoidsDestroyedBridge") {
     // Engineers repair it (truth) and E sees it at t=200: newer wins, B uses the bridge again.
     truth.setState(bridge, ObstacleState::Open);
     NavMemoryLayer eMem("E");
-    observeArea(eMem, nav, {50, 0, 50}, 15.0, 200.0, &truth);
+    observeArea(eMem, nav, {5000, 5000, 0}, 1500.0, 200.0, &truth);
     mergeMemories(squad, eMem);
     CHECK(squad.obstacle(bridge)->state == KnownState::Open);
     CHECK(crossesMainBridge(plan(viewB.get())));
@@ -315,8 +318,8 @@ TEST_CASE("Memory.SharedSquadMemoryAvoidsDestroyedBridge") {
     const DecayStats ds = decayMemory(faction, 100.0 + 60.0 * 10.0, dp);
     CHECK(ds.obstaclesForgotten == 1 && faction.obstacle(bridge) == nullptr);
     CHECK(crossesMainBridge(plan(viewD.get())));
-    std::printf("  squad memory: B path %.1f m before report, %.1f m after (avoids wreck), C %.1f m\n", waypointsLength(pathB0),
-                waypointsLength(pathB1), waypointsLength(pathC0));
+    std::printf("  squad memory: B path %.1f cm before report, %.1f cm after (avoids wreck), C %.1f cm\n",
+                waypointsLength(pathB0), waypointsLength(pathB1), waypointsLength(pathC0));
 }
 
 TEST_CASE("Memory.FastEstimateRespectsKnowledge") {
@@ -327,16 +330,16 @@ TEST_CASE("Memory.FastEstimateRespectsKnowledge") {
     LayeredKnowledgeView naive(KnowledgeMode::NaiveExplorer, &m.obstacles);
     naive.pushLayer(&personal);
     const AgentProfile prof;
-    FastEstimateResult r = quickPassabilityProbe(*m.nav, &hpa, {8, 0, 47}, {88, 0, 47}, prof, &naive);
+    FastEstimateResult r = quickPassabilityProbe(*m.nav, &hpa, {4700, 800, 0}, {4700, 8800, 0}, prof, &naive);
     CHECK(r.state == FeasibilityState::Uncertain_NeedsRefinement && r.usesUnknownTerritory);
-    CHECK(r.initialDirection.x > 0.99f);
+    CHECK(r.initialDirection.y > 0.99f);
     CHECK_NEAR(naive.unknownCostMultiplier(), 0.8, 1e-6); // curious newcomer
     // After exploring around the start the immediate area is known.
-    observeArea(personal, *m.nav, {8, 0, 47}, 20.0, 0.0, &m.obstacles);
-    r = quickPassabilityProbe(*m.nav, &hpa, {8, 0, 47}, {14, 0, 50}, prof, &naive);
+    observeArea(personal, *m.nav, {4700, 800, 0}, 2000.0, 0.0, &m.obstacles);
+    r = quickPassabilityProbe(*m.nav, &hpa, {4700, 800, 0}, {5000, 1400, 0}, prof, &naive);
     CHECK(r.state == FeasibilityState::LikelyPassable && !r.usesUnknownTerritory);
     LayeredKnowledgeView omni(KnowledgeMode::Omniscient, &m.obstacles);
-    r = quickPassabilityProbe(*m.nav, &hpa, {8, 0, 47}, {88, 0, 47}, prof, &omni);
+    r = quickPassabilityProbe(*m.nav, &hpa, {4700, 800, 0}, {4700, 8800, 0}, prof, &omni);
     CHECK(r.state == FeasibilityState::LikelyPassable && !r.usesUnknownTerritory);
 }
 

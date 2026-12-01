@@ -100,7 +100,7 @@ void KnowledgeSearchGraph::neighbors(const FineNodeRef& node, std::vector<FineEd
 
 bool KnowledgeSearchGraph::lineOfSight(const DVec3& a, const DVec3& b) const {
     const DAabb c = domain_.memoryCellBounds(domain_.memoryCellAt(a));
-    const double step = std::max(0.25, (c.upper.x - c.lower.x) * 0.25);
+    const double step = std::max(25.0, (c.upper.x - c.lower.x) * 0.25);
     const u32 n = std::max<u32>(1u, static_cast<u32>(cyskalyr::ceilToI64(distance(a, b) / step)));
     // Known stretches use the real geometry, unknown stretches are assumed free.
     i64 runStart = -1;
@@ -156,7 +156,7 @@ void smoothMixedPath(const INavDomain& domain, const ISearchGraph& graph, const 
             tmp.clear();
             domain.smoothPath(run, cursor, runEnd, tmp);
             for (std::size_t k = 0; k < tmp.size(); ++k) {
-                if (distance(out.back().position, tmp[k].position) < 1e-6) continue;
+                if (distance(out.back().position, tmp[k].position) < 1e-4) continue;
                 tmp[k].flags &= ~static_cast<u32>(Waypoint_Goal);
                 out.push_back(tmp[k]);
             }
@@ -313,7 +313,7 @@ SearchStatus FineSearch::step(u32 maxExpansions) {
                 if (anyAngle) g = gCur + distance(pos(node), pos(e.to)) * scale(e.to);
             }
             NodeData& nd2 = nodes_[e.to];
-            if (g + 1e-12 < nd2.g) {
+            if (g + 1e-10 < nd2.g) {
                 nd2.g = g;
                 nd2.parent = parent;
                 open_.push({g + h(e.to), order_++, e.to});

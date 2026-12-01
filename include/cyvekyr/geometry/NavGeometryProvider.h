@@ -42,7 +42,8 @@ public:
     TriangleMeshProvider() = default;
 
     void addTriangle(const cyskalyr::DVec3& a, const cyskalyr::DVec3& b, const cyskalyr::DVec3& c, cysokl::u32 flags = NavTri_None);
-    /// Planar quad a-b-c-d (counter-clockwise seen from the front) subdivided into a grid.
+    /// Planar quad a-b-c-d subdivided into a grid; its front is the side cross(b - a, c - a) points to
+    /// (vertices clockwise seen from the front, Cyngine convention).
     void addQuad(const cyskalyr::DVec3& a, const cyskalyr::DVec3& b, const cyskalyr::DVec3& c, const cyskalyr::DVec3& d, cysokl::u32 subdivU = 1,
                  cysokl::u32 subdivV = 1, cysokl::u32 flags = NavTri_None);
     /// Oriented box, each face subdivided `subdiv` x `subdiv`; outward normals unless `inward`.
@@ -85,7 +86,7 @@ private:
     cyskalyr::DAabb bounds_{};
     cyskalyr::DAabb explicitBounds_{};
     bool hasExplicitBounds_ = false;
-    double padding_ = 4.0;
+    double padding_ = 400.0; ///< cm
     cysokl::u64 revision_ = 0;
     bool built_ = false;
 };

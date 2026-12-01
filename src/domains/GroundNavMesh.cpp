@@ -44,21 +44,21 @@ struct FaceAxes {
 };
 // a x b = n for every face (consistent orientation seen from outside).
 const FaceAxes kFaces[6] = {
-    {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}},  {{-1, 0, 0}, {0, 0, 1}, {0, 1, 0}}, {{0, 1, 0}, {0, 0, 1}, {1, 0, 0}},
-    {{0, -1, 0}, {1, 0, 0}, {0, 0, 1}}, {{0, 0, 1}, {1, 0, 0}, {0, 1, 0}},  {{0, 0, -1}, {0, 1, 0}, {1, 0, 0}},
+    {{0, 1, 0}, {0, 0, 1}, {1, 0, 0}},  {{0, -1, 0}, {1, 0, 0}, {0, 0, 1}}, {{0, 0, 1}, {1, 0, 0}, {0, 1, 0}},
+    {{0, 0, -1}, {0, 1, 0}, {1, 0, 0}}, {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}},  {{-1, 0, 0}, {0, 0, 1}, {0, 1, 0}},
 };
 
 /// Planar or cube-sphere cell space. Cell (i, j) of level L covers continuous coords [i,i+1)x[j,j+1).
 struct CellSpace {
     bool sphere = false;
     DVec3 origin{};
-    DVec3 R{1, 0, 0}, U{0, 1, 0}, F{0, 0, 1};
+    DVec3 R{0, 1, 0}, U{0, 0, 1}, F{1, 0, 0};
     DVec3 center{};
-    double radius = 1.0;
-    double tileSize = 32.0;
+    double radius = 100.0;
+    double tileSize = 3200.0;
     u32 T0 = 64;
     u32 tilesPerFace = 1;
-    double hMin = -200.0, hMax = 200.0;
+    double hMin = -20000.0, hMax = 20000.0;
 
     [[nodiscard]] u32 T(u8 L) const { return std::max<u32>(1u, T0 >> L); }
     [[nodiscard]] i32 N(u8 L) const { return static_cast<i32>(T(L) * tilesPerFace); }
@@ -90,7 +90,7 @@ struct CellSpace {
         }
         const DVec3 rel = p - center;
         h = length(rel);
-        const DVec3 dir = h > 0.0 ? rel / h : DVec3{0.0, 1.0, 0.0};
+        const DVec3 dir = h > 0.0 ? rel / h : DVec3{0.0, 0.0, 1.0};
         if (face == 0xFF) face = bestFace(dir);
         const FaceAxes& fa = kFaces[face];
         const double n = std::max(dot(dir, fa.n), 1e-6);
@@ -103,7 +103,7 @@ struct CellSpace {
         const double NN = static_cast<double>(N(L));
         const double al = (u / NN - 0.5) * cyskalyr::Constants<double>::pi * 0.5, be = (v / NN - 0.5) * cyskalyr::Constants<double>::pi * 0.5;
         const FaceAxes& fa = kFaces[face];
-        return normalizeOr(fa.n + fa.a * cyskalyr::tan(al) + fa.b * cyskalyr::tan(be), DVec3{0.0, 1.0, 0.0}, 1e-300);
+        return normalizeOr(fa.n + fa.a * cyskalyr::tan(al) + fa.b * cyskalyr::tan(be), DVec3{0.0, 0.0, 1.0}, 1e-300);
     }
     [[nodiscard]] DVec3 toWorld(u8 face, double u, double v, double h, u8 L) const {
         if (!sphere) {
@@ -114,7 +114,7 @@ struct CellSpace {
     }
     [[nodiscard]] DVec3 up(u8 face, double u, double v, u8 L) const { return sphere ? dirAt(face, u, v, L) : U; }
     [[nodiscard]] DVec3 upAtWorld(const DVec3& p) const {
-        return sphere ? normalizeOr(p - center, DVec3{0, 1, 0}, 1e-300) : U;
+        return sphere ? normalizeOr(p - center, DVec3{0, 0, 1}, 1e-300) : U;
     }
     void neighbor(u8 L, u8 face, i32 i, i32 j, int dir, u8& f2, i32& i2, i32& j2) const {
         i2 = i + kDx[dir];
@@ -170,7 +170,7 @@ struct Poly {
     u32 island = 0;
     ObstacleId obstacle = kNoObstacle;
     DVec3 center{};
-    DVec3 up{0, 1, 0};
+    DVec3 up{0, 0, 1};
     double area = 0.0;
 };
 
@@ -279,7 +279,7 @@ struct UnionFind {
     }
 };
 
-bool nearlyEqual(const DVec3& a, const DVec3& b) { return lengthSquared(a - b) < 1e-12; }
+bool nearlyEqual(const DVec3& a, const DVec3& b) { return lengthSquared(a - b) < 1e-8; }
 
 } // namespace
 
@@ -379,7 +379,7 @@ struct GroundNavMesh::Impl {
                 b.expand(space.toWorld(face, u, v, hhi, L));
             }
         }
-        if (space.sphere) b = cyskalyr::inflated(b, cfg.tileSize * 0.05 + 1.0);
+        if (space.sphere) b = cyskalyr::inflated(b, cfg.tileSize * 0.05 + 100.0);
         return b;
     }
 
@@ -415,7 +415,7 @@ struct GroundNavMesh::Impl {
             bool ok = true;
             for (int k = 0; k < 3; ++k) {
                 if (space.sphere) {
-                    const DVec3 dir = normalizeOr(tri.v[k] - space.center, DVec3{0, 1, 0}, 1e-300);
+                    const DVec3 dir = normalizeOr(tri.v[k] - space.center, DVec3{0, 0, 1}, 1e-300);
                     if (dot(dir, kFaces[t.face].n) < 0.2) {
                         ok = false;
                         break;
@@ -430,7 +430,7 @@ struct GroundNavMesh::Impl {
             }
             if (!ok) continue;
             const DVec3 centroid = (tri.v[0] + tri.v[1] + tri.v[2]) / 3.0;
-            const DVec3 n = normalizeOr(cyskalyr::DTriangle{tri.v[0], tri.v[1], tri.v[2]}.scaledNormal(), DVec3{0.0, 1.0, 0.0}, 1e-300);
+            const DVec3 n = normalizeOr(cyskalyr::DTriangle{tri.v[0], tri.v[1], tri.v[2]}.scaledNormal(), DVec3{0.0, 0.0, 1.0}, 1e-300);
             const DVec3 up = space.upAtWorld(centroid);
             const u8 walk = (dot(n, up) >= cosSlope && !(tri.flags & NavTri_NotWalkable)) ? 1 : 0;
 
@@ -510,7 +510,7 @@ struct GroundNavMesh::Impl {
             solids.clear();
             for (; i < raw.size() && raw[i].col == col; ++i) {
                 const RawSpan& r = raw[i];
-                if (solids.empty() || r.hmin > solids.back().hi + 1e-3f) {
+                if (solids.empty() || r.hmin > solids.back().hi + 0.1f) {
                     solids.push_back({r.hmin, r.hmax, r.walk});
                 } else {
                     Solid& s = solids.back();
@@ -641,7 +641,7 @@ struct GroundNavMesh::Impl {
             fmin = static_cast<float>(space.hMin);
             fmax = static_cast<float>(space.hMin);
         }
-        t.bounds = regionBounds(t.face, t.baseI, t.baseJ, t.baseI + Ti, t.baseJ + Ti, L, fmin - 0.5,
+        t.bounds = regionBounds(t.face, t.baseI, t.baseJ, t.baseI + Ti, t.baseJ + Ti, L, fmin - 50.0,
                                 fmax + cfg.agentHeight);
         t.buildMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         return tileData;
@@ -658,7 +658,7 @@ struct GroundNavMesh::Impl {
         for (auto& s : t.spans) s.obstacle = kNoObstacle;
         if (!obstacles) return;
         std::vector<ObstacleId> ids;
-        obstacles->query(cyskalyr::inflated(t.bounds, cfg.agentRadius + 0.5), ids);
+        obstacles->query(cyskalyr::inflated(t.bounds, cfg.agentRadius + 50.0), ids);
         const i32 Ti = static_cast<i32>(t.T);
         for (ObstacleId id : ids) {
             const DAabb ob = cyskalyr::inflated(obstacles->bounds(id), cfg.agentRadius + space.cs(t.level));
@@ -930,10 +930,10 @@ struct GroundNavMesh::Impl {
                     const Span& sp = t.spans[cc * K + s];
                     if (sp.poly == kNoPoly) continue;
                     const double dh = h - sp.floor;
-                    if (dh < -cfg.stepHeight - 0.5 || dh > cfg.agentHeight + 0.5) continue;
+                    if (dh < -cfg.stepHeight - 50.0 || dh > cfg.agentHeight + 50.0) continue;
                     const double du = (dx == 0 ? 0.0 : (std::abs(dx) - 0.5) * c), dv = (dz == 0 ? 0.0 : (std::abs(dz) - 0.5) * c);
                     const double d2h = du * du + dv * dv;
-                    if (r > 0 && d2h > radius * radius + 1e-9) continue;
+                    if (r > 0 && d2h > radius * radius + 1e-5) continue;
                     const double d2 = d2h + dh * dh * 0.25;
                     if (d2 < best) {
                         best = d2;
@@ -1225,7 +1225,7 @@ struct GroundNavMesh::Impl {
         hit.fraction = 0.0;
         SpanRef cur;
         bool unknown = false;
-        if (!findSpanNear(a, cfg.stepHeight + 0.5, cfg.agentHeight, cur, &unknown)) {
+        if (!findSpanNear(a, cfg.stepHeight + 50.0, cfg.agentHeight, cur, &unknown)) {
             hit.blocked = !unknown;
             hit.unknown = unknown;
             return hit;
@@ -1458,7 +1458,7 @@ u32 GroundNavMesh::syncObstacles() {
     std::vector<GroundTile*> affected;
     for (auto& [k, t] : impl_->tiles) {
         for (const auto& r : regions) {
-            if (cyskalyr::overlaps(t->bounds, cyskalyr::inflated(r, impl_->cfg.agentRadius + 0.5))) {
+            if (cyskalyr::overlaps(t->bounds, cyskalyr::inflated(r, impl_->cfg.agentRadius + 50.0))) {
                 affected.push_back(t.get());
                 break;
             }
@@ -1520,7 +1520,7 @@ DVec3 GroundNavMesh::fineNodePosition(const FineNodeRef& node) const {
 
 DVec3 GroundNavMesh::fineNodeNormal(const FineNodeRef& node) const {
     const GroundTile* t = impl_->tile(node.tile);
-    return t && node.node < t->polys.size() ? t->polys[node.node].up : DVec3{0, 1, 0};
+    return t && node.node < t->polys.size() ? t->polys[node.node].up : DVec3{0, 0, 1};
 }
 
 ObstacleId GroundNavMesh::fineNodeObstacle(const FineNodeRef& node) const {
@@ -1647,7 +1647,7 @@ void GroundNavMesh::smoothPath(const std::vector<FineNodeRef>& corridor, const D
             const DVec3 up = sp.upAtWorld(ca);
             // Shrink the portal so corners stay strictly inside walkable cells (not on cell edges).
             const double plen = distance(l->a, l->b);
-            const double shrink = std::min(0.1, plen * 0.25) / std::max(plen, 1e-9);
+            const double shrink = std::min(10.0, plen * 0.25) / std::max(plen, 1e-7);
             const DVec3 pa = lerp(l->a, l->b, shrink), pb = lerp(l->b, l->a, shrink);
             // Left endpoint has the larger signed area w.r.t. the travel direction.
             if (triArea2(up, ca, cb, pa) >= triArea2(up, ca, cb, pb)) portals.push_back({pa, pb});
@@ -1703,12 +1703,12 @@ void GroundNavMesh::smoothPath(const std::vector<FineNodeRef>& corridor, const D
     std::vector<NavWaypoint> dense;
     dense.push_back(pruned[0]);
     auto densify = [&](auto&& self, const DVec3& a, const DVec3& b, int depth) -> void {
-        if (depth >= 9 || distance(a, b) < 1.0) return;
+        if (depth >= 9 || distance(a, b) < 100.0) return;
         const DVec3 m = lerp(a, b, 0.5);
         Impl::SpanRef sr;
         DVec3 snapped = m;
         const NavRaycastHit h = impl_->trace(a, m, nullptr, 1u << 16, &sr, &snapped);
-        if (h.fraction < 1.0 || distance(snapped, m) < 0.05) return;
+        if (h.fraction < 1.0 || distance(snapped, m) < 5.0) return;
         self(self, a, snapped, depth + 1);
         NavWaypoint w;
         w.position = snapped;
@@ -1728,7 +1728,7 @@ void GroundNavMesh::smoothPath(const std::vector<FineNodeRef>& corridor, const D
         const DVec3 dir = i + 1 < out.size() ? next - out[i].position : out[i].position - prev;
         out[i].tangentForward = normalizeOr(projectOnPlane(dir, out[i].normal), out[i].tangentForward, 1e-300);
         FineNodeRef ref;
-        if (impl_->locateAt(out[i].position, 0.75, 0, ref)) {
+        if (impl_->locateAt(out[i].position, 75.0, 0, ref)) {
             out[i].node = ref;
             out[i].obstacle = fineNodeObstacle(ref);
         }
@@ -1764,7 +1764,7 @@ bool GroundNavMesh::moveAlongSurface(const DVec3& from, const DVec3& to, FineNod
             DVec3 p2 = lastPos;
             (void)impl_->trace(lastPos, c, filter, 64, &l2, &p2);
             const double gain = distance(lastPos, p2);
-            if (gain > bestGain + 1e-9) {
+            if (gain > bestGain + 1e-7) {
                 bestGain = gain;
                 best = p2;
                 last = l2;
@@ -2004,7 +2004,7 @@ void GroundNavMesh::debugDraw(IDebugDraw& draw, u32 flags) const {
         if (!(flags & (DebugDraw_GroundPolys | DebugDraw_Obstacles))) continue;
         for (const Poly& p : t.polys) {
             if (!(flags & DebugDraw_GroundPolys) && p.obstacle == kNoObstacle) continue;
-            const double h = 0.05;
+            const double h = 5.0; // cm above the polygons (debug draw)
             u8 f = t.face;
             double u = 0, v = 0, hh = 0;
             impl_->space.toCell(p.center, t.level, f, u, v, hh);

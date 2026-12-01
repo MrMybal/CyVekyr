@@ -25,9 +25,9 @@ struct ObstacleDesc {
     ObstacleShape shape = ObstacleShape::Box;
     cyskalyr::DVec3 center{};
     cyskalyr::DQuat rotation{};
-    cyskalyr::DVec3 halfExtents{0.5, 0.5, 0.5}; ///< Box; also the local bounding box of Convex.
-    double radius = 0.5;                ///< Cylinder / Capsule.
-    double halfHeight = 0.5;            ///< Cylinder / Capsule (along local +Y).
+    cyskalyr::DVec3 halfExtents{50.0, 50.0, 50.0}; ///< cm. Box; also the local bounding box of Convex.
+    double radius = 50.0;               ///< Cylinder / Capsule (cm).
+    double halfHeight = 50.0;           ///< Cylinder / Capsule, along local +Z (cm).
     /// Convex (local space): outward unit normals, signedDistance(plane, p) <= 0 inside every plane.
     std::vector<cyskalyr::DPlane> planes;
     ObstacleState state = ObstacleState::Blocked;
@@ -108,8 +108,8 @@ ObstacleId DynamicObstacleSet::segmentHit(const cyskalyr::DVec3& a, const cyskal
         for (int it = 0; it < 64 && t <= len; ++it) {
             const cyskalyr::DVec3 p = len > 0.0 ? lerp(a, b, t / len) : a;
             const double d = signedDistance(s.desc, p) - radius;
-            if (d <= 1e-4) return id;
-            t += d > 0.05 ? d : 0.05;
+            if (d <= 1e-2) return id;
+            t += d > 5.0 ? d : 5.0;
         }
     }
     return kNoObstacle;

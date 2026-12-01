@@ -252,7 +252,7 @@ SearchStatusMacro HpaGraph::Search::step(u32 maxExpansions) {
             NodeData& nd = nodes_[e.to];
             if (nd.closed) continue;
             const double ng = g + e.cost;
-            if (ng + 1e-9 < nd.g) {
+            if (ng + 1e-7 < nd.g) {
                 nd.g = ng;
                 nd.parent = top.node;
                 nd.edgeFlags = e.flags;

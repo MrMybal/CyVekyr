@@ -13,7 +13,7 @@ CyprismeGeometryProvider::CyprismeGeometryProvider(const CyprismeBridgeOptions& 
     mesh_.setBoundsPadding(options.boundsPadding);
 }
 
-Status CyprismeGeometryProvider::addInstance(const cyprisme::CyprismeAsset& asset, const cyprisme::Mat4d& worldTransform,
+Status CyprismeGeometryProvider::addInstance(const cyprisme::CyprismeAsset& asset, const cyskalyr::DMat4& worldTransform,
                                              u32 navFlags) {
     cyprisme::CollisionExtractOptions opt = options_.extract;
     opt.computeWorldPositions = true;
@@ -39,8 +39,7 @@ Status CyprismeGeometryProvider::addInstance(const cyprisme::CyprismeAsset& asse
                 ok = false;
                 break;
             }
-            const cyprisme::WorldPos& w = geo.worldPositions[idx];
-            v[k] = {w.x, w.y, w.z};
+            v[k] = geo.worldPositions[idx]; // same frame and unit: no conversion
         }
         if (!ok) continue;
         mesh_.addTriangle(v[0], v[1], v[2], navFlags);
@@ -50,7 +49,7 @@ Status CyprismeGeometryProvider::addInstance(const cyprisme::CyprismeAsset& asse
     return Status::Ok();
 }
 
-Status CyprismeGeometryProvider::addFile(std::string_view path, const cyprisme::Mat4d& worldTransform, u32 navFlags) {
+Status CyprismeGeometryProvider::addFile(std::string_view path, const cyskalyr::DMat4& worldTransform, u32 navFlags) {
     auto asset = cyprisme::readCyprismeFromFile(path);
     if (!asset.isOk()) return Status::Error(StatusCode::NotFound, "cannot read .cyprisme file");
     return addInstance(asset.value(), worldTransform, navFlags);

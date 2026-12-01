@@ -262,8 +262,8 @@ DVec3 ZoneGraph::positionAt(LaneId id, double s) const {
 
 DVec3 ZoneGraph::tangentAt(LaneId id, double s) const {
     const double len = laneLength(id);
-    const double e = std::min(0.5, len * 0.5);
-    return normalizeOr(positionAt(id, std::min(len, s + e)) - positionAt(id, std::max(0.0, s - e)), DVec3{0, 0, 1}, 1e-300);
+    const double e = std::min(50.0, len * 0.5);
+    return normalizeOr(positionAt(id, std::min(len, s + e)) - positionAt(id, std::max(0.0, s - e)), DVec3{1, 0, 0}, 1e-300);
 }
 
 LaneLocation ZoneGraph::nearest(const DVec3& p, u32 requiredTags) const {
@@ -284,7 +284,7 @@ LaneLocation ZoneGraph::nearest(const DVec3& p, u32 requiredTags) const {
                 bestD = d;
                 best.lane = id;
                 best.distance = l.cumulative[i - 1] + cyskalyr::sqrt(len2) * t;
-                const DVec3 side = cross(DVec3{0, 1, 0}, normalizeOr(ab, DVec3{0, 0, 1}, 1e-300));
+                const DVec3 side = cross(DVec3{0, 0, 1}, normalizeOr(ab, DVec3{1, 0, 0}, 1e-300));
                 best.lateral = dot(p - q, side);
             }
         }
@@ -318,7 +318,7 @@ bool ZoneGraph::findRoute(const LaneLocation& from, const LaneLocation& to, std:
     while (!open.empty()) {
         const auto [f, id] = open.top();
         open.pop();
-        if (f - distance(positionAt(id, 0.0), goal) > g[id] + 1e-9) continue;
+        if (f - distance(positionAt(id, 0.0), goal) > g[id] + 1e-7) continue;
         if (id == to.lane) {
             length = g[id] + to.distance;
             for (LaneId c = id; c != kInvalidLane; c = (c == from.lane ? kInvalidLane : parent[c])) route.push_back(c);

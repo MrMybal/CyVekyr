@@ -18,11 +18,11 @@ namespace cyvekyr {
 class DynamicObstacleSet;
 
 struct SurfaceNavConfig {
-    double chunkSize = 16.0;
+    double chunkSize = 1600.0;     ///< cm
     double maxDihedralDeg = 100.0; ///< 95..120 lets agents climb a floor/wall/ceiling corner.
-    double agentHeight = 0.5;      ///< Clearance required along the face normal.
-    double agentRadius = 0.25;
-    double weldEpsilon = 1e-3;     ///< Vertex welding tolerance (metres).
+    double agentHeight = 50.0;     ///< Clearance required along the face normal (cm).
+    double agentRadius = 25.0;     ///< cm
+    double weldEpsilon = 0.1;      ///< Vertex welding tolerance (cm).
     cyskalyr::DVec3 origin{};
 };
 

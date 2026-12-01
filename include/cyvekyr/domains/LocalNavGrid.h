@@ -43,7 +43,7 @@ struct LocalNavGridDesc {
     FrameTransform frame{};
     cyskalyr::DAabb localBounds{};
     const INavGeometryProvider* localGeometry = nullptr; ///< Interior geometry in local space.
-    cyskalyr::DVec3 localUp{0.0, 1.0, 0.0};
+    cyskalyr::DVec3 localUp{0.0, 0.0, 1.0};
     bool buildGround = true;
     GroundNavConfig ground{};
     bool buildSurface = false;

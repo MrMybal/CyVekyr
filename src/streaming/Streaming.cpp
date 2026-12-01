@@ -28,7 +28,7 @@ namespace cyvekyr {
 double NavInvoker::lookAheadDistance() const {
     const double v = speed();
     if (v <= desc_.predictiveSpeedThreshold) return 0.0;
-    const double decel = std::max(0.1, desc_.maxDeceleration);
+    const double decel = std::max(10.0, desc_.maxDeceleration);
     return v * desc_.lookAheadSeconds + (v * v) / (2.0 * decel);
 }
 
@@ -42,7 +42,7 @@ u8 NavInvoker::resolutionLevel(u8 maxLevel) const {
 }
 
 double NavInvoker::coneHalfAngleRad() const {
-    const double v = std::max(speed(), 1e-3);
+    const double v = std::max(speed(), 0.1);
     const double base = cyskalyr::radians(desc_.coneHalfAngleDeg);
     // Narrower cone when faster (turning ability shrinks relative to distance).
     const double ratio = std::clamp(desc_.predictiveSpeedThreshold / v, 0.25, 1.0);
@@ -54,7 +54,7 @@ void NavInvoker::collectRequests(const INavDomain& domain, std::vector<TileReque
     const u8 level = resolutionLevel(domain.maxLevel());
     const double step = domain.tileSize(level) * 0.5;
     const double v = speed();
-    const double invSpeed = 1.0 / std::max(v, 1.0);
+    const double invSpeed = 1.0 / std::max(v, 100.0);
     std::map<TileKey, float> best;
     auto add = [&](const DVec3& p) {
         const TileKey k = domain.tileAt(p, level);
@@ -88,10 +88,10 @@ void NavInvoker::collectRequests(const INavDomain& domain, std::vector<TileReque
         DVec3 dir = planar ? projectOnPlane(desc_.velocity, tf.up) : desc_.velocity;
         dir = normalizeOr(dir, DVec3{}, 1e-300);
         if (lengthSquared(dir) > 0.5) {
-            const TangentFrame cf = makeTangentFrame(dir, planar ? tf.up : DVec3{0, 1, 0});
+            const TangentFrame cf = makeTangentFrame(dir, planar ? tf.up : DVec3{0, 0, 1});
             const double look = lookAheadDistance();
             const double tanA = cyskalyr::tan(coneHalfAngleRad());
-            for (double d = 0.0; d <= look + 1e-9; d += step) {
+            for (double d = 0.0; d <= look + 1e-7; d += step) {
                 const double rad = std::max(step * 0.5, r * 0.5 + d * tanA);
                 const int m = cyskalyr::ceilToInt(rad / step);
                 const DVec3 c = desc_.position + dir * d;

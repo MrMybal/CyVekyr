@@ -16,10 +16,10 @@ namespace cyvekyr {
 class DynamicObstacleSet;
 
 struct SvoConfig {
-    double tileSize = 64.0; ///< Macro-tile edge (metres).
+    double tileSize = 6400.0; ///< Macro-tile edge (cm).
     cysokl::u8 maxDepth = 6;        ///< Level-0 depth (leaf = tileSize / 2^maxDepth).
     cysokl::u8 maxLevel = 3;        ///< Level L uses depth maxDepth - L.
-    double agentRadius = 0.5;
+    double agentRadius = 50.0; ///< cm
     cyskalyr::DVec3 origin{};
 };
 

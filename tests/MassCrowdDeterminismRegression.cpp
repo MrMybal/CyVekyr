@@ -1,5 +1,5 @@
 // Jalon 4: mass crowd. 20 000 ground agents (two crossing groups on shared flow fields) + 2 000
-// drones (3D ORCA in an SVO), 4 simulation LODs.
+// drones (3D ORCA in an SVO), 4 simulation LODs. Cyngine frame: +X forward, +Y right, +Z up, 1 unit = 1 cm.
 //  - stateHash64(1 thread) == stateHash64(N threads)
 //  - stateHash64(Scalar) == stateHash64(SSE2 / AVX2 / AVX-512)
 //  - 0 heap allocation inside updateCrowd()
@@ -58,29 +58,34 @@ struct Scene {
     FlowFieldManager flows;
     FlowFieldId toEast = 0, toWest = 0;
     Scene() {
-        groundGeo.addQuad({0, 0, 0}, {0, 0, 400}, {400, 0, 400}, {400, 0, 0}, 8, 8);
-        for (int i = 0; i < 8; ++i) groundGeo.addBox({170.0 + 8.0 * i, 1.5, 120.0 + 22.0 * i}, {1.5, 1.5, 1.5});
+        groundGeo.addQuad({0, 0, 0}, {40000, 0, 0}, {40000, 40000, 0}, {0, 40000, 0}, 8, 8);
+        for (int i = 0; i < 8; ++i) {
+            groundGeo.addBox({12000.0 + 2200.0 * i, 17000.0 + 800.0 * i, 150.0}, {150, 150, 150});
+        }
         groundGeo.build();
         nav = std::make_unique<GroundNavMesh>(groundGeo, g);
-        nav->buildTilesInRegion(DAabb({0, -1, 0}, {399.9, 3, 399.9}));
-        toEast = flows.create(*nav, {390, 0, 200});
-        toWest = flows.create(*nav, {10, 0, 200});
+        nav->buildTilesInRegion(DAabb({0, 0, -100}, {39990, 39990, 300}));
+        toEast = flows.create(*nav, {20000, 39000, 0});
+        toWest = flows.create(*nav, {20000, 1000, 0});
         flows.get(toEast)->computeAllBuiltTiles();
         flows.get(toWest)->computeAllBuiltTiles();
         flows.reserveRequests(65536);
         cysokl::Pcg32 rng(42);
         const auto U = [](cysokl::Pcg32& g) { return cyskalyr::uniform(g, 0.0, 1.0); };
         for (int i = 0; i < 12; ++i) {
-            const DVec3 c{60 + 280 * U(rng), 80 + 30 * U(rng), 60 + 280 * U(rng)}; // braces: drawn in order
-            const double r = 4.0 + 4.0 * U(rng);
+            const double right = 6000 + 28000 * U(rng); // drawn in order: right, up, forward
+            const double up = 8000 + 3000 * U(rng);
+            const double forward = 6000 + 28000 * U(rng);
+            const DVec3 c{forward, right, up};
+            const double r = 400.0 + 400.0 * U(rng);
             airGeo.addIcosphere(c, r, 2);
         }
-        airGeo.setWorldBounds(DAabb({0, 64, 0}, {448, 128, 448}));
+        airGeo.setWorldBounds(DAabb({0, 0, 6400}, {44800, 44800, 12800}));
         airGeo.build();
         SvoConfig sc;
-        sc.agentRadius = 0.6;
+        sc.agentRadius = 60.0;
         svo = std::make_unique<VolumetricSvo>(airGeo, sc);
-        svo->buildTilesInRegion(DAabb({0, 64.5, 0}, {447.9, 127.9, 447.9}));
+        svo->buildTilesInRegion(DAabb({0, 0, 6450}, {44790, 44790, 12790}));
     }
 };
 
@@ -94,9 +99,9 @@ std::unique_ptr<CrowdSimulator> makeCrowd(IJobSystem* jobs, SimdLevel simd, u32 
     CrowdConfig cfg;
     cfg.capacity = groundAgents + drones;
     cfg.simd = simd;
-    cfg.lod.nearDistance = 40.0f;
-    cfg.lod.midDistance = 80.0f;
-    cfg.lod.farDistance = 150.0f;
+    cfg.lod.nearDistance = 4000.0f;
+    cfg.lod.midDistance = 8000.0f;
+    cfg.lod.farDistance = 15000.0f;
     auto c = std::make_unique<CrowdSimulator>(cfg, jobs);
     c->setGround(sc.nav.get());
     c->setVolumetric(sc.svo.get());
@@ -105,13 +110,13 @@ std::unique_ptr<CrowdSimulator> makeCrowd(IJobSystem* jobs, SimdLevel simd, u32 
     const u32 cols = 48, rows = (perGroup + cols - 1) / cols;
     for (u32 grp = 0; grp < 2; ++grp) {
         for (u32 k = 0; k < perGroup; ++k) {
-            const u32 cx = k % cols, cz = k / cols;
+            const u32 cy = k % cols, cx = k / cols;
             CrowdAgentDesc d;
-            const double x = grp == 0 ? 194.0 - cx * 1.55 : 206.0 + cx * 1.55;
-            const double z = 200.0 + (static_cast<double>(cz) - rows * 0.5) * 1.55 + (cx % 2) * 0.4;
-            d.position = {x, 0, z};
-            d.radius = 0.35f;
-            d.maxSpeed = 1.3f + 0.2f * static_cast<float>((k * 7) % 5) / 4.0f;
+            const double y = grp == 0 ? 19400.0 - cy * 155.0 : 20600.0 + cy * 155.0;
+            const double x = 20000.0 + (static_cast<double>(cx) - rows * 0.5) * 155.0 + (cy % 2) * 40.0;
+            d.position = {x, y, 0};
+            d.radius = 35.0f;
+            d.maxSpeed = 130.0f + 20.0f * static_cast<float>((k * 7) % 5) / 4.0f;
             d.flowField = grp == 0 ? sc.toEast : sc.toWest;
             c->addAgent(d);
         }
@@ -120,15 +125,15 @@ std::unique_ptr<CrowdSimulator> makeCrowd(IJobSystem* jobs, SimdLevel simd, u32 
         const u32 side = k & 1u, idx = k / 2;
         CrowdAgentDesc d;
         d.domain = LocomotionDomain::Volumetric3D;
-        const double y = 85.0 + (idx % 10) * 2.5, z = 180.0 + ((idx / 10) % 20) * 2.5;
-        const double x = side ? 230.0 + (idx / 200) * 2.5 : 170.0 - (idx / 200) * 2.5;
+        const double z = 8500.0 + (idx % 10) * 250.0, x = 18000.0 + ((idx / 10) % 20) * 250.0;
+        const double y = side ? 23000.0 + (idx / 200) * 250.0 : 17000.0 - (idx / 200) * 250.0;
         d.position = {x, y, z};
-        d.target = {side ? 150.0 : 250.0, y + (side ? 4.0 : -4.0), z};
-        d.radius = 0.6f;
-        d.maxSpeed = 6.0f;
+        d.target = {x, side ? 15000.0 : 25000.0, z + (side ? 400.0 : -400.0)};
+        d.radius = 60.0f;
+        d.maxSpeed = 600.0f;
         c->addAgent(d);
     }
-    const DVec3 viewer{200, 0, 200};
+    const DVec3 viewer{20000, 20000, 0};
     c->setViewers(&viewer, 1);
     return c;
 }
@@ -169,48 +174,48 @@ RunResult run(IJobSystem* jobs, SimdLevel simd, u32 frames, u32 groundAgents, u3
 } // namespace
 
 TEST_CASE("Crowd.OrcaKernelsAndTangentPlane") {
-    // Two agents head-on on a vertical wall (normal +X): avoidance happens in the wall plane.
+    // Two agents head-on on a vertical wall (normal +Y): avoidance happens in the wall plane.
     CrowdConfig cfg;
     cfg.capacity = 2;
     cfg.lod.updatePeriod = 0;
     CrowdSimulator c(cfg);
     CrowdAgentDesc a;
     a.domain = LocomotionDomain::Surface;
-    a.up = {1, 0, 0};
-    a.position = {0, 5, 0};
-    a.target = {0, 5, 10};
-    a.maxSpeed = 1.5f;
-    a.radius = 0.3f;
+    a.up = {0, 1, 0};
+    a.position = {0, 0, 500};
+    a.target = {1000, 0, 500};
+    a.maxSpeed = 150.0f;
+    a.radius = 30.0f;
     CrowdAgentDesc b = a;
-    b.position = {0, 5.05, 10};
-    b.target = {0, 5, 0};
+    b.position = {1000, 0, 505};
+    b.target = {0, 0, 500};
     const AgentId ia = c.addAgent(a), ib = c.addAgent(b);
     double minDist = 1e9;
     for (int f = 0; f < 300; ++f) {
         c.updateCrowd(1.0f / 30.0f);
         minDist = std::min(minDist, distance(c.agentPosition(ia), c.agentPosition(ib)));
-        CHECK(cyskalyr::abs(c.agentPosition(ia).x) < 1e-6 && cyskalyr::abs(c.agentPosition(ib).x) < 1e-6);
+        CHECK(cyskalyr::abs(c.agentPosition(ia).y) < 1e-4 && cyskalyr::abs(c.agentPosition(ib).y) < 1e-4);
     }
-    CHECK_MSG(minDist > 0.55, "min distance %.3f", minDist);
-    CHECK(distance(c.agentPosition(ia), DVec3{0, 5, 10}) < 1.2);
-    CHECK(distance(c.agentPosition(ib), DVec3{0, 5, 0}) < 1.2);
+    CHECK_MSG(minDist > 55.0, "min distance %.1f cm", minDist);
+    CHECK(distance(c.agentPosition(ia), DVec3{1000, 0, 500}) < 120.0);
+    CHECK(distance(c.agentPosition(ib), DVec3{0, 0, 500}) < 120.0);
     // 3D: solver keeps the velocity inside the speed sphere and outside the cone.
-    OrcaPlane pl{{0, 0, 0.5f}, {0, 0, 1}};
+    OrcaPlane pl{{50.0f, 0, 0}, {1, 0, 0}};
     OrcaPlane scratch[4];
-    const Vec3 v = solveOrca3D(&pl, 1, 2.0f, {0, 0, -2}, scratch);
-    CHECK(v.z >= 0.5f - 1e-4f && length(v) <= 2.0f + 1e-4f);
+    const Vec3 v = solveOrca3D(&pl, 1, 200.0f, {-200.0f, 0, 0}, scratch);
+    CHECK(v.x >= 50.0f - 1e-2f && length(v) <= 200.0f + 1e-2f);
 }
 
 TEST_CASE("Crowd.FlowFieldReachesGoalAroundObstacles") {
     TriangleMeshProvider geo;
-    geo.addQuad({0, 0, 0}, {0, 0, 96}, {96, 0, 96}, {96, 0, 0}, 4, 4);
-    geo.addBox({48, 1.5, 40}, {1, 1.5, 40}); // wall with a gap at z > 80
+    geo.addQuad({0, 0, 0}, {9600, 0, 0}, {9600, 9600, 0}, {0, 9600, 0}, 4, 4);
+    geo.addBox({4000, 4800, 150}, {4000, 100, 150}); // wall with a gap at x > 8000
     geo.build();
     UniformGravity g;
     GroundNavMesh nav(geo, g);
-    nav.buildTilesInRegion(DAabb({0, -1, 0}, {95.9, 3, 95.9}));
+    nav.buildTilesInRegion(DAabb({0, 0, -100}, {9590, 9590, 300}));
     FlowFieldManager flows;
-    const FlowFieldId id = flows.create(nav, {85, 0, 20});
+    const FlowFieldId id = flows.create(nav, {2000, 8500, 0});
     CrowdConfig cfg;
     cfg.capacity = 200;
     CrowdSimulator c(cfg);
@@ -218,16 +223,18 @@ TEST_CASE("Crowd.FlowFieldReachesGoalAroundObstacles") {
     c.setFlowFields(&flows);
     for (u32 k = 0; k < 200; ++k) {
         CrowdAgentDesc d;
-        d.position = {6.0 + (k % 10) * 1.6, 0, 6.0 + (k / 10) * 1.6};
+        d.position = {600.0 + (k / 10) * 160.0, 600.0 + (k % 10) * 160.0, 0};
         d.flowField = id;
-        d.maxSpeed = 2.0f;
+        d.maxSpeed = 200.0f;
         c.addAgent(d);
     }
-    // 200 agents cannot all stand within the 1 m arrive radius: count those that went around the
+    // 200 agents cannot all stand within the 100 cm arrive radius: count those that went around the
     // wall and gathered in the goal area.
     auto arrived = [&] {
         u32 n = 0;
-        for (u32 k = 0; k < 200; ++k) n += distance(c.agentPosition(AgentId{k}), DVec3{85, 0, 20}) < 12.0 ? 1u : 0u;
+        for (u32 k = 0; k < 200; ++k) {
+            n += distance(c.agentPosition(AgentId{k}), DVec3{2000, 8500, 0}) < 1200.0 ? 1u : 0u;
+        }
         return n;
     };
     for (int f = 0; f < 3000; ++f) {
@@ -262,14 +269,17 @@ TEST_CASE("Crowd.Determinism20kThreadsSimdZeroAlloc") {
     CHECK_MSG(simd.allocs == 0, "%llu allocations inside updateCrowd()", simd.allocs);
     CHECK_MSG(threaded.allocs == 0 && ref.allocs == 0, "allocations: serial %llu threaded %llu", ref.allocs, threaded.allocs);
 
-    // Inter-penetration among ground agents simulated with avoidance (Near / Mid LODs).
+    // Inter-penetration among ground agents simulated with avoidance (Near / Mid LODs). Hash cells: 100 cm in the
+    // horizontal plane (px forward, py right), 200 cm along the vertical (pz).
     const CrowdSimulator& c = *kept;
     const AgentStorage& a = c.agents();
     std::unordered_map<long long, std::vector<u32>> cells;
     for (u32 i = 0; i < a.count; ++i) {
         if (!a.active(i)) continue;
-        const long long key = (static_cast<long long>(cyskalyr::floor(a.px[i])) << 32) ^ static_cast<long long>(cyskalyr::floor(a.pz[i])) ^
-                              (static_cast<long long>(a.domain[i]) << 60) ^ (static_cast<long long>(cyskalyr::floor(a.py[i] / 2.0f)) << 48);
+        const long long key = (static_cast<long long>(cyskalyr::floor(a.px[i] / 100.0f)) << 32) ^
+                              static_cast<long long>(cyskalyr::floor(a.py[i] / 100.0f)) ^
+                              (static_cast<long long>(a.domain[i]) << 60) ^
+                              (static_cast<long long>(cyskalyr::floor(a.pz[i] / 200.0f)) << 48);
         cells[key].push_back(i);
     }
     u32 checked = 0, deep = 0;
@@ -279,10 +289,11 @@ TEST_CASE("Crowd.Determinism20kThreadsSimdZeroAlloc") {
         ++checked;
         bool hit = false;
         for (int dx = -1; dx <= 1; ++dx) {
-            for (int dz = -1; dz <= 1; ++dz) {
-                const long long key = (static_cast<long long>(cyskalyr::floor(a.px[i]) + dx) << 32) ^
-                                      static_cast<long long>(cyskalyr::floor(a.pz[i]) + dz) ^ (static_cast<long long>(a.domain[i]) << 60) ^
-                                      (static_cast<long long>(cyskalyr::floor(a.py[i] / 2.0f)) << 48);
+            for (int dy = -1; dy <= 1; ++dy) {
+                const long long key = (static_cast<long long>(cyskalyr::floor(a.px[i] / 100.0f) + dx) << 32) ^
+                                      static_cast<long long>(cyskalyr::floor(a.py[i] / 100.0f) + dy) ^
+                                      (static_cast<long long>(a.domain[i]) << 60) ^
+                                      (static_cast<long long>(cyskalyr::floor(a.pz[i] / 200.0f)) << 48);
                 auto it = cells.find(key);
                 if (it == cells.end()) continue;
                 for (u32 j : it->second) {
@@ -305,14 +316,14 @@ TEST_CASE("Crowd.Determinism20kThreadsSimdZeroAlloc") {
                 st.lodCount[0], st.lodCount[1], st.lodCount[2], st.lodCount[3]);
     std::printf("  ms/frame: serial-scalar %.2f, %u threads scalar %.2f, %u threads %s %.2f; allocations in updateCrowd: %llu\n",
                 ref.msPerFrame, pool.workerCount(), threaded.msPerFrame, pool.workerCount(), toString(best), simd.msPerFrame, simd.allocs);
-    std::printf("  hashes equal across threads & SIMD: %s; deep overlaps %u/%u (%.3f%%), mean penetration %.4f m\n",
+    std::printf("  hashes equal across threads & SIMD: %s; deep overlaps %u/%u (%.3f%%), mean penetration %.2f cm\n",
                 (ref.hashes == threaded.hashes && ref.hashes == simd.hashes) ? "yes" : "NO", deep, checked, frac * 100.0,
                 checked ? sumPen / checked : 0.0);
 }
 
 TEST_CASE("Crowd.NavWorldFacade") {
     TriangleMeshProvider geo;
-    geo.addQuad({0, 0, 0}, {0, 0, 128}, {128, 0, 128}, {128, 0, 0}, 4, 4);
+    geo.addQuad({0, 0, 0}, {12800, 0, 0}, {12800, 12800, 0}, {0, 12800, 0}, 4, 4);
     geo.build();
     WorkStealingJobSystem jobs(4);
     NavWorldDesc d;
@@ -324,28 +335,28 @@ TEST_CASE("Crowd.NavWorldFacade") {
     d.streaming.maxBuildsPerUpdate = 32;
     NavWorld world(d);
     NavInvokerDesc inv;
-    inv.position = {64, 0, 64};
-    inv.radius = 80;
+    inv.position = {6400, 6400, 0};
+    inv.radius = 8000;
     world.streamer().addInvoker(inv);
     for (int i = 0; i < 4; ++i) world.update(1.0 / 30.0);
     CHECK(world.ground()->builtTileCount() > 0);
-    const FlowFieldId ff = world.createFlowField(LocomotionDomain::Ground, {120, 0, 64});
+    const FlowFieldId ff = world.createFlowField(LocomotionDomain::Ground, {6400, 12000, 0});
     for (u32 k = 0; k < 400; ++k) {
         CrowdAgentDesc a;
-        a.position = {10.0 + (k % 20) * 1.5, 0, 40.0 + (k / 20) * 1.5};
+        a.position = {4000.0 + (k / 20) * 150.0, 1000.0 + (k % 20) * 150.0, 0};
         a.flowField = ff;
         world.crowd()->addAgent(a);
     }
     PathRequestDesc rq;
-    rq.start = {5, 0, 5};
-    rq.goal = {120, 0, 120};
+    rq.start = {500, 500, 0};
+    rq.goal = {12000, 12000, 0};
     rq.profile.refineWindowTiles = 8; // the agent does not move: the window must reach the goal
     const PathRequestId id = world.requestPath(rq);
     for (int i = 0; i < 120; ++i) world.update(1.0 / 30.0);
     const PathState* ps = world.pathfinder().get(id);
     CHECK_MSG(ps->stage == PathStage::Complete, "stage %d feas %s flags %u est %s reason %d", static_cast<int>(ps->stage),
               toString(ps->feasibility), ps->flags, toString(ps->estimate.state), static_cast<int>(ps->estimate.reason));
-    CHECK(world.quickProbe({5, 0, 5}, {20, 0, 20}, AgentProfile{}).state == FeasibilityState::LikelyPassable);
+    CHECK(world.quickProbe({500, 500, 0}, {2000, 2000, 0}, AgentProfile{}).state == FeasibilityState::LikelyPassable);
     CHECK(world.crowd()->stats().active == 400);
     CountingDebugDraw dd;
     world.debugDraw(dd, DebugDraw_All);

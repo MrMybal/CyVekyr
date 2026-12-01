@@ -24,26 +24,26 @@ namespace cyvekyr {
 class DynamicObstacleSet;
 
 struct GroundNavConfig {
-    double tileSize = 32.0;   ///< Tile edge (metres, along the surface). Identical at every level.
-    double cellSize = 0.5;    ///< Level-0 cell size; level L uses cellSize * 2^L.
+    double tileSize = 3200.0; ///< Tile edge (cm, along the surface). Identical at every level.
+    double cellSize = 50.0;   ///< Level-0 cell size (cm); level L uses cellSize * 2^L.
     cysokl::u8 maxLevel = 3;          ///< Coarsest resolution level (high-speed invokers).
-    double agentRadius = 0.4;
-    double agentHeight = 1.8;
-    double stepHeight = 0.45;
+    double agentRadius = 40.0;  ///< cm
+    double agentHeight = 180.0; ///< cm
+    double stepHeight = 45.0;   ///< cm
     double maxSlopeDeg = 45.0;
     cysokl::u32 maxRectCells = 16;    ///< Max polygon side (cells).
     cyskalyr::DVec3 origin{};        ///< Planar tiling origin (cell (0,0) corner).
-    cyskalyr::DVec3 forwardHint{0.0, 0.0, 1.0};
-    double minHeight = -200.0; ///< Planar: lowest height (along up) relative to origin.
-    double maxHeight = 200.0;
-    double radialMinAltitude = -20.0; ///< Planetary: altitude range relative to surface radius.
-    double radialMaxAltitude = 120.0;
+    cyskalyr::DVec3 forwardHint{1.0, 0.0, 0.0};
+    double minHeight = -20000.0; ///< Planar: lowest height (along up) relative to origin (cm).
+    double maxHeight = 20000.0;
+    double radialMinAltitude = -2000.0; ///< Planetary: altitude range relative to surface radius (cm).
+    double radialMaxAltitude = 12000.0;
 };
 
 struct OffMeshLinkDesc {
     cyskalyr::DVec3 start{};
     cyskalyr::DVec3 end{};
-    double radius = 1.0; ///< Attachment search radius at both ends.
+    double radius = 100.0; ///< Attachment search radius at both ends (cm).
     bool bidirectional = true;
     float costMultiplier = 1.0f;
     cysokl::u32 userType = 0; ///< Jump, ladder, lift, door... (application defined)

@@ -33,15 +33,15 @@ double DynamicObstacleSet::signedDistance(const ObstacleDesc& d, const DVec3& p)
     switch (d.shape) {
     case ObstacleShape::Box: return sdBox(l, d.halfExtents);
     case ObstacleShape::Cylinder: {
-        const double radial = cyskalyr::sqrt(l.x * l.x + l.z * l.z) - d.radius;
-        const double axial = cyskalyr::abs(l.y) - d.halfHeight;
+        const double radial = cyskalyr::sqrt(l.y * l.y + l.x * l.x) - d.radius;
+        const double axial = cyskalyr::abs(l.z) - d.halfHeight;
         const double outside = cyskalyr::sqrt(std::max(radial, 0.0) * std::max(radial, 0.0) +
                                          std::max(axial, 0.0) * std::max(axial, 0.0));
         return outside + std::min(std::max(radial, axial), 0.0);
     }
     case ObstacleShape::Capsule: {
-        const double y = std::clamp(l.y, -d.halfHeight, d.halfHeight);
-        return length(DVec3{l.x, l.y - y, l.z}) - d.radius;
+        const double z = std::clamp(l.z, -d.halfHeight, d.halfHeight);
+        return length(DVec3{l.x, l.y, l.z - z}) - d.radius;
     }
     case ObstacleShape::Convex: {
         if (d.planes.empty()) return sdBox(l, d.halfExtents);
@@ -55,8 +55,8 @@ double DynamicObstacleSet::signedDistance(const ObstacleDesc& d, const DVec3& p)
 
 DAabb DynamicObstacleSet::bounds(const ObstacleDesc& d) {
     DVec3 h = d.halfExtents;
-    if (d.shape == ObstacleShape::Cylinder) h = {d.radius, d.halfHeight, d.radius};
-    if (d.shape == ObstacleShape::Capsule) h = {d.radius, d.halfHeight + d.radius, d.radius};
+    if (d.shape == ObstacleShape::Cylinder) h = {d.radius, d.radius, d.halfHeight};
+    if (d.shape == ObstacleShape::Capsule) h = {d.radius, d.radius, d.halfHeight + d.radius};
     // Rotated local box -> world AABB.
     DAabb b;
     for (int i = 0; i < 8; ++i) {

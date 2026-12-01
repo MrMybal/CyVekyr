@@ -14,7 +14,8 @@ namespace cyvekyr {
 
 namespace {
 
-constexpr float kEps = 1e-5f;
+constexpr float kEps = 1e-5f;        // dimensionless (products of unit vectors)
+constexpr float kEpsSpeedSq = 1e-1f; // a squared speed: 1e-5 m^2/s^2 in cm^2/s^2
 
 inline float det(const Vec2& a, const Vec2& b) { return a.x * b.y - a.y * b.x; }
 inline float dot2(const Vec2& a, const Vec2& b) { return a.x * b.x + a.y * b.y; }
@@ -138,7 +139,7 @@ bool lp2_3(const OrcaPlane* planes, u32 planeNo, float radius, const Vec3& opt, 
         if (lengthSquared(po) > rSq) {
             const Vec3 pr = po - pc;
             const float l2 = lengthSquared(pr);
-            result = l2 <= kEps ? pc : pc + pr * cyskalyr::sqrt(prSq / l2);
+            result = l2 <= kEpsSpeedSq ? pc : pc + pr * cyskalyr::sqrt(prSq / l2);
         } else {
             result = po;
         }

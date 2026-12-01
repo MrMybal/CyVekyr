@@ -1,5 +1,6 @@
 // Example: 50 000 agents in two crossing streams on shared flow fields, ORCA SIMD, 4 LODs,
 // deterministic multi-threaded update (prints the state hash: identical for any thread count).
+// Cyngine frame: +X forward, +Y right, +Z up, 1 unit = 1 cm.
 
 #include "cyvekyr/CyVekyr.h"
 
@@ -16,15 +17,17 @@ using namespace cyvekyr;
 int main(int argc, char** argv) {
     const u32 count = argc > 1 ? static_cast<u32>(std::atoi(argv[1])) : 50000u;
     TriangleMeshProvider geo;
-    geo.addQuad({0, 0, 0}, {0, 0, 640}, {640, 0, 640}, {640, 0, 0}, 16, 16);
-    for (int i = 0; i < 20; ++i) geo.addBox({300.0 + (i % 5) * 10.0, 1.5, 250.0 + (i / 5) * 40.0}, {2, 1.5, 2});
+    geo.addQuad({0, 0, 0}, {64000, 0, 0}, {64000, 64000, 0}, {0, 64000, 0}, 16, 16);
+    for (int i = 0; i < 20; ++i) {
+        geo.addBox({25000.0 + (i / 5) * 4000.0, 30000.0 + (i % 5) * 1000.0, 150.0}, {200, 200, 150});
+    }
     geo.build();
     UniformGravity gravity;
     GroundNavMesh nav(geo, gravity);
-    nav.buildTilesInRegion(DAabb({0, -1, 0}, {639.9, 3, 639.9}));
+    nav.buildTilesInRegion(DAabb({0, 0, -100}, {63990, 63990, 300}));
     FlowFieldManager flows;
     flows.reserveRequests(count);
-    const FlowFieldId east = flows.create(nav, {620, 0, 320}), west = flows.create(nav, {20, 0, 320});
+    const FlowFieldId east = flows.create(nav, {32000, 62000, 0}), west = flows.create(nav, {32000, 2000, 0});
     flows.get(east)->computeAllBuiltTiles();
     flows.get(west)->computeAllBuiltTiles();
 
@@ -38,12 +41,12 @@ int main(int argc, char** argv) {
     for (u32 k = 0; k < count; ++k) {
         const u32 grp = k & 1u, idx = k >> 1;
         CrowdAgentDesc d;
-        d.position = {grp ? 330.0 + (idx % cols) * 1.2 : 310.0 - (idx % cols) * 1.2, 0,
-                      320.0 + (static_cast<double>(idx / cols) - rows * 0.5) * 1.5};
+        d.position = {32000.0 + (static_cast<double>(idx / cols) - rows * 0.5) * 150.0,
+                      grp ? 33000.0 + (idx % cols) * 120.0 : 31000.0 - (idx % cols) * 120.0, 0};
         d.flowField = grp ? west : east;
         crowd.addAgent(d);
     }
-    const DVec3 camera{320, 0, 320};
+    const DVec3 camera{32000, 32000, 0};
     crowd.setViewers(&camera, 1);
     std::printf("%u agents, %u threads, SIMD %s\n", count, jobs.workerCount(), toString(crowd.simdLevel()));
     for (int f = 0; f < 300; ++f) {

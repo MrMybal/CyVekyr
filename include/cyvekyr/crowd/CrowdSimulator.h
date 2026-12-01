@@ -33,9 +33,9 @@ class VolumetricSvo;
 struct CrowdConfig {
     cysokl::u32 capacity = 20000;
     cysokl::u32 maxNeighbors = 10;      ///< <= kMaxOrcaNeighbors
-    float neighborRadius = 4.0f;
+    float neighborRadius = 400.0f; ///< cm
     float timeHorizon = 2.0f;
-    float arriveRadius = 1.0f;
+    float arriveRadius = 100.0f;   ///< cm
     SimdLevel simd = SimdLevel::Automatic;
     AgentLodConfig lod{};
     cyskalyr::DVec3 origin{};          ///< LWC origin of the float positions
@@ -45,12 +45,12 @@ struct CrowdConfig {
 struct CrowdAgentDesc {
     cyskalyr::DVec3 position{};
     cyskalyr::DVec3 velocity{};
-    float radius = 0.35f;
-    float maxSpeed = 1.4f;
+    float radius = 35.0f;    ///< cm
+    float maxSpeed = 140.0f; ///< cm/s
     LocomotionDomain domain = LocomotionDomain::Ground;
     FlowFieldId flowField = kNoFlowField;
     cyskalyr::DVec3 target{};           ///< used when flowField == kNoFlowField
-    cyskalyr::DVec3 up{0.0, 1.0, 0.0};
+    cyskalyr::DVec3 up{0.0, 0.0, 1.0};
 };
 
 struct CrowdStats {

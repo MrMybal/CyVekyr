@@ -16,8 +16,8 @@ import subprocess
 
 from _common import CYNGINE, ROOT, die, find_tool, run
 
-TESTS = ("Contracts", "ThreeDomainsRegression", "StreamingAndObstaclesRegression", "FastEstimateAndLodRegression",
-         "NavigationMemoryRegression", "MassCrowdDeterminismRegression")
+TESTS = ("Contracts", "ThreeDomainsRegression", "StreamingAndObstaclesRegression", "FrameAndUnitInvarianceRegression",
+         "FastEstimateAndLodRegression", "NavigationMemoryRegression", "MassCrowdDeterminismRegression")
 
 
 def adb() -> str:

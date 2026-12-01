@@ -16,13 +16,13 @@ public:
     [[nodiscard]] virtual GravityKind kind() const noexcept = 0;
     /// Unit "up" direction (opposite of gravity) at `p`.
     [[nodiscard]] virtual cyskalyr::DVec3 up(const cyskalyr::DVec3& p) const noexcept = 0;
-    /// Gravity magnitude (m/s^2) at `p`.
+    /// Gravity magnitude (cm/s^2) at `p`.
     [[nodiscard]] virtual double magnitude(const cyskalyr::DVec3& p) const noexcept = 0;
 };
 
 class UniformGravity final : public IGravityField {
 public:
-    explicit UniformGravity(const cyskalyr::DVec3& upDir = {0.0, 1.0, 0.0}, double g = 9.81);
+    explicit UniformGravity(const cyskalyr::DVec3& upDir = {0.0, 0.0, 1.0}, double g = 981.0);
     [[nodiscard]] GravityKind kind() const noexcept override { return GravityKind::Uniform; }
     [[nodiscard]] cyskalyr::DVec3 up(const cyskalyr::DVec3&) const noexcept override { return up_; }
     [[nodiscard]] double magnitude(const cyskalyr::DVec3&) const noexcept override { return g_; }
@@ -37,7 +37,7 @@ private:
 /// out Ground tiles on the cube-sphere; g follows the inverse-square law outside the radius.
 class RadialGravity final : public IGravityField {
 public:
-    RadialGravity(const cyskalyr::DVec3& center, double surfaceRadius, double surfaceG = 9.81);
+    RadialGravity(const cyskalyr::DVec3& center, double surfaceRadius, double surfaceG = 981.0);
     [[nodiscard]] GravityKind kind() const noexcept override { return GravityKind::Radial; }
     [[nodiscard]] cyskalyr::DVec3 up(const cyskalyr::DVec3& p) const noexcept override;
     [[nodiscard]] double magnitude(const cyskalyr::DVec3& p) const noexcept override;
@@ -52,11 +52,11 @@ private:
 
 /// Orthonormal local frame (right, up, forward) with `up` given.
 struct TangentFrame {
-    cyskalyr::DVec3 right{1.0, 0.0, 0.0};
-    cyskalyr::DVec3 up{0.0, 1.0, 0.0};
-    cyskalyr::DVec3 forward{0.0, 0.0, 1.0};
+    cyskalyr::DVec3 right{0.0, 1.0, 0.0};
+    cyskalyr::DVec3 up{0.0, 0.0, 1.0};
+    cyskalyr::DVec3 forward{1.0, 0.0, 0.0};
 };
 
-[[nodiscard]] TangentFrame makeTangentFrame(const cyskalyr::DVec3& up, const cyskalyr::DVec3& forwardHint = {0.0, 0.0, 1.0}) noexcept;
+[[nodiscard]] TangentFrame makeTangentFrame(const cyskalyr::DVec3& up, const cyskalyr::DVec3& forwardHint = {1.0, 0.0, 0.0}) noexcept;
 
 } // namespace cyvekyr

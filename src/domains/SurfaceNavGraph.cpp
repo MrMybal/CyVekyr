@@ -61,7 +61,7 @@ EKey makeEdge(const VKey& a, const VKey& b) { return (b < a) ? EKey{b, a} : EKey
 struct SFace {
     DVec3 v[3]{};
     VKey k[3]{};
-    DVec3 n{0, 1, 0};
+    DVec3 n{0, 0, 1};
     DVec3 c{};
     double area = 0.0;
     u32 island = 0;
@@ -155,7 +155,7 @@ struct SurfaceNavGraph::Impl {
         ch->key = key.withLevel(0);
         const DAabb box = chunkBox(key);
         std::vector<NavTriangle> tris;
-        provider.collectTriangles(cyskalyr::inflated(box, cfg.agentHeight + 0.05), tris);
+        provider.collectTriangles(cyskalyr::inflated(box, cfg.agentHeight + 5.0), tris);
         // Owned faces: centroid in [min, max).
         std::vector<u32> owned;
         for (u32 i = 0; i < tris.size(); ++i) {
@@ -167,7 +167,7 @@ struct SurfaceNavGraph::Impl {
                 continue;
             }
             const double area = 0.5 * length(cross(t.v[1] - t.v[0], t.v[2] - t.v[0]));
-            if (area < 1e-8) continue;
+            if (area < 1e-4) continue;
             owned.push_back(i);
         }
         // Clearance along the normal.
@@ -178,10 +178,10 @@ struct SurfaceNavGraph::Impl {
                 f.v[k] = t.v[k];
                 f.k[k] = quantize(t.v[k]);
             }
-            f.n = normalizeOr(cyskalyr::DTriangle{t.v[0], t.v[1], t.v[2]}.scaledNormal(), DVec3{0.0, 1.0, 0.0}, 1e-300);
+            f.n = normalizeOr(cyskalyr::DTriangle{t.v[0], t.v[1], t.v[2]}.scaledNormal(), DVec3{0.0, 0.0, 1.0}, 1e-300);
             f.c = (t.v[0] + t.v[1] + t.v[2]) / 3.0;
             f.area = 0.5 * length(cross(t.v[1] - t.v[0], t.v[2] - t.v[0]));
-            const DVec3 a = f.c + f.n * 0.02, b = f.c + f.n * cfg.agentHeight;
+            const DVec3 a = f.c + f.n * 2.0, b = f.c + f.n * cfg.agentHeight;
             bool blocked = false;
             for (u32 j = 0; j < tris.size() && !blocked; ++j) {
                 if (j == idx) continue;
@@ -294,7 +294,7 @@ struct SurfaceNavGraph::Impl {
             }
             const DVec3 mid = (ea + eb) * 0.5;
             const DVec3 out = normalizeOr(mid - face.c, face.n, 1e-300);
-            TileKey nk = grid3d::tileAt(cfg.origin, cfg.chunkSize, mid + out * 0.01, 0);
+            TileKey nk = grid3d::tileAt(cfg.origin, cfg.chunkSize, mid + out * 1.0, 0);
             if (nk == ch.key) continue;
             auto& t = ch.islands[face.island].touches;
             if (std::find(t.begin(), t.end(), nk) == t.end()) t.push_back(nk);
@@ -478,7 +478,7 @@ DVec3 SurfaceNavGraph::fineNodePosition(const FineNodeRef& node) const {
 }
 DVec3 SurfaceNavGraph::fineNodeNormal(const FineNodeRef& node) const {
     const SurfaceChunk* ch = impl_->chunk(node.tile);
-    return ch && node.node < ch->faces.size() ? ch->faces[node.node].n : DVec3{0, 1, 0};
+    return ch && node.node < ch->faces.size() ? ch->faces[node.node].n : DVec3{0, 0, 1};
 }
 ObstacleId SurfaceNavGraph::fineNodeObstacle(const FineNodeRef& node) const {
     const SurfaceChunk* ch = impl_->chunk(node.tile);
@@ -521,10 +521,10 @@ void SurfaceNavGraph::smoothPath(const std::vector<FineNodeRef>& corridor, const
             const DVec3 B = i + 1 == cr.size() ? goal : cr[i + 1].p;
             const DVec3 d = cr[i].e1 - cr[i].e0;
             const double len2 = lengthSquared(d);
-            if (len2 < 1e-18) continue;
+            if (len2 < 1e-14) continue;
             const double tA = dot(A - cr[i].e0, d) / len2, tB = dot(B - cr[i].e0, d) / len2;
             const double hA = length(A - (cr[i].e0 + d * tA)), hB = length(B - (cr[i].e0 + d * tB));
-            double t = (hA + hB) > 1e-12 ? tA + (tB - tA) * (hA / (hA + hB)) : 0.5;
+            double t = (hA + hB) > 1e-10 ? tA + (tB - tA) * (hA / (hA + hB)) : 0.5;
             const double margin = std::min(0.45, impl_->cfg.agentRadius / cyskalyr::sqrt(len2));
             t = std::clamp(t, margin, 1.0 - margin);
             cr[i].p = cr[i].e0 + d * t;
@@ -540,7 +540,7 @@ void SurfaceNavGraph::smoothPath(const std::vector<FineNodeRef>& corridor, const
         out.push_back(w);
     };
     const FineNodeRef first = corridor.empty() ? FineNodeRef{} : corridor.front();
-    emit(start, corridor.empty() ? DVec3{0, 1, 0} : fineNodeNormal(first), first, Waypoint_None);
+    emit(start, corridor.empty() ? DVec3{0, 0, 1} : fineNodeNormal(first), first, Waypoint_None);
     for (std::size_t i = 0; i < cr.size(); ++i) {
         // Drop crossings on flat, collinear stretches.
         const DVec3 prev = out.back().position;
@@ -550,11 +550,11 @@ void SurfaceNavGraph::smoothPath(const std::vector<FineNodeRef>& corridor, const
         if (dot(n0, n1) > 0.9999 && dot(d0, d1) > 0.9999) continue;
         emit(cr[i].p, cr[i].n, corridor[i + 1], Waypoint_None);
     }
-    emit(goal, corridor.empty() ? DVec3{0, 1, 0} : fineNodeNormal(corridor.back()),
+    emit(goal, corridor.empty() ? DVec3{0, 0, 1} : fineNodeNormal(corridor.back()),
          corridor.empty() ? FineNodeRef{} : corridor.back(), Waypoint_Goal);
     for (std::size_t i = 0; i < out.size(); ++i) {
         const DVec3 dir = i + 1 < out.size() ? out[i + 1].position - out[i].position
-                                               : (i > 0 ? out[i].position - out[i - 1].position : DVec3{0, 0, 1});
+                                               : (i > 0 ? out[i].position - out[i - 1].position : DVec3{1, 0, 0});
         out[i].tangentForward = normalizeOr(projectOnPlane(dir, out[i].normal), out[i].tangentForward, 1e-300);
     }
 }
@@ -564,9 +564,9 @@ NavRaycastHit SurfaceNavGraph::raycast(const DVec3& a, const DVec3& b, const INa
     NavRaycastHit hit;
     hit.fraction = 0.0;
     const double len = distance(a, b);
-    const double stepLen = std::max(0.1, std::min(0.5, impl_->cfg.chunkSize / 64.0));
+    const double stepLen = std::max(10.0, std::min(50.0, impl_->cfg.chunkSize / 64.0));
     const u32 n = std::max<u32>(1u, static_cast<u32>(cyskalyr::ceilToI64(len / stepLen)));
-    const double tol = impl_->cfg.agentRadius + 0.3;
+    const double tol = impl_->cfg.agentRadius + 30.0;
     for (u32 k = 0; k <= n; ++k) {
         if (hit.steps >= maxSteps) {
             hit.unknown = true;
@@ -712,7 +712,7 @@ void SurfaceNavGraph::debugDraw(IDebugDraw& draw, u32 flags) const {
         const SurfaceChunk& ch = *impl_->chunk(k);
         for (u32 f = 0; f < ch.faces.size(); ++f) {
             const SFace& face = ch.faces[f];
-            const DVec3 o = face.n * 0.02;
+            const DVec3 o = face.n * 2.0;
             draw.triangle(face.v[0] + o, face.v[1] + o, face.v[2] + o,
                           ch.faceObstacle[f] ? debugColor(220, 60, 60) : debugColor(80, 160, 230));
         }

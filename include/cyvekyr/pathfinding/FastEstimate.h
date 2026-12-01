@@ -45,7 +45,7 @@ enum class EstimateReason : cysokl::u8 {
 struct FastEstimateResult {
     FeasibilityState state = FeasibilityState::Uncertain_NeedsRefinement;
     float confidence = 0.0f;        ///< [0..1]
-    float estimatedDistance = 0.0f; ///< metres (realistic bound)
+    float estimatedDistance = 0.0f; ///< cm (realistic bound)
     float estimatedCost = 0.0f;
     cyskalyr::Vec3 initialDirection{};        ///< usable immediately (unit, or zero if at goal)
     bool usesUnknownTerritory = false;
@@ -56,7 +56,7 @@ struct FastEstimateResult {
 struct ProbeOptions {
     cysokl::u32 maxRaySteps = 160;  ///< Bounds the resident ray test (keeps the probe < 50 us).
     cysokl::u32 maxLineSamples = 48; ///< Unknown-territory samples along the straight line.
-    double goalSnapRadius = 2.0;
+    double goalSnapRadius = 200.0; ///< cm
 };
 
 /// Instantaneous passability probe. `hpa` (optional) enables the O(1) component test.

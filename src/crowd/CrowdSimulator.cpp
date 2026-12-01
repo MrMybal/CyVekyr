@@ -41,8 +41,8 @@ struct Scratch {
 };
 
 inline void tangentBasis(const Vec3& up, Vec3& e1, Vec3& e2) {
-    const Vec3 ref = cyskalyr::abs(up.x) < 0.9f ? Vec3{1.0f, 0.0f, 0.0f} : Vec3{0.0f, 0.0f, 1.0f};
-    e1 = normalizeOr(cross(up, ref), Vec3{0.0f, 0.0f, 1.0f}, 1e-12f);
+    const Vec3 ref = cyskalyr::abs(up.y) < 0.9f ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};
+    e1 = normalizeOr(cross(up, ref), Vec3{1.0f, 0.0f, 0.0f}, 1e-12f);
     e2 = cross(up, e1);
 }
 
@@ -167,8 +167,8 @@ struct CrowdSimulator::Impl {
                 const u32 j = s.nIdx[k];
                 const Vec3 rel{a.px[i] - a.px[j], a.py[i] - a.py[j], a.pz[i] - a.pz[j]};
                 const float dist = cyskalyr::sqrt(s.nDist[k]);
-                const float overlap = a.radius[i] + a.radius[j] + 0.2f - dist;
-                if (overlap > 0.0f && dist > 1e-6f) push += rel * (2.0f * overlap / dist);
+                const float overlap = a.radius[i] + a.radius[j] + 20.0f - dist;
+                if (overlap > 0.0f && dist > 1e-4f) push += rel * (2.0f * overlap / dist);
             }
             if (dom != LocomotionDomain::Volumetric3D) push = push - up * dot(push, up);
             nv = pref + push;
@@ -199,9 +199,9 @@ struct CrowdSimulator::Impl {
                         b.relVelZ[k] = vi.z - a.vz[j];
                         b.combinedRadius[k] = a.radius[i] + a.radius[j];
                     } else {
-                        b.relPosX[k] = 1000.0f;
+                        b.relPosX[k] = 100000.0f;
                         b.relPosY[k] = b.relPosZ[k] = b.relVelX[k] = b.relVelY[k] = b.relVelZ[k] = 0.0f;
-                        b.combinedRadius[k] = 1.0f;
+                        b.combinedRadius[k] = 100.0f;
                     }
                 }
                 buildOrcaPlanes(simd, b, vi, cfg.timeHorizon, dt, s.planes);
@@ -220,9 +220,9 @@ struct CrowdSimulator::Impl {
                         b.relVelY[k] = dot(rv, e2);
                         b.combinedRadius[k] = a.radius[i] + a.radius[j];
                     } else {
-                        b.relPosX[k] = 1000.0f;
+                        b.relPosX[k] = 100000.0f;
                         b.relPosY[k] = b.relVelX[k] = b.relVelY[k] = 0.0f;
-                        b.combinedRadius[k] = 1.0f;
+                        b.combinedRadius[k] = 100.0f;
                     }
                 }
                 const Vec2 v2{dot(vi, e1), dot(vi, e2)};
@@ -250,7 +250,7 @@ struct CrowdSimulator::Impl {
                 if (((frame + i) & 15u) == 0) {
                     DVec3 snapped;
                     FineNodeRef nd = a.node[i];
-                    if (ground->sampleSurface(to, 2.0, snapped, &nd)) {
+                    if (ground->sampleSurface(to, 200.0, snapped, &nd)) {
                         result = snapped;
                         a.node[i] = nd;
                     }
@@ -329,7 +329,7 @@ AgentId CrowdSimulator::addAgent(const CrowdAgentDesc& d) {
     a.vx[i] = a.nvx[i] = static_cast<float>(d.velocity.x);
     a.vy[i] = a.nvy[i] = static_cast<float>(d.velocity.y);
     a.vz[i] = a.nvz[i] = static_cast<float>(d.velocity.z);
-    const Vec3 up = normalizeOr(Vec3(d.up), Vec3{0, 1, 0}, 1e-12f);
+    const Vec3 up = normalizeOr(Vec3(d.up), Vec3{0, 0, 1}, 1e-12f);
     a.ux[i] = up.x;
     a.uy[i] = up.y;
     a.uz[i] = up.z;
@@ -343,7 +343,7 @@ AgentId CrowdSimulator::addAgent(const CrowdAgentDesc& d) {
     if (d.domain == LocomotionDomain::Ground && impl_->ground) {
         DVec3 snapped;
         FineNodeRef nd;
-        if (impl_->ground->sampleSurface(d.position, 2.0, snapped, &nd)) {
+        if (impl_->ground->sampleSurface(d.position, 200.0, snapped, &nd)) {
             impl_->setLocal(i, snapped);
             a.node[i] = nd;
         }
@@ -393,7 +393,7 @@ void CrowdSimulator::prepare() {
         for (u32 i = 0; i < s.a.count; ++i) {
             if (!s.a.active(i) || s.a.domain[i] != static_cast<u8>(LocomotionDomain::Surface)) continue;
             NavLocation loc;
-            if (s.surface->locate(s.world(i), 1.5, loc)) {
+            if (s.surface->locate(s.world(i), 150.0, loc)) {
                 s.setLocal(i, loc.position);
                 s.a.node[i] = loc.node;
                 const Vec3 n = Vec3(loc.normal);
