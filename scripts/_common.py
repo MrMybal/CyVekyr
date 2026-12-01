@@ -76,6 +76,28 @@ def ctest(preset: str, config: str = "Release", label: str = "", binary_dir=None
     return run(cmd, check=False).returncode
 
 
+def publish(staging: Path, published: Path) -> None:
+    """Copies a checked package over a published prefix, file by file: the prefix is never emptied,
+    so a build reading it meanwhile sees a complete package. Headers of CyVekyr that the new package
+    no longer has (removed APIs) are then deleted, and named."""
+    count = 0
+    for src in sorted(p for p in staging.rglob("*") if p.is_file()):
+        dst = published / src.relative_to(staging)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        count += 1
+    removed = []
+    headers = published / "include" / "cyvekyr"
+    if headers.is_dir():
+        for old in sorted(p for p in headers.rglob("*") if p.is_file()):
+            if not (staging / old.relative_to(published)).exists():
+                old.unlink()
+                removed.append(old.relative_to(published).as_posix())
+    print(f"published {count} files to {published}")
+    for r in removed:
+        print(f"  removed obsolete header {r}")
+
+
 def die(msg: str) -> None:
     print("ERROR:", msg, file=sys.stderr)
     sys.exit(1)

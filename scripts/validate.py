@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 
 from _common import (CYNGINE, IS_WINDOWS, ROOT, build_dir, configure_and_build, ctest, default_test_preset,
-                     dependency_prefixes, deps_variant_prefixes, die, find_tool, prefix_path, run)
+                     dependency_prefixes, deps_variant_prefixes, die, find_tool, prefix_path, publish, run)
 
 
 def install_check(binary_dir: Path, config: str, prefix: Path, dependencies: list) -> None:
@@ -43,17 +43,6 @@ def install_check(binary_dir: Path, config: str, prefix: Path, dependencies: lis
     run(bcmd)
     exe = consumer_build / (f"{config}/cyvekyr_consumer.exe" if IS_WINDOWS else "cyvekyr_consumer")
     run([exe])
-
-
-def publish(staging: Path, published: Path) -> None:
-    """Copies the checked package over the published prefix, file by file, never emptying it."""
-    count = 0
-    for src in sorted(p for p in staging.rglob("*") if p.is_file()):
-        dst = published / src.relative_to(staging)
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
-        count += 1
-    print(f"published {count} files to {published}")
 
 
 def main() -> int:

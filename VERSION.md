@@ -1,6 +1,30 @@
-# CyVekyr 0.1.0
+# CyVekyr 0.2.0
 
-Source version: **0.1.0**. No Alpha, Beta or Stable designation is established for this version.
+Source version: **0.2.0**. No Alpha, Beta or Stable designation is established for this version.
+
+## Changes since 0.1.0 (breaking)
+
+CyVekyr now stands on the Cyngine base: CySokl **0.2** (base types) and CySkalyr **0.9** (maths),
+found with `find_package(CySkalyr 0.9 CONFIG REQUIRED)`, static or shared (one flavour per process).
+
+- **Frame and unit.** +X forward, +Y right, +Z up, left-handed; **1.0 = 1 cm**. Every position,
+  length, speed and default is in cm (gravity 981 cm/s^2). Front faces: `cross(b - a, c - a)`,
+  clockwise seen from the front. Cylinder and capsule obstacles stand along their local +Z.
+- **Types.** World positions are `cyskalyr::DVec3`, boxes `cyskalyr::DAabb`, rotations
+  `cyskalyr::DQuat`, local vectors `cyskalyr::Vec3` / `Vec2`, integers `cysokl::u32`... written in
+  full. `WorldPos`, `double3`, `Vec3d`, `Aabb3d`, `Quatd`, CyVekyr's `Vec2` / `Vec3`, its integer
+  typedefs, `SectorCoord` / `kSectorSize` / `sectorDelta`, `kPi` / `degToRad` / `radToDeg` and the
+  header `cyvekyr/geometry/GeometryMath.h` are removed: use CySkalyr's equivalents (sectors:
+  `cyskalyr::sectorOf`, `localInSector`, `worldFromSector`, sectors of 2^16 cm).
+- `FrameTransform` holds a `cyskalyr::DRigidTransform pose` next to its velocities; convex obstacle
+  planes are `cyskalyr::DPlane` (`signedDistance(plane, p) <= 0` inside).
+- **Determinism.** Elementary functions are CySkalyr's exact ones: the same bits on every compiler,
+  operating system and CPU (verified on MSVC, GCC, Clang x86-64 and Android arm64). Triangles are
+  collected in insertion order, independent of the standard library.
+- The CPU is detected by CySokl; `cysokl::setMaxCpuBackend` caps CyVekyr's kernels too.
+- `CyVekyr::CyprismeBridge` builds on Cyprisme **0.4** or later (Cyngine's frame and unit, no
+  conversion); its placement transform is a `cyskalyr::DMat4`.
+- `cyvekyr::libraryFloatEnvironmentIsStrict()` reports how the library was compiled.
 
 ## Available in the source tree
 
@@ -12,14 +36,15 @@ Source version: **0.1.0**. No Alpha, Beta or Stable designation is established f
 - Navigation memory (layers, knowledge views, merging, decay, discovery-driven replanning).
 - Hierarchical flow fields, deterministic SoA crowd with ORCA 2D/3D SIMD kernels and 4 LODs.
 - Optional `CyVekyr::CyprismeBridge`, four examples, regression tests, measurements and scripts.
-- English and French manual generated with CyDoc **0.2.0**, independently of the library version.
 
 ## Known limitations
 
-- Windows x64 (MSVC 19.44) is the locally exercised target. Linux, macOS and Android build paths exist
-  (presets, `build_android.py`) but are not certified by this version; NEON kernels were not executed.
-- Determinism is guaranteed for identical inputs, build, fixed dt and the deterministic streaming
-  mode; cross-compiler / cross-architecture bit parity is not promised.
+- Exercised targets: Windows x64 (MSVC 19.44, static and shared dependencies, Debug, ASan),
+  Linux x64 (GCC 13, Clang 18), Android arm64-v8a (NDK r27, API 28, Meta Quest 3). macOS has never
+  been built. The shared flavour is not offered on Android yet.
+- Some thresholds are absolute lengths (obstacle sphere tracing step, Ground margins), converted to
+  cm but not relative to the scale.
+- Ground tile indices are `i32`: beyond about 6.9e12 cm from the origin they overflow.
 - Surface crowd agents are re-projected in `CrowdSimulator::prepare()` (outside the hot loop).
 - Closed (hollow) meshes produce sealed interior islands; they are disconnected and never routed
   through, but consume a little memory.

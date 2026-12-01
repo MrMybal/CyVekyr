@@ -8,13 +8,12 @@ The shared flavour is not offered: the shared Android prefix of CySokl is still 
 
 import argparse
 import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
-import shutil
-import subprocess
-
-from _common import CYNGINE, ROOT, die, find_tool, run
+from _common import CYNGINE, ROOT, die, find_tool, publish, run
 
 TESTS = ("Contracts", "ThreeDomainsRegression", "StreamingAndObstaclesRegression", "FrameAndUnitInvarianceRegression",
          "FastEstimateAndLodRegression", "NavigationMemoryRegression", "MassCrowdDeterminismRegression")
@@ -71,6 +70,11 @@ def main() -> int:
     ap.add_argument("--abi", default="arm64-v8a")
     ap.add_argument("--platform", default="android-28")
     ap.add_argument("--run-tests", action="store_true", help="build the tests and run them on a device (adb)")
+    ap.add_argument("--install", action="store_true",
+                    help="install to build/staging/install-android-<abi> and build the consumer against it "
+                         "(run on the device when one is connected)")
+    ap.add_argument("--publish", action="store_true",
+                    help="after --install passed, copy the package to build/install-android-<abi>, file by file")
     args = ap.parse_args()
     ndk = find_ndk(args.ndk)
     cmake = find_tool("cmake")
@@ -98,6 +102,36 @@ def main() -> int:
     if args.run_tests:
         run_on_device(out)
         print("Android tests on the device: OK")
+    if args.publish and not args.install:
+        die("--publish needs --install (the package is checked before it is published)")
+    if args.install:
+        staging = ROOT / "build" / "staging" / f"install-android-{args.abi}"
+        if staging.exists():
+            shutil.rmtree(staging)  # a staging prefix only: the published one is never removed
+        run([cmake, "--install", out, "--prefix", staging])
+        consumer = ROOT / "build" / f"consumer-check-android-{args.abi}"
+        if consumer.exists():
+            shutil.rmtree(consumer)
+        run([cmake, "-S", ROOT / "tests" / "consumer", "-B", consumer, *gen,
+             f"-DCMAKE_TOOLCHAIN_FILE={ndk / 'build' / 'cmake' / 'android.toolchain.cmake'}",
+             f"-DANDROID_ABI={args.abi}", f"-DANDROID_PLATFORM={args.platform}", "-DCMAKE_BUILD_TYPE=Release",
+             f"-DCyVekyr_DIR={staging / 'lib' / 'cmake' / 'CyVekyr'}",
+             f"-DCySkalyr_DIR={skalyr / 'lib' / 'cmake' / 'CySkalyr'}", f"-DCySokl_DIR={sokl / 'lib' / 'cmake' / 'CySokl'}"])
+        run([cmake, "--build", consumer, "--parallel"])
+        devices = subprocess.run([adb(), "devices"], capture_output=True, text=True).stdout.splitlines()[1:]
+        if any(line.strip().endswith("device") for line in devices):
+            a = adb()
+            remote = "/data/local/tmp/cyvekyr_consumer"
+            subprocess.run([a, "push", str(consumer / "cyvekyr_consumer"), remote], check=True, capture_output=True)
+            rc = subprocess.run([a, "shell", f"chmod 755 {remote} && {remote}"]).returncode
+            subprocess.run([a, "shell", f"rm -f {remote}"], check=False)
+            if rc != 0:
+                die("the consumer failed on the device")
+            print("Android consumer on the device: OK")
+        else:
+            print("Android consumer built (no device connected: not run)")
+        if args.publish:
+            publish(staging, ROOT / "build" / f"install-android-{args.abi}")
     return 0
 
 

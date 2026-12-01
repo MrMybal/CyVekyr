@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CyVekyr VERSION 0.1.0 LANGUAGES CXX)
+project(CyVekyr VERSION 0.2.0 LANGUAGES CXX)
 
 if(CMAKE_GENERATOR_PLATFORM STREQUAL "ARM64EC" OR CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "ARM64EC")
     message(FATAL_ERROR "ARM64EC requires a dedicated CyVekyr ABI/dispatch implementation")

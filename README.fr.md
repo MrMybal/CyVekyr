@@ -11,7 +11,7 @@
     </td>
     <td width="300" align="right" valign="top">
       <p><sub>Licence de la bibliothèque</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
-      <p><sub>Version des sources</sub><br><a href="VERSION.fr.md"><strong>0.1.0</strong></a><br><sub>Statut non désigné</sub></p>
+      <p><sub>Version des sources</sub><br><a href="VERSION.fr.md"><strong>0.2.0</strong></a><br><sub>Statut non désigné</sub></p>
       <p><sub>Compilation depuis les sources · Windows x64</sub></p>
     </td>
   </tr>
@@ -21,7 +21,7 @@
 
 Navigation multi-échelle, mémoire spatiale et simulation de foules pour les jeux et outils de simulation C++20. Développé pour **Cyngine**, CyVekyr fonctionne aussi comme bibliothèque autonome, sans dépendance tierce obligatoire ni téléchargement pendant la configuration CMake.
 
-> **Version des sources 0.1.0**
+> **Version des sources 0.2.0**
 >
 > Aucun statut Alpha, Beta ou Stable n’est établi. Windows x64 est la cible exécutée ; les autres parcours de compilation ont des limites. Consultez les [notes de version et limites connues](VERSION.fr.md).
 
@@ -60,11 +60,11 @@ python scripts/build.py --install-prefix build/install
 Consommez le paquet installé dans votre application :
 
 ```cmake
-find_package(CyVekyr 0.1 CONFIG REQUIRED)
+find_package(CyVekyr 0.2 CONFIG REQUIRED)
 target_link_libraries(game PRIVATE CyVekyr::CyVekyr)
 ```
 
-Configurez le consommateur avec `CMAKE_PREFIX_PATH` pointant vers le chemin absolu de `build/install`. Incluez `<cyvekyr/CyVekyr.h>`. Le [contrat d’intégration](docs/ConsumerHandoff.md) précise la propriété des objets et les règles de threading.
+Configurez le consommateur avec `CMAKE_PREFIX_PATH` listant les chemins absolus de `build/install` et des préfixes CySkalyr 0.9 et CySokl 0.2 avec lesquels il a été construit (même variante, statique ou partagée). Incluez `<cyvekyr/CyVekyr.h>`. Le [contrat d’intégration](docs/ConsumerHandoff.md) précise la propriété des objets et les règles de threading.
 
 Ouvrez [Documentation/Documentation.html](Documentation/Documentation.html#/fr/overview) depuis votre copie locale ou une archive des sources extraite. Conservez tout son dossier `DocData/` à côté. La lecture ne demande ni serveur ni Node.js. Le navigateur de fichiers GitHub affiche le code HTML ; ouvrez le fichier téléchargé dans un navigateur pour utiliser le lecteur.
 

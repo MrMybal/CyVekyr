@@ -58,7 +58,7 @@ void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
 using namespace cyvekyr;
 
 TEST_CASE("Version.and.Status") {
-    CHECK(kVersionMajor == 0 && kVersionMinor == 1);
+    CHECK(kVersionMajor == 0 && kVersionMinor == 2);
     Result<int> r = 42;
     CHECK(r.ok() && r.value() == 42);
     Result<int> e = Status::Error(StatusCode::NotFound, "missing");

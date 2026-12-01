@@ -11,7 +11,7 @@
     </td>
     <td width="300" align="right" valign="top">
       <p><sub>Library license</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
-      <p><sub>Source version</sub><br><a href="VERSION.md"><strong>0.1.0</strong></a><br><sub>Stage not designated</sub></p>
+      <p><sub>Source version</sub><br><a href="VERSION.md"><strong>0.2.0</strong></a><br><sub>Stage not designated</sub></p>
       <p><sub>Build from source · Windows x64</sub></p>
     </td>
   </tr>
@@ -21,7 +21,7 @@
 
 Multi-scale navigation, spatial memory and crowd simulation for C++20 games and simulation tools. Developed for **Cyngine**, CyVekyr also works as a standalone library with no mandatory third-party dependency and no downloads during CMake configuration.
 
-> **Source version 0.1.0**
+> **Source version 0.2.0**
 >
 > No Alpha, Beta or Stable designation is established. Windows x64 is the exercised runtime target; other platform paths have limitations. Read the [version notes and known limitations](VERSION.md).
 
@@ -60,11 +60,11 @@ python scripts/build.py --install-prefix build/install
 Use the installed package in your application:
 
 ```cmake
-find_package(CyVekyr 0.1 CONFIG REQUIRED)
+find_package(CyVekyr 0.2 CONFIG REQUIRED)
 target_link_libraries(game PRIVATE CyVekyr::CyVekyr)
 ```
 
-Configure the consumer with `CMAKE_PREFIX_PATH` pointing to the absolute path of `build/install`. Include `<cyvekyr/CyVekyr.h>`. See the [integration contract](docs/ConsumerHandoff.md) for ownership and threading rules.
+Configure the consumer with `CMAKE_PREFIX_PATH` listing the absolute paths of `build/install` and of the CySkalyr 0.9 and CySokl 0.2 prefixes it was built with (same flavour, static or shared). Include `<cyvekyr/CyVekyr.h>`. See the [integration contract](docs/ConsumerHandoff.md) for ownership and threading rules.
 
 Open [Documentation/Documentation.html](Documentation/Documentation.html#/en/overview) from your local checkout or an extracted source archive. Keep its complete `DocData/` directory beside it. Reading requires no server or Node.js. GitHub's file browser shows HTML source; open the downloaded file in a browser to use the reader.
 
