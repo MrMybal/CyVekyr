@@ -1,26 +1,67 @@
 # CyVekyr — consumer handoff (Cyngine, CyOrbe, Cyphys, Cyveyl, Cyprisme)
 
-CyVekyr 0.1.0 is ready to be consumed as an installed CMake package. This page is the contract.
+CyVekyr 0.2.0 is consumed as an installed CMake package on the Cyngine base (CySokl 0.2, CySkalyr
+0.9 or later). This page is the contract.
 
-## 1. Getting the package
+## 1. Building against the prefixes
 
-```powershell
-python scripts/build.py --install-prefix build/install                  # Core only
-python scripts/build.py --preset windows-x64-cyprisme --with-cyprisme --install-prefix build/install
-```
+Each prefix holds one flavour of CyVekyr, built against the CySkalyr / CySokl prefixes of the same
+flavour (static or shared; one flavour per process):
+
+| Target | Static | Shared dependencies |
+| --- | --- | --- |
+| Windows x64 (MSVC) | `build/install` | `build/install-shared` |
+| Linux x64 (GCC / Clang) | `build/install-linux` | `build/install-linux-shared` |
+| Android arm64-v8a (API 28) | `build/install-android-arm64-v8a` | `build/install-android-arm64-v8a-shared` |
 
 ```cmake
-find_package(CyVekyr 0.1 CONFIG REQUIRED)        # hint: CMAKE_PREFIX_PATH=<CyVekyr>/build/install
+# CMAKE_PREFIX_PATH = <CyVekyr prefix>;<CySkalyr prefix>;<CySokl prefix>  (same flavour)
+find_package(CyVekyr 0.2 CONFIG REQUIRED)   # runs find_package(CySkalyr 0.9 CONFIG REQUIRED) itself
 target_link_libraries(app PRIVATE CyVekyr::CyVekyr)
 # optional, only if CyVekyr_HAS_CYPRISME_BRIDGE:
 target_link_libraries(app PRIVATE CyVekyr::CyprismeBridge)
 ```
 
-Exported: `CyVekyr::Core`, `CyVekyr::CyVekyr` (umbrella), `CyVekyr::CyprismeBridge` (opt-in).
-Variables: `CyVekyr_DETERMINISTIC`, `CyVekyr_HAS_CYPRISME_BRIDGE`. Public dependency:
-`Threads::Threads` (found automatically). Include `<cyvekyr/CyVekyr.h>`.
+- With the shared flavour on Windows, copy the CySkalyr / CySokl DLLs next to the executable
+  (`$<TARGET_RUNTIME_DLLS:app>`, as `tests/consumer` does). On Android, ship `libcyskalyr.so` and
+  `libcysokl.so` with the application.
+- The NDK toolchain ignores `CMAKE_PREFIX_PATH` for packages: pass `-DCyVekyr_DIR=<prefix>/lib/cmake/CyVekyr`,
+  `-DCySkalyr_DIR=...` and `-DCySokl_DIR=...` instead.
+- The prefixes are produced by `python scripts/validate.py [--shared] --publish` (Windows, Linux) and
+  `python scripts/build_android.py [--shared] --install --publish`: the package is installed to
+  `build/staging/...`, a consumer is built against it, then it is copied file by file over the
+  published prefix. After the dependency prefixes changed, add `--clean`.
 
-## 2. Threading and ownership contract
+Exported: `CyVekyr::Core` (static library), `CyVekyr::CyVekyr` (umbrella), `CyVekyr::CyprismeBridge`
+(opt-in). Variables: `CyVekyr_DETERMINISTIC`, `CyVekyr_HAS_CYPRISME_BRIDGE`. Public dependencies:
+`Threads::Threads`, `CySkalyr::CySkalyr` (found by the package). Include `<cyvekyr/CyVekyr.h>`.
+
+## 2. Frame, unit and types
+
+- Frame: +X forward, +Y right, +Z up, left-handed (Cyngine / Unreal). **1.0 = 1 cm** for every
+  position, length, speed, default and tolerance (gravity 981 cm/s²).
+- Front faces: `cross(b - a, c - a)` points out of the surface (vertices clockwise seen from the
+  front). Cylinder and capsule obstacles stand along their local +Z.
+- World positions `cyskalyr::DVec3`, boxes `cyskalyr::DAabb` (`lower` / `upper`; the empty box is
+  +/-infinity), rotations `cyskalyr::DQuat` (x, y, z, w), local vectors `cyskalyr::Vec3` / `Vec2`,
+  integers `cysokl::u32`... Far regions: `cyskalyr::sectorOf` / `localInSector` / `worldFromSector`
+  (sectors of 2^16 cm).
+- `FrameTransform` holds a `cyskalyr::DRigidTransform pose` next to `linearVelocity` and
+  `angularVelocity`; convex obstacle planes are `cyskalyr::DPlane`.
+
+```cpp
+cyvekyr::TriangleMeshProvider geo;
+geo.addQuad({0, 0, 0}, {6400, 0, 0}, {6400, 6400, 0}, {0, 6400, 0}, 4, 4); // 6400 cm square floor, normal +Z
+geo.build();
+cyvekyr::NavWorldDesc desc;
+desc.geometry = &geo;                     // gravity nullptr: uniform, up +Z
+cyvekyr::NavWorld world(desc);
+world.ground()->buildTilesInRegion(geo.worldBounds());
+const cyvekyr::FinePathResult r =
+    cyvekyr::findFinePath(*world.ground(), cyskalyr::DVec3{1000, 1000, 0}, cyskalyr::DVec3{1000, 5400, 0});
+```
+
+## 3. Threading and ownership contract
 
 | Call | Thread | Notes |
 | --- | --- | --- |
@@ -32,36 +73,40 @@ Variables: `CyVekyr_DETERMINISTIC`, `CyVekyr_HAS_CYPRISME_BRIDGE`. Public depend
 Inject the engine's job system through `IJobSystem` (`workerCount()`, blocking `parallelFor`). Do not
 call back into CyVekyr from inside a `parallelFor` callback.
 
-## 3. Budgets
+## 4. Budgets
 
 - `NavWorldDesc::pathBudgetMs` (default 1 ms) bounds the pathfinding work per frame.
 - `TileStreamerConfig::commitBudgetMs` bounds tile commits per frame; builds run on worker threads.
 - `HpaGraph::updateComponents` runs only after a domain revision change.
 - `quickPassabilityProbe` / `NavWorld::quickProbe`: tens of microseconds, safe for AI evaluation loops.
 
-## 4. Determinism
+## 5. Determinism
 
-`stateHash64(1 thread) == stateHash64(N threads)` and Scalar == SIMD on the same build, given:
-identical inputs, a fixed `dt`, `CYVEKYR_DETERMINISTIC=ON`, and `TileStreamerConfig::deterministic =
-true` (async streaming makes tile *availability timing* depend on the machine). Lockstep across
-different compilers / CPUs is not promised.
+`stateHash64(1 thread) == stateHash64(N threads)` and Scalar == SSE2 == AVX2 == AVX-512 == NEON,
+given: identical inputs, a fixed `dt`, `CYVEKYR_DETERMINISTIC=ON`, and `TileStreamerConfig::deterministic =
+true` (async streaming makes tile *availability timing* depend on the machine). Elementary functions
+are CySkalyr's exact ones: results are the same bits on MSVC, GCC 13, Clang 18 (x86-64) and Android
+arm64 (Meta Quest 3), checked with a fingerprint program over 14 scenes. Other compilers and CPUs
+(macOS, Windows ARM64) have not been checked. `cyvekyr::libraryFloatEnvironmentIsStrict()` is false
+if the library was compiled with contraction or fast-math; `cysokl::setMaxCpuBackend` caps
+CyVekyr's kernels as it caps CySkalyr's.
 
-## 5. Per consumer
+## 6. Per consumer
 
 ### Cyngine (engine runtime)
 - Create one `NavWorld` per simulated world (or per LocalNavGrid interior). Feed it a geometry provider
   (Cyprisme bridge, or your own `INavGeometryProvider`).
 - Register streaming sources with `streamer().addInvoker(...)` (players, cameras, fast vehicles) and
-  update them every frame (`updateInvoker`).
+  update them every frame (`updateInvoker(id, position, velocity)`, cm and cm/s).
 - Gameplay: `requestPath` → poll `pathfinder().get(id)`; feed `updateAgentPosition`; react to
   `PathFlag_PathInvalidatedByDiscovery`. Use `quickProbe` for tactical decisions.
 - Perception → memory: call `observe(layer, domain, eye, radius, time)` from the vision system; share
   with `mergeMemories` (squad radio, faction intel), forget with `decayMemory`.
 
 ### CyOrbe (ECS)
-- Suggested components: `NavAgent { AgentId crowdId; PathRequestId path; u16 flowField; }`,
+- Suggested components: `NavAgent { AgentId crowdId; PathRequestId path; FlowFieldId flowField; }`,
   `NavKnowledge { std::unique_ptr<NavMemoryLayer> personal; LayeredKnowledgeView view; }`,
-  `NavInvokerRef { u32 id; }`.
+  `NavInvokerRef { cysokl::u32 id; }`.
 - Systems order per frame: perception → `NavWorld::update` (streaming, paths, crowd) → copy
   `crowd()->agentPosition/Velocity` into transforms (or drive character controllers).
 - Crowd agents are dense SoA indices (`AgentId`), stable until `removeAgent`; capacity is fixed in
@@ -74,27 +119,34 @@ different compilers / CPUs is not promised.
   (box, cylinder, capsule, convex). Only geometry changes trigger re-cuts (~0.1–0.2 ms/tile); opening
   or closing a door is a state change.
 - Moving platforms / ships: mirror Cyphys local physics grids with `LocalNavGridSystem` frames
-  (`FrameTransform` position, rotation, linear and angular velocity); `pointVelocityWorld` gives the
+  (`FrameTransform` pose, linear and angular velocity); `pointVelocityWorld` gives the
   carried velocity of an agent standing in the frame.
-- LWC: CyVekyr uses double `WorldPos` and float offsets relative to `CrowdConfig::origin`.
+- LWC: CyVekyr uses `cyskalyr::DVec3` world positions and float offsets relative to
+  `CrowdConfig::origin` for crowd agents.
 
 ### Cyveyl (renderer)
 - Implement `IDebugDraw` (`line`, `point`, `triangle`, `box`) on top of the debug-line renderer and call
   `NavWorld::debugDraw(draw, DebugDraw_*)` (tiles, polygons, surface faces, SVO leaves, obstacles,
-  lanes, agents). Positions are absolute LWC doubles: rebase them to the camera origin.
+  lanes, agents). Positions are absolute `cyskalyr::DVec3`: rebase them to the camera origin.
 - `CountingDebugDraw` is available for headless tools.
 
 ### Cyprisme (assets)
-- `bridge::CyprismeGeometryProvider::addInstance(asset, Mat4d worldTransform, navFlags)` (or `addFile`),
-  then `build()`. Uses `extractCollisionSource` with `computeWorldPositions` (double precision);
-  `RenderOnly` triangles and triangles without `BlocksCollision` are skipped. Use
+- Requires Cyprisme 0.4 or later (verified with 0.5.0): same frame, unit and front faces, positions
+  are copied with no conversion.
+- `bridge::CyprismeGeometryProvider::addInstance(asset, cyskalyr::DMat4 worldTransform, navFlags)` (or
+  `addFile`), then `build()`. Uses `extractCollisionSource` with `computeWorldPositions` (double
+  precision); `RenderOnly` triangles and triangles without `BlocksCollision` are skipped. Use
   `CollisionSourceMode::CookedCollisionProxy` / `DagTriangleBudget` to feed simplified geometry.
 - Map Cyprisme materials to `NavTriangleFlags` (`NavTri_NotWalkable`, `NavTri_NoSurface`,
   `NavTri_NoBlockVolume`) by splitting instances per material if needed.
 
-## 6. Known limitations (0.1.0)
+## 7. Known limitations (0.2.0)
 
-- Locally exercised on Windows x64 only; Android arm64 compiles and links (NDK 27.2), Linux/macOS untested.
+- Exercised on Windows x64 (MSVC), Linux x64 (GCC 13, Clang 18) and Android arm64-v8a (Meta Quest
+  3). Not covered: macOS, Windows ARM64, Debug / ASan outside Windows, the bridge on Linux / Android.
+- Some thresholds are absolute lengths (obstacle sphere-tracing minimum step 5 cm and 64 iterations,
+  Ground margins): converted to cm, not relative to the scale.
+- Ground tile indices are `i32`: they overflow beyond about 6.9e12 cm from the origin.
 - Surface crowd agents are re-projected in `prepare()`, not in the hot loop; the Surface domain has a
   single resolution level.
 - Closed hollow meshes generate sealed interior islands (never routed through).

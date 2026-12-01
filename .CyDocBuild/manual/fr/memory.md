@@ -27,7 +27,7 @@ Conservez des `NavMemoryLayer` persistantes pour les connaissances personnelles,
 
 ## Observer et replanifier {#observations}
 
-L’application décide ce que perçoit un agent. Fournissez les observations avec `NavWorld::observe(layer, domain, eye, radius, time)` ou les fonctions de plus bas niveau. Affectez sa vue à `PathRequestDesc::view`.
+L’application décide ce que perçoit un agent. Fournissez les observations avec `NavWorld::observe(layer, domain, eye, radius, time)` ou les fonctions de plus bas niveau comme `observeArea` ; `eye` est un `cyskalyr::DVec3` et `radius` s’exprime en centimètres. Affectez sa vue à `PathRequestDesc::view`.
 
 Estimations, trajets macro et raffinement utilisent ces croyances. Une géométrie ou un obstacle bloquant découvert peut poser `PathFlag_PathInvalidatedByDiscovery` et déclencher la replanification. Continuez de fournir la position actuelle et utilisez la nouvelle version de la requête au lieu de suivre indéfiniment d’anciens points.
 

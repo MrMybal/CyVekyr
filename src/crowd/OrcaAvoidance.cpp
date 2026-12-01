@@ -17,23 +17,15 @@ namespace {
 constexpr float kEps = 1e-5f;        // dimensionless (products of unit vectors)
 constexpr float kEpsSpeedSq = 1e-1f; // a squared speed: 1e-5 m^2/s^2 in cm^2/s^2
 
-inline float det(const Vec2& a, const Vec2& b) { return a.x * b.y - a.y * b.x; }
-inline float dot2(const Vec2& a, const Vec2& b) { return a.x * b.x + a.y * b.y; }
-inline float absSq(const Vec2& a) { return dot2(a, a); }
-inline Vec2 normalize2(const Vec2& a) {
-    const float l = cyskalyr::sqrt(absSq(a));
-    return l > 0.0f ? Vec2{a.x / l, a.y / l} : Vec2{};
-}
-
 bool lp1(const OrcaLine* lines, u32 lineNo, float radius, const Vec2& opt, bool dirOpt, Vec2& result) {
-    const float dp = dot2(lines[lineNo].point, lines[lineNo].direction);
-    const float disc = dp * dp + radius * radius - absSq(lines[lineNo].point);
+    const float dp = dot(lines[lineNo].point, lines[lineNo].direction);
+    const float disc = dp * dp + radius * radius - lengthSquared(lines[lineNo].point);
     if (disc < 0.0f) return false;
     const float sq = cyskalyr::sqrt(disc);
     float tLeft = -dp - sq, tRight = -dp + sq;
     for (u32 i = 0; i < lineNo; ++i) {
-        const float den = det(lines[lineNo].direction, lines[i].direction);
-        const float num = det(lines[i].direction, lines[lineNo].point - lines[i].point);
+        const float den = cross(lines[lineNo].direction, lines[i].direction);
+        const float num = cross(lines[i].direction, lines[lineNo].point - lines[i].point);
         if (cyskalyr::abs(den) <= kEps) {
             if (num < 0.0f) return false;
             continue;
@@ -44,10 +36,10 @@ bool lp1(const OrcaLine* lines, u32 lineNo, float radius, const Vec2& opt, bool 
         if (tLeft > tRight) return false;
     }
     if (dirOpt) {
-        result = dot2(opt, lines[lineNo].direction) > 0.0f ? lines[lineNo].point + lines[lineNo].direction * tRight
+        result = dot(opt, lines[lineNo].direction) > 0.0f ? lines[lineNo].point + lines[lineNo].direction * tRight
                                                           : lines[lineNo].point + lines[lineNo].direction * tLeft;
     } else {
-        const float t = std::clamp(dot2(lines[lineNo].direction, opt - lines[lineNo].point), tLeft, tRight);
+        const float t = std::clamp(dot(lines[lineNo].direction, opt - lines[lineNo].point), tLeft, tRight);
         result = lines[lineNo].point + lines[lineNo].direction * t;
     }
     return true;
@@ -55,10 +47,10 @@ bool lp1(const OrcaLine* lines, u32 lineNo, float radius, const Vec2& opt, bool 
 
 u32 lp2(const OrcaLine* lines, u32 n, float radius, const Vec2& opt, bool dirOpt, Vec2& result) {
     if (dirOpt) result = opt * radius;
-    else if (absSq(opt) > radius * radius) result = normalize2(opt) * radius;
+    else if (lengthSquared(opt) > radius * radius) result = normalizeOr(opt, Vec2{}, 0.0f) * radius;
     else result = opt;
     for (u32 i = 0; i < n; ++i) {
-        if (det(lines[i].direction, lines[i].point - result) > 0.0f) {
+        if (cross(lines[i].direction, lines[i].point - result) > 0.0f) {
             const Vec2 tmp = result;
             if (!lp1(lines, i, radius, opt, dirOpt, result)) {
                 result = tmp;
@@ -72,23 +64,23 @@ u32 lp2(const OrcaLine* lines, u32 n, float radius, const Vec2& opt, bool dirOpt
 void lp3(const OrcaLine* lines, u32 n, u32 begin, float radius, Vec2& result, OrcaLine* proj) {
     float dist = 0.0f;
     for (u32 i = begin; i < n; ++i) {
-        if (det(lines[i].direction, lines[i].point - result) <= dist) continue;
+        if (cross(lines[i].direction, lines[i].point - result) <= dist) continue;
         u32 np = 0;
         for (u32 j = 0; j < i; ++j) {
             OrcaLine line;
-            const float d = det(lines[i].direction, lines[j].direction);
+            const float d = cross(lines[i].direction, lines[j].direction);
             if (cyskalyr::abs(d) <= kEps) {
-                if (dot2(lines[i].direction, lines[j].direction) > 0.0f) continue;
+                if (dot(lines[i].direction, lines[j].direction) > 0.0f) continue;
                 line.point = (lines[i].point + lines[j].point) * 0.5f;
             } else {
-                line.point = lines[i].point + lines[i].direction * (det(lines[j].direction, lines[i].point - lines[j].point) / d);
+                line.point = lines[i].point + lines[i].direction * (cross(lines[j].direction, lines[i].point - lines[j].point) / d);
             }
-            line.direction = normalize2(lines[j].direction - lines[i].direction);
+            line.direction = normalizeOr(lines[j].direction - lines[i].direction, Vec2{}, 0.0f);
             proj[np++] = line;
         }
         const Vec2 tmp = result;
         if (lp2(proj, np, radius, Vec2{-lines[i].direction.y, lines[i].direction.x}, true, result) < np) result = tmp;
-        dist = det(lines[i].direction, lines[i].point - result);
+        dist = cross(lines[i].direction, lines[i].point - result);
     }
 }
 

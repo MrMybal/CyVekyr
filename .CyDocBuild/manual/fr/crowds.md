@@ -10,7 +10,7 @@ sourceRevision: 1
 
 ## Initialiser {#setup}
 
-Activez `NavWorldDesc::enableCrowd`, choisissez `crowd.capacity` avant de créer les agents et injectez un `IJobSystem` pour paralléliser. `CrowdAgentDesc` fournit position, rayon, vitesse, domaine et cible ou identifiant de champ.
+Activez `NavWorldDesc::enableCrowd`, choisissez `crowd.capacity` avant de créer les agents et injectez un `IJobSystem` pour paralléliser. `CrowdAgentDesc` fournit position, rayon (35 cm par défaut), vitesse maximale (140 cm/s), domaine, vecteur haut (+Z par défaut) et cible ou identifiant de champ.
 
 Les domaines de locomotion différents ne s’évitent pas. Les interactions physiques entre eux relèvent de l’application.
 
@@ -29,12 +29,12 @@ Un simulateur autonome exige `prepare()` puis `updateCrowd(dt)`. La préparation
 | `Lod2_Far` | Séparation simplifiée périodique. |
 | `Lod3_Analytical` | Avancement analytique, sans évitement ni présence dans la grille. |
 
-Définissez les observateurs avec `setViewers` pour choisir le LOD selon distance et hystérésis. Les agents analytiques conviennent à la simulation lointaine, sans garantie de collision rapprochée.
+Définissez les observateurs avec `setViewers` pour choisir le LOD selon distance et hystérésis ; `AgentLodConfig` place les seuils à 4000, 12000 et 30000 cm par défaut. Les agents analytiques conviennent à la simulation lointaine, sans garantie de collision rapprochée.
 
 ## Coordonnées et déterminisme {#determinism}
 
-Les positions sont des floats relatifs à `CrowdConfig::origin` ; les positions monde sont des doubles. Choisissez une origine adaptée et utilisez les accesseurs publics.
+Les positions sont des floats relatifs à `CrowdConfig::origin`, un `cyskalyr::DVec3` ; les positions monde sont des doubles. Choisissez une origine proche de la population et utilisez les accesseurs publics comme `agentPosition`.
 
-La répétabilité de `stateHash64()` exige les mêmes entrées, le même build, un `dt` fixe, les réglages numériques déterministes et le streaming déterministe. La parité entre compilateurs/architectures n’est pas promise. Le dispatch SIMD choisit les noyaux disponibles ; SVE utilise NEON.
+`stateHash64()` est identique avec 1 ou N threads et en Scalar comme à tout niveau SIMD. Avec les mêmes entrées, un `dt` fixe, `CYVEKYR_DETERMINISTIC=ON` et le streaming déterministe, il donne aussi les mêmes bits sous MSVC, GCC et Clang (x86-64) et sur Android arm64, car les fonctions élémentaires sont celles, exactes, de CySkalyr ; `libraryFloatEnvironmentIsStrict()` indique si la bibliothèque a été compilée pour cela. Le dispatch SIMD choisit les noyaux disponibles, plafonnés par `cysokl::setMaxCpuBackend` ; SVE utilise NEON.
 
 Consultez `CrowdStats` pour population, effectifs LOD, agents arrivés et temps de mise à jour. Dimensionnez la capacité à l’initialisation.

@@ -23,7 +23,7 @@ Multi-scale navigation, spatial memory and crowd simulation for C++20 games and 
 
 > **Source version 0.2.0**
 >
-> No Alpha, Beta or Stable designation is established. Windows x64 is the exercised runtime target; other platform paths have limitations. Read the [version notes and known limitations](VERSION.md).
+> No Alpha, Beta or Stable designation is established. Exercised on Windows x64, Linux x64 and Android arm64 (Meta Quest 3), static and shared. Read the [version notes and known limitations](VERSION.md).
 
 ## What you can build
 
@@ -43,7 +43,9 @@ For crowds heading to a common destination, shared flow fields and simulation LO
 | Crowds | Aligned SoA storage, shared hierarchical flow fields, four simulation LODs and Scalar/SSE2/AVX2/AVX-512/NEON dispatch. |
 | Integration | CMake package exports, moving local frames, directed lanes, an optional Cyprisme bridge and abstract debug drawing. |
 
-Deterministic replay requires identical inputs, the same build, a fixed time step and deterministic streaming. Cross-compiler and cross-architecture bit parity is not promised. Allocation-free crowd updates apply to `updateCrowd()` after setup; `prepare()` can allocate.
+CyVekyr uses Cyngine's frame and unit: +X forward, +Y right, +Z up, left-handed, **1.0 = 1 cm**; positions are `cyskalyr::DVec3` and every type comes from CySkalyr and CySokl, so nothing is converted at the boundary.
+
+Deterministic replay requires identical inputs, a fixed time step and deterministic streaming. Elementary functions are CySkalyr's exact ones: the reference scenes give the same bits on MSVC, GCC, Clang (x86-64) and Android arm64, with 1 or N threads and with every SIMD level. Allocation-free crowd updates apply to `updateCrowd()` after setup; `prepare()` can allocate.
 
 ---
 
@@ -90,7 +92,7 @@ For the optional bridge, install Cyprisme first, set `CYPRISME_PREFIX` to its in
 
 Main options: `CYVEKYR_DETERMINISTIC`, `CYVEKYR_ENABLE_SIMD`, `CYVEKYR_ENABLE_AVX512`, `CYVEKYR_ENABLE_CYPRISME`, `CYVEKYR_CYPRISME_AUTO`, `CYVEKYR_BUILD_TESTS`, `CYVEKYR_BUILD_EXAMPLES`, `CYVEKYR_BUILD_MEASUREMENTS`, `CYVEKYR_SANITIZE_ADDRESS` and `CYVEKYR_WARNINGS_AS_ERRORS`.
 
-Linux/macOS have Ninja `portable` and `portable-tests` presets. Android arm64 has `python scripts/build_android.py` and requires an NDK. These paths do not establish runtime certification; see [VERSION.md](VERSION.md).
+Linux/macOS have Ninja `portable` and `portable-tests` presets (Linux is exercised with GCC 13 and Clang 18; macOS has never been built). Android arm64 has `python scripts/build_android.py [--shared] [--run-tests]`, which requires an NDK and runs the tests on a device through adb. `python scripts/build_deps.py --variant debug|asan` builds the dependencies for Debug and AddressSanitizer runs. See [VERSION.md](VERSION.md).
 
 </details>
 

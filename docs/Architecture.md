@@ -4,16 +4,29 @@
 
 | Target | Content | Dependencies |
 | --- | --- | --- |
-| `CyVekyr::Core` | Everything below | STL C++20 + `Threads::Threads` |
+| `CyVekyr::Core` (static library) | Everything below | C++20 STL, `Threads::Threads`, `CySkalyr::CySkalyr` 0.9+ (which brings CySokl 0.2) |
 | `CyVekyr::CyVekyr` | Umbrella interface (Core) | — |
 | `CyVekyr::CyprismeBridge` (opt-in) | `INavGeometryProvider` over `cyprisme::extractCollisionSource` | Core, `Cyprisme::Runtime` |
+
+## Frame, unit and base types
+
+Cyngine's frame: +X forward, +Y right, +Z up, left-handed. **1.0 = 1 cm**: every position, length,
+speed, default and tolerance is in centimetres (gravity 981 cm/s²). Front faces: `cross(b - a, c - a)`
+points out of the surface (vertices clockwise seen from the front).
+
+Vectors, boxes, rotations and integers come from CySkalyr and CySokl and are written in full in the
+public API: world positions `cyskalyr::DVec3`, boxes `cyskalyr::DAabb`, rotations `cyskalyr::DQuat`,
+local vectors `cyskalyr::Vec3` / `Vec2`, integers `cysokl::u32`... Far regions are named with
+CySkalyr's sectors (`cyskalyr::sectorOf`, `localInSector`, `worldFromSector`, 2^16 cm).
 
 ## Layers
 
 ```
-core/        Types (WorldPos=double3, SectorCoord, TileKey, MacroNodeId, FineNodeRef), Status,
-             Cpu (runtime SIMD dispatch), Hash (stateHash64), FrameAllocator/AlignedArray, JobSystem
-geometry/    INavGeometryProvider + TriangleMeshProvider (BVH), GravityField (uniform/radial), predicates
+core/        Types (TileKey, MacroNodeId, FineNodeRef, MemoryCellKey, ids), Status, Version
+             (libraryFloatEnvironmentIsStrict), Cpu (SIMD dispatch over CySokl's CPU detection),
+             Hash (stateHash64), FrameAllocator/AlignedArray, JobSystem
+geometry/    INavGeometryProvider + TriangleMeshProvider (BVH), GravityField (uniform/radial)
+             (vector maths and geometric predicates: CySkalyr)
 domains/     INavDomain (common contract) <- GroundNavMesh | SurfaceNavGraph | VolumetricSvo
              DynamicObstacleSet, LocalNavGridSystem, ZoneGraph
 streaming/   NavInvoker (predictive cone), TileStreamer (async workers / deterministic job batches)
@@ -55,8 +68,15 @@ query's `INavQueryFilter` / `INavKnowledgeView` decides whether they block (trut
 ## Determinism rules
 
 - `/fp:strict` (MSVC) or `-fno-fast-math -ffp-contract=off`; no global `-march=native`.
+  `cyvekyr::libraryFloatEnvironmentIsStrict()` reports whether the compiled library honours this.
+- Elementary functions (`sin`, `atan`, `tan`...) are CySkalyr's exact ones, never the C library's
+  (square roots are correctly rounded IEEE operations): the same bits on MSVC, GCC 13, Clang 18
+  (x86-64) and Android arm64.
+- The CPU is detected by CySokl; `cysokl::setMaxCpuBackend` caps CyVekyr's kernels as it caps
+  CySkalyr's.
 - SIMD kernels use only IEEE-exact lane operations in the same order as the scalar path
   (template kernel instantiated per ISA in its own translation unit, anonymous namespace).
-- Containers are iterated in canonical order (sorted keys) wherever order matters.
+- Containers are iterated in canonical order (sorted keys) wherever order matters; the geometry
+  provider returns triangles in insertion order, whatever the standard library's partitioning.
 - Crowd: double-buffered velocities, stable counting sort, neighbour lists sorted by
   (distance, index); per-agent work only reads the previous state.

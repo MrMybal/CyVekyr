@@ -279,7 +279,7 @@ struct UnionFind {
     }
 };
 
-bool nearlyEqual(const DVec3& a, const DVec3& b) { return lengthSquared(a - b) < 1e-8; }
+bool nearlyEqual(const DVec3& a, const DVec3& b) { return cyskalyr::distanceSquared(a, b) < 1e-8; } // 1 um
 
 } // namespace
 

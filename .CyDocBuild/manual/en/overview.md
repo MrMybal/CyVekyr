@@ -7,7 +7,7 @@ order: 0
 revision: 1
 ---
 
-CyVekyr 0.1.0 is a standalone C++20 navigation and crowd library for games and simulations. It was designed for Cyngine and has no mandatory third-party dependency.
+CyVekyr 0.2.0 is a C++20 navigation and crowd library for games and simulations. It was designed for Cyngine and stands on the Cyngine base: CySokl 0.2 for base types and CySkalyr 0.9 or later for maths (checked with 0.10.0). It needs no other library.
 
 ## Start here {#start}
 
@@ -24,6 +24,8 @@ CyVekyr 0.1.0 is a standalone C++20 navigation and crowd library for games and s
 ```
 
 Your application supplies geometry, perception, rendering, physical movement and gameplay. CyVekyr supplies navigation structures, progressive routes and steering. Follow the [integration contract](doc:integration) for ownership and threading.
+
+Every coordinate uses Cyngine's frame and unit: +X forward, +Y right, +Z up (left-handed, as in Unreal), and 1.0 = 1 cm for every length, speed and default. World positions are `cyskalyr::DVec3`. Read [frame and units](doc:integration#units) before importing a scene.
 
 ## Read the manual {#reader}
 

@@ -27,7 +27,7 @@ Keep persistent `NavMemoryLayer` objects for personal, squad, faction and base-m
 
 ## Observe and replan {#observations}
 
-The application decides what an agent perceives. Feed observations through `NavWorld::observe(layer, domain, eye, radius, time)` or lower-level helpers. Set `PathRequestDesc::view` to the agent's view.
+The application decides what an agent perceives. Feed observations through `NavWorld::observe(layer, domain, eye, radius, time)` or lower-level helpers such as `observeArea`; `eye` is a `cyskalyr::DVec3` and `radius` is in centimetres. Set `PathRequestDesc::view` to the agent's view.
 
 Fast estimates, macro paths and fine refinement use those beliefs. Newly discovered blocking geometry or obstacles can set `PathFlag_PathInvalidatedByDiscovery` and trigger replanning. Keep feeding the current agent position and consume the updated request version rather than indefinitely following cached waypoints.
 

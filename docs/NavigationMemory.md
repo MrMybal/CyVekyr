@@ -18,7 +18,7 @@ Obstacles: freshest observation wins (ties: the most personal layer).
 | `Omniscient` | everything | truth | — |
 | `KnownMap_DynamicFog` | everything | as remembered, optimistic if never seen | — |
 | `PartialMemory` | explored cells (or a base-map layer) | as remembered | freespace × multiplier |
-| `NaiveExplorer` | explored cells only | as remembered | freespace × `unknownAreaCostMultiplier` (0.8 default) |
+| `NaiveExplorer` | explored cells only | as remembered | freespace × `unknownAreaCostMultiplier` (1.0 by default; 0.8 curious, 3 cautious) |
 
 ## Planning with beliefs
 
@@ -32,8 +32,9 @@ Obstacles: freshest observation wins (ties: the most personal layer).
 
 ## Discovery and replanning
 
-The game feeds perception: `observeArea(layer, domain, eye, radius, time, truth)` (explored cells +
-true states of obstacles in range) or `observeObstacle(...)`. Each `AnytimePathfinder::step` compares
+The game feeds perception: `observeArea(layer, domain, eye, radius, time, truth)` with `eye` a
+`cyskalyr::DVec3` and `radius` in cm (explored cells + true states of obstacles in range) or
+`observeObstacle(...)`. Each `AnytimePathfinder::step` compares
 the view revision; if an obstacle on the macro route or the fine corridor is now believed blocking,
 or a segment through newly revealed cells is blocked on the real geometry, the request gets
 `PathFlag_PathInvalidatedByDiscovery` and is replanned incrementally from the agent position.
@@ -42,7 +43,8 @@ or a segment through newly revealed cells is blocked on the real geometry, the r
 
 - `mergeMemories(target, source, policy)` — explored cells, obstacles, dangers;
   `newerTimestampWins`, `confidenceScale` (hearsay), `minConfidence`.
-- `decayMemory(layer, now, {halfLife, forgetBelow, forgetExploredAfter})`.
+- `decayMemory(layer, now, {halfLifeSeconds, forgetBelow, forgetExploredAfter})` (defaults 120 s,
+  0.1, never).
 
 Validated scenarios: a naive explorer and a dynamic-fog agent walk into a hidden barricade, get
 invalidated and reach the goal through the other corridor (window sizes 3, 4, 5); a scout's report on

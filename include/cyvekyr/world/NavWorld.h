@@ -31,7 +31,7 @@ namespace cyvekyr {
 
 struct NavWorldDesc {
     const INavGeometryProvider* geometry = nullptr; ///< required
-    const IGravityField* gravity = nullptr;         ///< nullptr => uniform +Y
+    const IGravityField* gravity = nullptr;         ///< nullptr => uniform, down along -Z
     bool enableGround = true;
     bool enableSurface = false;
     bool enableVolumetric = false;

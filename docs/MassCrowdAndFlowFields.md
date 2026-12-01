@@ -25,19 +25,26 @@
 Guarantees checked by `MassCrowdDeterminismRegression` on 20 000 ground agents (two crossing
 streams) + 2 000 drones over 90 frames:
 
-- `stateHash64` identical for 1 and 16 threads, and for Scalar, SSE2, AVX2 and AVX-512;
+- `stateHash64` identical for 1 and N threads (up to 16), and for Scalar and every SIMD level the
+  host supports (SSE2, AVX2, AVX-512 on x86-64, NEON on arm64);
 - **0** heap allocation inside `updateCrowd()` (global `operator new` counter);
-- 0 deep overlap (> 20 % of the combined radius) among near/mid agents.
+- deep overlap (> 20 % of the combined radius) among near/mid agents below 2 % (0 measured).
 
-Measured (24 logical cores, Windows, host under load):
+The hashes are also the same bits on MSVC, GCC 13, Clang 18 (x86-64) and Android arm64 (Meta Quest
+3): elementary functions are CySkalyr's exact ones. `scripts/verify_simd.py` compares the crowd demo
+digests of a SIMD build and a scalar-only build (see [Validation](Validation.md)).
+
+Measured (Windows x64, MSVC Release, 24 logical cores, shared machine; 22 000 agents: one run of
+the regression, other rows: `tests/Measurements.cpp`):
 
 | Scenario | ms / frame |
 | --- | --- |
-| 22 000 agents (all LODs), 1 thread scalar | 15–17.6 |
-| 22 000 agents, 16 threads scalar / AVX-512 | 1.8–2.1 / 1.5–1.7 |
-| 50 000 agents, 24 threads scalar / AVX-512 | 4.5 / 3.1 |
-| 100 000 agents, 24 threads scalar / AVX-512 | 5.8 / 5.7 |
-| 100 000 analytical agents, 1 thread | 5.9 (≈ 59 ns / agent including grid and bookkeeping) |
+| 22 000 agents (all LODs), 1 thread scalar | 16.5 |
+| 22 000 agents, 16 threads scalar / AVX-512 | 1.6 / 1.7 |
+| 50 000 agents, 24 threads scalar / AVX-512 | 2.0 / 1.8 |
+| 100 000 agents, 24 threads scalar / AVX-512 | 3.3 / 3.0 |
+| 100 000 analytical agents, 1 thread | ≈ 35 ns / agent including grid and bookkeeping |
 
-Integration notes: positions are floats relative to `CrowdConfig::origin` (LWC rebasing); agents of
-different domains never avoid each other; Surface agents are re-projected in `prepare()`.
+Integration notes: positions are in cm, stored as floats relative to `CrowdConfig::origin` (a
+`cyskalyr::DVec3`, LWC rebasing); agent defaults are radius 35 cm, max speed 140 cm/s, up +Z;
+agents of different domains never avoid each other; Surface agents are re-projected in `prepare()`.
