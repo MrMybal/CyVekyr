@@ -15,8 +15,8 @@ struct AgentProfile {
     float minSpeed = 0.0f;           ///< Flyers that cannot hover (stall speed).
     float maxTurnRateDeg = 360.0f;   ///< deg/s
     float minTurnRadius = 0.0f;      ///< > 0 => kinematic corner smoothing of refined paths.
-    u8 resolutionLevel = 0;          ///< Tile level used for LOD-2 refinement (0 = finest).
-    u32 refineWindowTiles = 3;       ///< LOD-2 sliding window length, in tiles.
+    cysokl::u8 resolutionLevel = 0;          ///< Tile level used for LOD-2 refinement (0 = finest).
+    cysokl::u32 refineWindowTiles = 3;       ///< LOD-2 sliding window length, in tiles.
     float locateRadius = 2.0f;       ///< Snap distance for start / goal.
     float unknownAreaCostMultiplier = 1.0f; ///< Used when the request has no KnowledgeView.
 

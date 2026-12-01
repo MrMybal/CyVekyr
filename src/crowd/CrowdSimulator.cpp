@@ -7,10 +7,18 @@
 #include "cyvekyr/domains/VolumetricSvo.h"
 #include "simd/SimdKernels.h"
 
+#include <cyskalyr/core/Math.h>
 #include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <vector>
+
+using cysokl::u8;
+using cysokl::u32;
+using cysokl::u64;
+using cysokl::i32;
+using cyskalyr::Vec2;
+using cyskalyr::Vec3;
+using cyskalyr::DVec3;
 
 namespace cyvekyr {
 
@@ -33,8 +41,8 @@ struct Scratch {
 };
 
 inline void tangentBasis(const Vec3& up, Vec3& e1, Vec3& e2) {
-    const Vec3 ref = std::fabs(up.x) < 0.9f ? Vec3{1.0f, 0.0f, 0.0f} : Vec3{0.0f, 0.0f, 1.0f};
-    e1 = normalizeOr(cross(up, ref), Vec3{0.0f, 0.0f, 1.0f});
+    const Vec3 ref = cyskalyr::abs(up.x) < 0.9f ? Vec3{1.0f, 0.0f, 0.0f} : Vec3{0.0f, 0.0f, 1.0f};
+    e1 = normalizeOr(cross(up, ref), Vec3{0.0f, 0.0f, 1.0f}, 1e-12f);
     e2 = cross(up, e1);
 }
 
@@ -51,16 +59,16 @@ struct CrowdSimulator::Impl {
     AgentStorage a;
     SpatialGrid grid;
     std::vector<std::unique_ptr<Scratch>> scratch;
-    WorldPos viewers[16];
+    DVec3 viewers[16];
     u32 viewerCount = 0;
     CrowdStats stats;
     u32 frame = 0;
 
-    [[nodiscard]] WorldPos world(u32 i) const {
-        return cfg.origin + double3{a.px[i], a.py[i], a.pz[i]};
+    [[nodiscard]] DVec3 world(u32 i) const {
+        return cfg.origin + DVec3{a.px[i], a.py[i], a.pz[i]};
     }
-    void setLocal(u32 i, const WorldPos& w) {
-        const double3 l = w - cfg.origin;
+    void setLocal(u32 i, const DVec3& w) {
+        const DVec3 l = w - cfg.origin;
         a.px[i] = static_cast<float>(l.x);
         a.py[i] = static_cast<float>(l.y);
         a.pz[i] = static_cast<float>(l.z);
@@ -116,8 +124,8 @@ struct CrowdSimulator::Impl {
         a.nvz[i] = a.vz[i];
         // Analytical LOD: pure pos += v * dt; the field direction is refreshed 1 frame in 8.
         if (a.lod[i] == static_cast<u8>(AgentLodLevel::Lod3_Analytical) && ((frame + i) & 7u) != 0) return;
-        const WorldPos pw = world(i);
-        double3 dir{};
+        const DVec3 pw = world(i);
+        DVec3 dir{};
         double remaining = 0.0;
         const FlowField* f = (flows && a.flowField[i] != kNoFlowField) ? flows->get(a.flowField[i]) : nullptr;
         if (f) {
@@ -126,14 +134,14 @@ struct CrowdSimulator::Impl {
             if (missing && a.node[i].valid()) flows->requestTile(a.flowField[i], a.node[i].tile);
             remaining = distance(pw, f->goal());
         } else {
-            const WorldPos t = cfg.origin + double3{a.tx[i], a.ty[i], a.tz[i]};
-            dir = normalizeOr(t - pw, double3{});
+            const DVec3 t = cfg.origin + DVec3{a.tx[i], a.ty[i], a.tz[i]};
+            dir = normalizeOr(t - pw, DVec3{}, 1e-300);
             remaining = distance(pw, t);
         }
         const Vec3 up{a.ux[i], a.uy[i], a.uz[i]};
-        Vec3 d = toFloat(dir);
+        Vec3 d = Vec3(dir);
         const LocomotionDomain dom = static_cast<LocomotionDomain>(a.domain[i]);
-        if (dom != LocomotionDomain::Volumetric3D) d = normalizeOr(d - up * dot(d, up), Vec3{});
+        if (dom != LocomotionDomain::Volumetric3D) d = normalizeOr(d - up * dot(d, up), Vec3{}, 1e-12f);
         float speed = a.maxSpeed[i];
         if (remaining < cfg.arriveRadius) {
             speed = 0.0f;
@@ -158,7 +166,7 @@ struct CrowdSimulator::Impl {
             for (u32 k = 0; k < std::min(n, 4u); ++k) {
                 const u32 j = s.nIdx[k];
                 const Vec3 rel{a.px[i] - a.px[j], a.py[i] - a.py[j], a.pz[i] - a.pz[j]};
-                const float dist = std::sqrt(s.nDist[k]);
+                const float dist = cyskalyr::sqrt(s.nDist[k]);
                 const float overlap = a.radius[i] + a.radius[j] + 0.2f - dist;
                 if (overlap > 0.0f && dist > 1e-6f) push += rel * (2.0f * overlap / dist);
             }
@@ -232,15 +240,15 @@ struct CrowdSimulator::Impl {
         if (!a.active(i)) return;
         const LocomotionDomain dom = static_cast<LocomotionDomain>(a.domain[i]);
         const AgentLodLevel lod = static_cast<AgentLodLevel>(a.lod[i]);
-        const double3 v{a.nvx[i], a.nvy[i], a.nvz[i]};
-        const WorldPos from = world(i);
-        const WorldPos to = from + v * static_cast<double>(dt);
-        WorldPos result = to;
+        const DVec3 v{a.nvx[i], a.nvy[i], a.nvz[i]};
+        const DVec3 from = world(i);
+        const DVec3 to = from + v * static_cast<double>(dt);
+        DVec3 result = to;
         if (dom == LocomotionDomain::Ground && ground) {
             if (lod == AgentLodLevel::Lod3_Analytical) {
                 // Analytical advance; periodic cheap re-snap keeps height and fine node fresh.
                 if (((frame + i) & 15u) == 0) {
-                    WorldPos snapped;
+                    DVec3 snapped;
                     FineNodeRef nd = a.node[i];
                     if (ground->sampleSurface(to, 2.0, snapped, &nd)) {
                         result = snapped;
@@ -259,7 +267,7 @@ struct CrowdSimulator::Impl {
             if (svo->leafAt(result, nd)) a.node[i] = nd;
         }
         const double invDt = dt > 0.0f ? 1.0 / dt : 0.0;
-        const double3 actual = (result - from) * invDt;
+        const DVec3 actual = (result - from) * invDt;
         setLocal(i, result);
         a.vx[i] = static_cast<float>(actual.x);
         a.vy[i] = static_cast<float>(actual.y);
@@ -272,7 +280,7 @@ struct CrowdSimulator::Impl {
             a.lod[i] = static_cast<u8>(AgentLodLevel::Lod0_Near);
             return;
         }
-        const WorldPos p = world(i);
+        const DVec3 p = world(i);
         double best = 1e300;
         for (u32 k = 0; k < viewerCount; ++k) best = std::min(best, distance(p, viewers[k]));
         a.lod[i] = static_cast<u8>(classifyLod(static_cast<float>(best), static_cast<AgentLodLevel>(a.lod[i]), cfg.lod));
@@ -314,14 +322,14 @@ AgentId CrowdSimulator::addAgent(const CrowdAgentDesc& d) {
         i = a.count++;
     }
     impl_->setLocal(i, d.position);
-    const double3 tl = d.target - impl_->cfg.origin;
+    const DVec3 tl = d.target - impl_->cfg.origin;
     a.tx[i] = static_cast<float>(tl.x);
     a.ty[i] = static_cast<float>(tl.y);
     a.tz[i] = static_cast<float>(tl.z);
     a.vx[i] = a.nvx[i] = static_cast<float>(d.velocity.x);
     a.vy[i] = a.nvy[i] = static_cast<float>(d.velocity.y);
     a.vz[i] = a.nvz[i] = static_cast<float>(d.velocity.z);
-    const Vec3 up = normalizeOr(toFloat(d.up), Vec3{0, 1, 0});
+    const Vec3 up = normalizeOr(Vec3(d.up), Vec3{0, 1, 0}, 1e-12f);
     a.ux[i] = up.x;
     a.uy[i] = up.y;
     a.uz[i] = up.z;
@@ -333,7 +341,7 @@ AgentId CrowdSimulator::addAgent(const CrowdAgentDesc& d) {
     a.lod[i] = static_cast<u8>(AgentLodLevel::Lod0_Near);
     a.node[i] = FineNodeRef{};
     if (d.domain == LocomotionDomain::Ground && impl_->ground) {
-        WorldPos snapped;
+        DVec3 snapped;
         FineNodeRef nd;
         if (impl_->ground->sampleSurface(d.position, 2.0, snapped, &nd)) {
             impl_->setLocal(i, snapped);
@@ -357,9 +365,9 @@ bool CrowdSimulator::removeAgent(AgentId id) {
     return true;
 }
 
-void CrowdSimulator::setAgentTarget(AgentId id, const WorldPos& t) {
+void CrowdSimulator::setAgentTarget(AgentId id, const DVec3& t) {
     if (!id.valid() || id.value >= impl_->a.count) return;
-    const double3 tl = t - impl_->cfg.origin;
+    const DVec3 tl = t - impl_->cfg.origin;
     impl_->a.tx[id.value] = static_cast<float>(tl.x);
     impl_->a.ty[id.value] = static_cast<float>(tl.y);
     impl_->a.tz[id.value] = static_cast<float>(tl.z);
@@ -370,7 +378,7 @@ void CrowdSimulator::setAgentFlowField(AgentId id, FlowFieldId f) {
     if (id.valid() && id.value < impl_->a.count) impl_->a.flowField[id.value] = f;
 }
 
-void CrowdSimulator::setViewers(const WorldPos* v, u32 count) {
+void CrowdSimulator::setViewers(const DVec3* v, u32 count) {
     impl_->viewerCount = std::min(count, 16u);
     for (u32 i = 0; i < impl_->viewerCount; ++i) impl_->viewers[i] = v[i];
 }
@@ -388,7 +396,7 @@ void CrowdSimulator::prepare() {
             if (s.surface->locate(s.world(i), 1.5, loc)) {
                 s.setLocal(i, loc.position);
                 s.a.node[i] = loc.node;
-                const Vec3 n = toFloat(loc.normal);
+                const Vec3 n = Vec3(loc.normal);
                 s.a.ux[i] = n.x;
                 s.a.uy[i] = n.y;
                 s.a.uz[i] = n.z;
@@ -454,8 +462,8 @@ u64 CrowdSimulator::stateHash64() const {
 }
 
 const AgentStorage& CrowdSimulator::agents() const noexcept { return impl_->a; }
-WorldPos CrowdSimulator::agentPosition(AgentId id) const { return impl_->world(id.value); }
-double3 CrowdSimulator::agentVelocity(AgentId id) const {
+DVec3 CrowdSimulator::agentPosition(AgentId id) const { return impl_->world(id.value); }
+DVec3 CrowdSimulator::agentVelocity(AgentId id) const {
     return {impl_->a.vx[id.value], impl_->a.vy[id.value], impl_->a.vz[id.value]};
 }
 AgentLodLevel CrowdSimulator::agentLod(AgentId id) const { return static_cast<AgentLodLevel>(impl_->a.lod[id.value]); }

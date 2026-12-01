@@ -2,18 +2,34 @@
 #include "cyvekyr/domains/GroundNavMesh.h"
 
 #include "cyvekyr/domains/DynamicObstacle.h"
-#include "cyvekyr/geometry/GeometryMath.h"
+#include <cyskalyr/core/Math.h>
+#include <cyskalyr/core/Angle.h>
+#include <cyskalyr/geom/Triangle.h>
 
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <cmath>
+#include <cstdlib>
 #include <optional>
 #include <unordered_map>
+
+using cysokl::u8;
+using cysokl::u16;
+using cysokl::u32;
+using cysokl::u64;
+using cysokl::i32;
+using cyskalyr::DVec3;
+using cyskalyr::DAabb;
 
 namespace cyvekyr {
 
 namespace {
+
+/// Twice the signed area of (a, b, c) projected on the plane orthogonal to `up`: positive when
+/// cross(b - a, c - a) points along `up` (the funnel's turn test).
+[[nodiscard]] double triArea2(const DVec3& up, const DVec3& a, const DVec3& b, const DVec3& c) noexcept {
+    return dot(up, cross(b - a, c - a));
+}
 
 constexpr u32 K = 4; // walkable spans per cell column
 constexpr u32 kNoCon = 0xF;
@@ -24,7 +40,7 @@ constexpr int kDz[4] = {0, 1, 0, -1};
 i32 floorDiv(i32 a, i32 b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
 
 struct FaceAxes {
-    double3 n, a, b;
+    DVec3 n, a, b;
 };
 // a x b = n for every face (consistent orientation seen from outside).
 const FaceAxes kFaces[6] = {
@@ -35,9 +51,9 @@ const FaceAxes kFaces[6] = {
 /// Planar or cube-sphere cell space. Cell (i, j) of level L covers continuous coords [i,i+1)x[j,j+1).
 struct CellSpace {
     bool sphere = false;
-    WorldPos origin{};
-    double3 R{1, 0, 0}, U{0, 1, 0}, F{0, 0, 1};
-    WorldPos center{};
+    DVec3 origin{};
+    DVec3 R{1, 0, 0}, U{0, 1, 0}, F{0, 0, 1};
+    DVec3 center{};
     double radius = 1.0;
     double tileSize = 32.0;
     u32 T0 = 64;
@@ -47,9 +63,9 @@ struct CellSpace {
     [[nodiscard]] u32 T(u8 L) const { return std::max<u32>(1u, T0 >> L); }
     [[nodiscard]] i32 N(u8 L) const { return static_cast<i32>(T(L) * tilesPerFace); }
     [[nodiscard]] double cs(u8 L) const {
-        return sphere ? (kPi * 0.5 * radius) / static_cast<double>(N(L)) : tileSize / static_cast<double>(T(L));
+        return sphere ? (cyskalyr::Constants<double>::pi * 0.5 * radius) / static_cast<double>(N(L)) : tileSize / static_cast<double>(T(L));
     }
-    [[nodiscard]] static u8 bestFace(const double3& d) {
+    [[nodiscard]] static u8 bestFace(const DVec3& d) {
         u8 best = 0;
         double bv = -2.0;
         for (u8 f = 0; f < 6; ++f) {
@@ -62,9 +78,9 @@ struct CellSpace {
         return best;
     }
     /// face == 0xFF selects the face automatically (sphere); planar ignores it.
-    void toCell(const WorldPos& p, u8 L, u8& face, double& u, double& v, double& h) const {
+    void toCell(const DVec3& p, u8 L, u8& face, double& u, double& v, double& h) const {
         if (!sphere) {
-            const double3 d = p - origin;
+            const DVec3 d = p - origin;
             const double c = cs(L);
             u = dot(d, R) / c;
             v = dot(d, F) / c;
@@ -72,33 +88,33 @@ struct CellSpace {
             face = 0;
             return;
         }
-        const double3 rel = p - center;
+        const DVec3 rel = p - center;
         h = length(rel);
-        const double3 dir = h > 0.0 ? rel / h : double3{0.0, 1.0, 0.0};
+        const DVec3 dir = h > 0.0 ? rel / h : DVec3{0.0, 1.0, 0.0};
         if (face == 0xFF) face = bestFace(dir);
         const FaceAxes& fa = kFaces[face];
         const double n = std::max(dot(dir, fa.n), 1e-6);
         const double x = dot(dir, fa.a) / n, y = dot(dir, fa.b) / n;
         const double NN = static_cast<double>(N(L));
-        u = (std::atan(x) / (kPi * 0.5) + 0.5) * NN;
-        v = (std::atan(y) / (kPi * 0.5) + 0.5) * NN;
+        u = (cyskalyr::atan(x) / (cyskalyr::Constants<double>::pi * 0.5) + 0.5) * NN;
+        v = (cyskalyr::atan(y) / (cyskalyr::Constants<double>::pi * 0.5) + 0.5) * NN;
     }
-    [[nodiscard]] double3 dirAt(u8 face, double u, double v, u8 L) const {
+    [[nodiscard]] DVec3 dirAt(u8 face, double u, double v, u8 L) const {
         const double NN = static_cast<double>(N(L));
-        const double al = (u / NN - 0.5) * kPi * 0.5, be = (v / NN - 0.5) * kPi * 0.5;
+        const double al = (u / NN - 0.5) * cyskalyr::Constants<double>::pi * 0.5, be = (v / NN - 0.5) * cyskalyr::Constants<double>::pi * 0.5;
         const FaceAxes& fa = kFaces[face];
-        return normalize(fa.n + fa.a * std::tan(al) + fa.b * std::tan(be));
+        return normalizeOr(fa.n + fa.a * cyskalyr::tan(al) + fa.b * cyskalyr::tan(be), DVec3{0.0, 1.0, 0.0}, 1e-300);
     }
-    [[nodiscard]] WorldPos toWorld(u8 face, double u, double v, double h, u8 L) const {
+    [[nodiscard]] DVec3 toWorld(u8 face, double u, double v, double h, u8 L) const {
         if (!sphere) {
             const double c = cs(L);
             return origin + R * (u * c) + F * (v * c) + U * h;
         }
         return center + dirAt(face, u, v, L) * h;
     }
-    [[nodiscard]] double3 up(u8 face, double u, double v, u8 L) const { return sphere ? dirAt(face, u, v, L) : U; }
-    [[nodiscard]] double3 upAtWorld(const WorldPos& p) const {
-        return sphere ? normalizeOr(p - center, double3{0, 1, 0}) : U;
+    [[nodiscard]] DVec3 up(u8 face, double u, double v, u8 L) const { return sphere ? dirAt(face, u, v, L) : U; }
+    [[nodiscard]] DVec3 upAtWorld(const DVec3& p) const {
+        return sphere ? normalizeOr(p - center, DVec3{0, 1, 0}, 1e-300) : U;
     }
     void neighbor(u8 L, u8 face, i32 i, i32 j, int dir, u8& f2, i32& i2, i32& j2) const {
         i2 = i + kDx[dir];
@@ -107,13 +123,13 @@ struct CellSpace {
         if (!sphere) return;
         const i32 NN = N(L);
         if (i2 >= 0 && i2 < NN && j2 >= 0 && j2 < NN) return;
-        const double3 d = dirAt(face, i2 + 0.5, j2 + 0.5, L);
+        const DVec3 d = dirAt(face, i2 + 0.5, j2 + 0.5, L);
         u8 nf = 0xFF;
         double u = 0, v = 0, h = 0;
         toCell(center + d * radius, L, nf, u, v, h);
         f2 = nf;
-        i2 = std::clamp(static_cast<i32>(std::floor(u)), 0, NN - 1);
-        j2 = std::clamp(static_cast<i32>(std::floor(v)), 0, NN - 1);
+        i2 = std::clamp(cyskalyr::floorToInt(u), 0, NN - 1);
+        j2 = std::clamp(cyskalyr::floorToInt(v), 0, NN - 1);
     }
     [[nodiscard]] TileKey tileOfCell(u8 L, u8 face, i32 i, i32 j) const {
         TileKey k;
@@ -124,12 +140,12 @@ struct CellSpace {
         k.level = L;
         return k;
     }
-    void cellOf(const WorldPos& p, u8 L, u8& face, i32& i, i32& j, double& h) const {
+    void cellOf(const DVec3& p, u8 L, u8& face, i32& i, i32& j, double& h) const {
         face = 0xFF;
         double u = 0, v = 0;
         toCell(p, L, face, u, v, h);
-        i = static_cast<i32>(std::floor(u));
-        j = static_cast<i32>(std::floor(v));
+        i = cyskalyr::floorToInt(u);
+        j = cyskalyr::floorToInt(v);
         if (sphere) {
             i = std::clamp(i, 0, N(L) - 1);
             j = std::clamp(j, 0, N(L) - 1);
@@ -153,21 +169,21 @@ struct Poly {
     u16 x0 = 0, z0 = 0, x1 = 0, z1 = 0; ///< [x0,x1) x [z0,z1) local cells
     u32 island = 0;
     ObstacleId obstacle = kNoObstacle;
-    WorldPos center{};
-    double3 up{0, 1, 0};
+    DVec3 center{};
+    DVec3 up{0, 1, 0};
     double area = 0.0;
 };
 
 struct Link {
     FineNodeRef to{};
-    WorldPos a{}, b{};
+    DVec3 a{}, b{};
     float cost = 0.0f;
     u8 flags = 0;
     u32 offMesh = 0;
 };
 
 struct Island {
-    WorldPos pos{};
+    DVec3 pos{};
     ObstacleId obstacle = kNoObstacle;
     std::vector<TileKey> touches;
 };
@@ -191,7 +207,7 @@ struct GroundTile final : TileBuildData {
     std::vector<std::pair<u32, Link>> ext; ///< sorted by poly
     std::vector<Island> islands;
     std::vector<OffAttach> offMesh;
-    Aabb3d bounds;
+    DAabb bounds;
 
     [[nodiscard]] u32 cell(i32 lx, i32 lz) const { return static_cast<u32>(lz) * T + static_cast<u32>(lx); }
     [[nodiscard]] bool inside(i32 lx, i32 lz) const {
@@ -263,7 +279,7 @@ struct UnionFind {
     }
 };
 
-bool nearlyEqual(const WorldPos& a, const WorldPos& b) { return lengthSq(a - b) < 1e-12; }
+bool nearlyEqual(const DVec3& a, const DVec3& b) { return lengthSquared(a - b) < 1e-12; }
 
 } // namespace
 
@@ -279,14 +295,14 @@ struct GroundNavMesh::Impl {
     u64 revision = 1;
     u64 obstacleRevisionSeen = 0;
     double lastCutMs = 0.0;
-    Aabb3d world;
+    DAabb world;
     i32 worldTx0 = 0, worldTx1 = -1, worldTz0 = 0, worldTz1 = -1; ///< planar tile index range
 
     Impl(const INavGeometryProvider& p, const IGravityField& g, const GroundNavConfig& c, const DynamicObstacleSet* o)
         : provider(p), gravity(g), cfg(c), obstacles(o) {
         world = provider.worldBounds();
         const u32 levelMul = 1u << std::min<u8>(cfg.maxLevel, 6);
-        u32 t0 = static_cast<u32>(std::max(1.0, std::round(cfg.tileSize / cfg.cellSize)));
+        u32 t0 = static_cast<u32>(std::max(1.0, cyskalyr::round(cfg.tileSize / cfg.cellSize)));
         t0 = ((t0 + levelMul - 1) / levelMul) * levelMul;
         space.T0 = t0;
         space.tileSize = cfg.tileSize;
@@ -296,7 +312,7 @@ struct GroundNavMesh::Impl {
             space.center = rg.center();
             space.radius = rg.surfaceRadius();
             space.tilesPerFace =
-                static_cast<u32>(std::max(1.0, std::round(kPi * 0.5 * space.radius / cfg.tileSize)));
+                static_cast<u32>(std::max(1.0, cyskalyr::round(cyskalyr::Constants<double>::pi * 0.5 * space.radius / cfg.tileSize)));
             space.hMin = std::max(space.radius * 0.25, space.radius + cfg.radialMinAltitude);
             space.hMax = space.radius + cfg.radialMaxAltitude;
         } else {
@@ -312,8 +328,8 @@ struct GroundNavMesh::Impl {
         if (!space.sphere) {
             double umin = 1e300, umax = -1e300, vmin = 1e300, vmax = -1e300;
             for (int corner = 0; corner < 8; ++corner) {
-                const WorldPos wp{(corner & 1) ? world.max.x : world.min.x, (corner & 2) ? world.max.y : world.min.y,
-                                  (corner & 4) ? world.max.z : world.min.z};
+                const DVec3 wp{(corner & 1) ? world.upper.x : world.lower.x, (corner & 2) ? world.upper.y : world.lower.y,
+                                  (corner & 4) ? world.upper.z : world.lower.z};
                 u8 f = 0;
                 double u = 0, v = 0, h = 0;
                 space.toCell(wp, 0, f, u, v, h);
@@ -323,18 +339,18 @@ struct GroundNavMesh::Impl {
                 vmax = std::max(vmax, v);
             }
             const double T = static_cast<double>(space.T(0));
-            worldTx0 = static_cast<i32>(std::floor(umin / T));
-            worldTx1 = static_cast<i32>(std::floor(umax / T));
-            worldTz0 = static_cast<i32>(std::floor(vmin / T));
-            worldTz1 = static_cast<i32>(std::floor(vmax / T));
+            worldTx0 = cyskalyr::floorToInt(umin / T);
+            worldTx1 = cyskalyr::floorToInt(umax / T);
+            worldTz0 = cyskalyr::floorToInt(vmin / T);
+            worldTz1 = cyskalyr::floorToInt(vmax / T);
         }
     }
 
     [[nodiscard]] int erodeCells(u8 L) const {
-        return static_cast<int>(std::floor(cfg.agentRadius / space.cs(L) + 0.5));
+        return cyskalyr::roundToInt(cfg.agentRadius / space.cs(L));
     }
     [[nodiscard]] bool spansConnect(double fa, double ca, double fb, double cb) const {
-        if (std::abs(fa - fb) > cfg.stepHeight) return false;
+        if (cyskalyr::abs(fa - fb) > cfg.stepHeight) return false;
         return std::min(ca, cb) - std::max(fa, fb) >= cfg.agentHeight;
     }
 
@@ -353,9 +369,9 @@ struct GroundNavMesh::Impl {
         return 0xFF;
     }
 
-    [[nodiscard]] Aabb3d regionBounds(u8 face, double u0, double v0, double u1, double v1, u8 L, double hlo,
+    [[nodiscard]] DAabb regionBounds(u8 face, double u0, double v0, double u1, double v1, u8 L, double hlo,
                                       double hhi) const {
-        Aabb3d b;
+        DAabb b;
         for (int iu = 0; iu <= 2; ++iu) {
             for (int iv = 0; iv <= 2; ++iv) {
                 const double u = u0 + (u1 - u0) * iu * 0.5, v = v0 + (v1 - v0) * iv * 0.5;
@@ -363,7 +379,7 @@ struct GroundNavMesh::Impl {
                 b.expand(space.toWorld(face, u, v, hhi, L));
             }
         }
-        if (space.sphere) b = b.inflated(cfg.tileSize * 0.05 + 1.0);
+        if (space.sphere) b = cyskalyr::inflated(b, cfg.tileSize * 0.05 + 1.0);
         return b;
     }
 
@@ -386,11 +402,11 @@ struct GroundNavMesh::Impl {
         const i32 P = static_cast<i32>(t.T) + 2 * pad;
         const i32 oi = t.baseI - pad, oj = t.baseJ - pad; // padded origin (global cells)
 
-        const Aabb3d region = regionBounds(t.face, oi, oj, oi + P, oj + P, L, space.hMin, space.hMax);
+        const DAabb region = regionBounds(t.face, oi, oj, oi + P, oj + P, L, space.hMin, space.hMax);
         std::vector<NavTriangle> tris;
         provider.collectTriangles(region, tris);
 
-        const double cosSlope = std::cos(degToRad(cfg.maxSlopeDeg));
+        const double cosSlope = cyskalyr::cos(cyskalyr::radians(cfg.maxSlopeDeg));
         std::vector<RawSpan> raw;
         raw.reserve(tris.size() * 16);
         double inBuf[16 * 3], row[16 * 3], rest[16 * 3], cellPoly[16 * 3], tmp[16 * 3];
@@ -399,7 +415,7 @@ struct GroundNavMesh::Impl {
             bool ok = true;
             for (int k = 0; k < 3; ++k) {
                 if (space.sphere) {
-                    const double3 dir = normalizeOr(tri.v[k] - space.center, double3{0, 1, 0});
+                    const DVec3 dir = normalizeOr(tri.v[k] - space.center, DVec3{0, 1, 0}, 1e-300);
                     if (dot(dir, kFaces[t.face].n) < 0.2) {
                         ok = false;
                         break;
@@ -413,9 +429,9 @@ struct GroundNavMesh::Impl {
                 vtx[k * 3 + 2] = h;
             }
             if (!ok) continue;
-            const WorldPos centroid = (tri.v[0] + tri.v[1] + tri.v[2]) / 3.0;
-            const double3 n = geom::triangleNormal(tri.v[0], tri.v[1], tri.v[2]);
-            const double3 up = space.upAtWorld(centroid);
+            const DVec3 centroid = (tri.v[0] + tri.v[1] + tri.v[2]) / 3.0;
+            const DVec3 n = normalizeOr(cyskalyr::DTriangle{tri.v[0], tri.v[1], tri.v[2]}.scaledNormal(), DVec3{0.0, 1.0, 0.0}, 1e-300);
+            const DVec3 up = space.upAtWorld(centroid);
             const u8 walk = (dot(n, up) >= cosSlope && !(tri.flags & NavTri_NotWalkable)) ? 1 : 0;
 
             double vmin = 1e300, vmax = -1e300, umin = 1e300, umax = -1e300;
@@ -434,8 +450,8 @@ struct GroundNavMesh::Impl {
                 std::copy(rest, rest + b * 3, inBuf);
                 n0 = b;
             }
-            const i32 z0 = std::max(0, static_cast<i32>(std::floor(vmin)));
-            const i32 z1 = std::min(P - 1, static_cast<i32>(std::floor(vmax)));
+            const i32 z0 = std::max(0, cyskalyr::floorToInt(vmin));
+            const i32 z1 = std::min(P - 1, cyskalyr::floorToInt(vmax));
             for (i32 z = z0; z <= z1 && n0 >= 3; ++z) {
                 int nr = 0, nrest = 0;
                 dividePoly(inBuf, n0, row, nr, rest, nrest, static_cast<double>(z + 1), 1);
@@ -455,8 +471,8 @@ struct GroundNavMesh::Impl {
                     std::copy(rest, rest + b * 3, row);
                     nrow = b;
                 }
-                const i32 x0 = std::max(0, static_cast<i32>(std::floor(ru0)));
-                const i32 x1 = std::min(P - 1, static_cast<i32>(std::floor(ru1)));
+                const i32 x0 = std::max(0, cyskalyr::floorToInt(ru0));
+                const i32 x1 = std::min(P - 1, cyskalyr::floorToInt(ru1));
                 for (i32 x = x0; x <= x1 && nrow >= 3; ++x) {
                     int nc = 0, nrr = 0;
                     dividePoly(row, nrow, cellPoly, nc, rest, nrr, static_cast<double>(x + 1), 0);
@@ -498,7 +514,7 @@ struct GroundNavMesh::Impl {
                     solids.push_back({r.hmin, r.hmax, r.walk});
                 } else {
                     Solid& s = solids.back();
-                    if (std::abs(r.hmax - s.hi) <= step) s.walk = static_cast<u8>(s.walk | r.walk);
+                    if (cyskalyr::abs(r.hmax - s.hi) <= step) s.walk = static_cast<u8>(s.walk | r.walk);
                     else if (r.hmax > s.hi) s.walk = r.walk;
                     s.hi = std::max(s.hi, r.hmax);
                     s.lo = std::min(s.lo, r.hmin);
@@ -535,7 +551,7 @@ struct GroundNavMesh::Impl {
                             for (u32 q = 0; q < cnt[nc]; ++q) {
                                 const Span& b = sp[nc * K + q];
                                 if (!spansConnect(a.floor, a.ceil, b.floor, b.ceil)) continue;
-                                const double dh = std::abs(static_cast<double>(a.floor) - b.floor);
+                                const double dh = cyskalyr::abs(static_cast<double>(a.floor) - b.floor);
                                 if (dh < bestDh) {
                                     bestDh = dh;
                                     best = q;
@@ -634,7 +650,7 @@ struct GroundNavMesh::Impl {
     // -----------------------------------------------------------------------------------------
     // Derived data (commit / cut, owning thread)
     // -----------------------------------------------------------------------------------------
-    [[nodiscard]] WorldPos cellPoint(const GroundTile& t, double lu, double lv, double h) const {
+    [[nodiscard]] DVec3 cellPoint(const GroundTile& t, double lu, double lv, double h) const {
         return space.toWorld(t.face, t.baseI + lu, t.baseJ + lv, h, t.level);
     }
 
@@ -642,15 +658,15 @@ struct GroundNavMesh::Impl {
         for (auto& s : t.spans) s.obstacle = kNoObstacle;
         if (!obstacles) return;
         std::vector<ObstacleId> ids;
-        obstacles->query(t.bounds.inflated(cfg.agentRadius + 0.5), ids);
+        obstacles->query(cyskalyr::inflated(t.bounds, cfg.agentRadius + 0.5), ids);
         const i32 Ti = static_cast<i32>(t.T);
         for (ObstacleId id : ids) {
-            const Aabb3d ob = obstacles->bounds(id).inflated(cfg.agentRadius + space.cs(t.level));
+            const DAabb ob = cyskalyr::inflated(obstacles->bounds(id), cfg.agentRadius + space.cs(t.level));
             // Cell range covered by the obstacle bounds.
             double umin = 1e300, umax = -1e300, vmin = 1e300, vmax = -1e300;
             for (int c = 0; c < 8; ++c) {
-                const WorldPos p{(c & 1) ? ob.max.x : ob.min.x, (c & 2) ? ob.max.y : ob.min.y,
-                                 (c & 4) ? ob.max.z : ob.min.z};
+                const DVec3 p{(c & 1) ? ob.upper.x : ob.lower.x, (c & 2) ? ob.upper.y : ob.lower.y,
+                                 (c & 4) ? ob.upper.z : ob.lower.z};
                 u8 f = t.face;
                 double u = 0, v = 0, h = 0;
                 space.toCell(p, t.level, f, u, v, h);
@@ -659,10 +675,10 @@ struct GroundNavMesh::Impl {
                 vmin = std::min(vmin, v);
                 vmax = std::max(vmax, v);
             }
-            const i32 x0 = std::max(0, static_cast<i32>(std::floor(umin)) - t.baseI);
-            const i32 x1 = std::min(Ti - 1, static_cast<i32>(std::floor(umax)) - t.baseI);
-            const i32 z0 = std::max(0, static_cast<i32>(std::floor(vmin)) - t.baseJ);
-            const i32 z1 = std::min(Ti - 1, static_cast<i32>(std::floor(vmax)) - t.baseJ);
+            const i32 x0 = std::max(0, cyskalyr::floorToInt(umin) - t.baseI);
+            const i32 x1 = std::min(Ti - 1, cyskalyr::floorToInt(umax) - t.baseI);
+            const i32 z0 = std::max(0, cyskalyr::floorToInt(vmin) - t.baseJ);
+            const i32 z1 = std::min(Ti - 1, cyskalyr::floorToInt(vmax) - t.baseJ);
             const ObstacleDesc* desc = obstacles->get(id);
             if (!desc) continue;
             for (i32 z = z0; z <= z1; ++z) {
@@ -673,7 +689,7 @@ struct GroundNavMesh::Impl {
                         if (sp.obstacle != kNoObstacle && sp.obstacle < id) continue;
                         bool hit = false;
                         for (double fr : {0.1, 0.5, 0.9}) {
-                            const WorldPos p = cellPoint(t, x + 0.5, z + 0.5, sp.floor + cfg.agentHeight * fr);
+                            const DVec3 p = cellPoint(t, x + 0.5, z + 0.5, sp.floor + cfg.agentHeight * fr);
                             if (DynamicObstacleSet::signedDistance(*desc, p) <= cfg.agentRadius) {
                                 hit = true;
                                 break;
@@ -791,8 +807,8 @@ struct GroundNavMesh::Impl {
         }
     }
 
-    [[nodiscard]] float linkCost(const WorldPos& ca, const WorldPos& a, const WorldPos& b, const WorldPos& cb) const {
-        const WorldPos mid = (a + b) * 0.5;
+    [[nodiscard]] float linkCost(const DVec3& ca, const DVec3& a, const DVec3& b, const DVec3& cb) const {
+        const DVec3 mid = (a + b) * 0.5;
         return static_cast<float>(distance(ca, mid) + distance(mid, cb));
     }
 
@@ -896,13 +912,13 @@ struct GroundNavMesh::Impl {
     }
 
     /// Poly of tile t containing p (within radius), or kNoPoly.
-    u32 polyAt(const GroundTile& t, const WorldPos& p, double radius, WorldPos* projected = nullptr) const {
+    u32 polyAt(const GroundTile& t, const DVec3& p, double radius, DVec3* projected = nullptr) const {
         u8 f = t.face;
         double u = 0, v = 0, h = 0;
         space.toCell(p, t.level, f, u, v, h);
         const double c = space.cs(t.level);
-        const i32 r = static_cast<i32>(std::ceil(radius / c));
-        const i32 ci = static_cast<i32>(std::floor(u)) - t.baseI, cj = static_cast<i32>(std::floor(v)) - t.baseJ;
+        const i32 r = cyskalyr::ceilToInt(radius / c);
+        const i32 ci = cyskalyr::floorToInt(u) - t.baseI, cj = cyskalyr::floorToInt(v) - t.baseJ;
         double best = 1e300;
         u32 bestPoly = kNoPoly;
         for (i32 dz = -r; dz <= r; ++dz) {
@@ -940,8 +956,8 @@ struct GroundNavMesh::Impl {
             if (!links[i]) continue;
             const OffMeshLinkDesc& l = *links[i];
             for (int end = 0; end < 2; ++end) {
-                const WorldPos& p = end == 0 ? l.start : l.end;
-                if (!t.bounds.inflated(l.radius).contains(p)) continue;
+                const DVec3& p = end == 0 ? l.start : l.end;
+                if (!cyskalyr::contains(cyskalyr::inflated(t.bounds, l.radius), p)) continue;
                 const u32 poly = polyAt(t, p, l.radius);
                 if (poly != kNoPoly) t.offMesh.push_back({i + 1, poly, end == 0});
             }
@@ -950,7 +966,7 @@ struct GroundNavMesh::Impl {
         for (const auto& a : t.offMesh) {
             const OffMeshLinkDesc& l = *links[a.link - 1];
             if (!a.isStart && !l.bidirectional) continue;
-            const WorldPos& other = a.isStart ? l.end : l.start;
+            const DVec3& other = a.isStart ? l.end : l.start;
             TileKey nk = space.tileOfCell(0, 0, 0, 0);
             {
                 u8 f = 0;
@@ -1008,7 +1024,7 @@ struct GroundNavMesh::Impl {
                     for (u32 q = 0; q < B.count[cb]; ++q) {
                         const Span& b = B.spans[cb * K + q];
                         if (b.poly == kNoPoly || !spansConnect(a.floor, a.ceil, b.floor, b.ceil)) continue;
-                        const double dh = std::abs(static_cast<double>(a.floor) - b.floor);
+                        const double dh = cyskalyr::abs(static_cast<double>(a.floor) - b.floor);
                         if (dh < bestDh) {
                             bestDh = dh;
                             best = q;
@@ -1023,7 +1039,7 @@ struct GroundNavMesh::Impl {
         mergeRuns(recs, [&](const EdgeRec& first, const EdgeRec& last) {
             const int dir = first.axis;
             const double fixed = (dir == 0 || dir == 1) ? static_cast<double>(Ti) : 0.0;
-            WorldPos a, b;
+            DVec3 a, b;
             if (dir == 0 || dir == 2) {
                 a = cellPoint(A, fixed, first.along, first.h);
                 b = cellPoint(A, fixed, last.along + 1, last.h);
@@ -1093,7 +1109,7 @@ struct GroundNavMesh::Impl {
         }
     };
 
-    bool findSpan(u8 L, const WorldPos& p, double maxBelow, double maxAbove, SpanRef& out, bool* unknown = nullptr) const {
+    bool findSpan(u8 L, const DVec3& p, double maxBelow, double maxAbove, SpanRef& out, bool* unknown = nullptr) const {
         u8 f = 0;
         i32 i = 0, j = 0;
         double h = 0;
@@ -1108,8 +1124,8 @@ struct GroundNavMesh::Impl {
             const Span& sp = t->spans[c * K + s];
             const double dh = h - sp.floor;
             if (dh < -maxBelow || dh > maxAbove) continue;
-            if (std::abs(dh) < best) {
-                best = std::abs(dh);
+            if (cyskalyr::abs(dh) < best) {
+                best = cyskalyr::abs(dh);
                 out = {t, i, j, f, s};
                 found = true;
             }
@@ -1140,7 +1156,7 @@ struct GroundNavMesh::Impl {
         for (u32 q = 0; q < nt->count[cb]; ++q) {
             const Span& b = nt->spans[cb * K + q];
             if (!spansConnect(a.floor, a.ceil, b.floor, b.ceil)) continue;
-            const double dh = std::abs(static_cast<double>(a.floor) - b.floor);
+            const double dh = cyskalyr::abs(static_cast<double>(a.floor) - b.floor);
             if (dh < bestDh) {
                 bestDh = dh;
                 best = q;
@@ -1179,14 +1195,14 @@ struct GroundNavMesh::Impl {
     }
 
     /// findSpan, then the 8 neighbouring cells when p sits on (or just across) a cell edge.
-    bool findSpanNear(const WorldPos& p, double maxBelow, double maxAbove, SpanRef& out, bool* unknown) const {
+    bool findSpanNear(const DVec3& p, double maxBelow, double maxAbove, SpanRef& out, bool* unknown) const {
         if (findSpan(0, p, maxBelow, maxAbove, out, unknown)) return true;
         const double e = space.cs(0) * 0.12;
-        const double3 up = space.upAtWorld(p);
+        const DVec3 up = space.upAtWorld(p);
         const TangentFrame tf = makeTangentFrame(up, space.F);
         for (int k = 0; k < 8; ++k) {
-            const double ang = k * (kPi * 0.25);
-            const WorldPos q = p + tf.right * (std::cos(ang) * e) + tf.forward * (std::sin(ang) * e);
+            const double ang = k * (cyskalyr::Constants<double>::pi * 0.25);
+            const DVec3 q = p + tf.right * (cyskalyr::cos(ang) * e) + tf.forward * (cyskalyr::sin(ang) * e);
             bool unk = false;
             if (findSpan(0, q, maxBelow, maxAbove, out, &unk)) {
                 if (unknown) *unknown = false;
@@ -1203,8 +1219,8 @@ struct GroundNavMesh::Impl {
         return obstacles && obstacles->blocks(id);
     }
 
-    NavRaycastHit trace(const WorldPos& a, const WorldPos& b, const INavQueryFilter* filter, u32 maxSteps,
-                        SpanRef* lastValid, WorldPos* lastPos) const {
+    NavRaycastHit trace(const DVec3& a, const DVec3& b, const INavQueryFilter* filter, u32 maxSteps,
+                        SpanRef* lastValid, DVec3* lastPos) const {
         NavRaycastHit hit;
         hit.fraction = 0.0;
         SpanRef cur;
@@ -1224,7 +1240,7 @@ struct GroundNavMesh::Impl {
         if (lastPos) *lastPos = a;
         const double len = distance(a, b);
         const double stepLen = space.cs(0) * 0.45;
-        const u32 n = std::max<u32>(1u, static_cast<u32>(std::ceil(len / stepLen)));
+        const u32 n = std::max<u32>(1u, static_cast<u32>(cyskalyr::ceilToI64(len / stepLen)));
         for (u32 k = 1; k <= n; ++k) {
             if (hit.steps >= maxSteps) {
                 hit.unknown = true;
@@ -1232,7 +1248,7 @@ struct GroundNavMesh::Impl {
             }
             ++hit.steps;
             const double tt = static_cast<double>(k) / n;
-            const WorldPos p = lerp(a, b, tt);
+            const DVec3 p = lerp(a, b, tt);
             u8 f = 0;
             i32 i = 0, j = 0;
             double h = 0;
@@ -1278,12 +1294,12 @@ struct GroundNavMesh::Impl {
     }
 
     /// Off-mesh hop from (t, poly) to `to` (returns link endpoints if any).
-    bool findOffMesh(const GroundTile& t, u32 poly, const FineNodeRef& to, WorldPos& from, WorldPos& dest) const {
+    bool findOffMesh(const GroundTile& t, u32 poly, const FineNodeRef& to, DVec3& from, DVec3& dest) const {
         for (const auto& a : t.offMesh) {
             if (a.poly != poly) continue;
             const OffMeshLinkDesc& l = *links[a.link - 1];
             if (!a.isStart && !l.bidirectional) continue;
-            const WorldPos& other = a.isStart ? l.end : l.start;
+            const DVec3& other = a.isStart ? l.end : l.start;
             FineNodeRef target;
             if (!locateAt(other, l.radius, t.level, target)) continue;
             if (target == to) {
@@ -1295,7 +1311,7 @@ struct GroundNavMesh::Impl {
         return false;
     }
 
-    bool locateAt(const WorldPos& p, double maxDist, u8 L, FineNodeRef& out, WorldPos* projected = nullptr) const {
+    bool locateAt(const DVec3& p, double maxDist, u8 L, FineNodeRef& out, DVec3* projected = nullptr) const {
         u8 f = 0;
         i32 i = 0, j = 0;
         double h = 0;
@@ -1342,7 +1358,7 @@ u32 GroundNavMesh::addOffMeshLink(const OffMeshLinkDesc& link) {
     const u32 id = static_cast<u32>(impl_->links.size());
     // Re-attach in tiles touching either end.
     for (auto& [k, t] : impl_->tiles) {
-        if (t->bounds.inflated(link.radius).contains(link.start) || t->bounds.inflated(link.radius).contains(link.end)) {
+        if (cyskalyr::contains(cyskalyr::inflated(t->bounds, link.radius), link.start) || cyskalyr::contains(cyskalyr::inflated(t->bounds, link.radius), link.end)) {
             impl_->attachOffMesh(*t);
         }
     }
@@ -1371,7 +1387,7 @@ u32 GroundNavMesh::polyCount(const TileKey& key) const {
     return t ? static_cast<u32>(t->polys.size()) : 0u;
 }
 
-TileKey GroundNavMesh::tileAt(const WorldPos& p, u8 level) const {
+TileKey GroundNavMesh::tileAt(const DVec3& p, u8 level) const {
     u8 f = 0;
     i32 i = 0, j = 0;
     double h = 0;
@@ -1379,7 +1395,7 @@ TileKey GroundNavMesh::tileAt(const WorldPos& p, u8 level) const {
     return impl_->space.tileOfCell(level, f, i, j);
 }
 
-Aabb3d GroundNavMesh::tileBounds(const TileKey& key) const {
+DAabb GroundNavMesh::tileBounds(const TileKey& key) const {
     if (const GroundTile* t = impl_->tile(key)) return t->bounds;
     const u32 T = impl_->space.T(key.level);
     const double bi = key.x * static_cast<double>(T), bj = key.z * static_cast<double>(T);
@@ -1399,7 +1415,7 @@ bool GroundNavMesh::tileInWorld(const TileKey& key) const {
 void GroundNavMesh::neighborTiles(const TileKey& key, std::vector<TileKey>& out) const { impl_->neighborKeys(key, out); }
 double GroundNavMesh::tileSize(u8) const { return impl_->cfg.tileSize; }
 u8 GroundNavMesh::maxLevel() const { return impl_->cfg.maxLevel; }
-double3 GroundNavMesh::upAt(const WorldPos& p) const { return impl_->space.upAtWorld(p); }
+DVec3 GroundNavMesh::upAt(const DVec3& p) const { return impl_->space.upAtWorld(p); }
 bool GroundNavMesh::isTileBuilt(const TileKey& key) const { return impl_->tiles.count(key) != 0; }
 u8 GroundNavMesh::bestBuiltLevel(const TileKey& key) const { return impl_->bestLevel(key); }
 std::size_t GroundNavMesh::builtTileCount() const { return impl_->tiles.size(); }
@@ -1436,13 +1452,13 @@ u32 GroundNavMesh::syncObstacles() {
     const u64 rev = impl_->obstacles->revision();
     if (rev == impl_->obstacleRevisionSeen) return 0;
     const auto t0 = std::chrono::steady_clock::now();
-    std::vector<Aabb3d> regions;
+    std::vector<DAabb> regions;
     impl_->obstacles->dirtyRegionsSince(impl_->obstacleRevisionSeen, regions);
     impl_->obstacleRevisionSeen = rev;
     std::vector<GroundTile*> affected;
     for (auto& [k, t] : impl_->tiles) {
         for (const auto& r : regions) {
-            if (t->bounds.overlaps(r.inflated(impl_->cfg.agentRadius + 0.5))) {
+            if (cyskalyr::overlaps(t->bounds, cyskalyr::inflated(r, impl_->cfg.agentRadius + 0.5))) {
                 affected.push_back(t.get());
                 break;
             }
@@ -1456,9 +1472,9 @@ u32 GroundNavMesh::syncObstacles() {
     return static_cast<u32>(affected.size());
 }
 
-bool GroundNavMesh::locate(const WorldPos& p, double maxDistance, NavLocation& out) const {
+bool GroundNavMesh::locate(const DVec3& p, double maxDistance, NavLocation& out) const {
     FineNodeRef ref;
-    WorldPos proj = p;
+    DVec3 proj = p;
     if (!impl_->locateAt(p, maxDistance, 0, ref, &proj)) return false;
     out.node = ref;
     out.position = proj;
@@ -1486,8 +1502,8 @@ void GroundNavMesh::fineNeighbors(const FineNodeRef& node, std::vector<FineEdge>
         if (a.poly != p) continue;
         const OffMeshLinkDesc& l = *impl_->links[a.link - 1];
         if (!a.isStart && !l.bidirectional) continue;
-        const WorldPos& from = a.isStart ? l.start : l.end;
-        const WorldPos& other = a.isStart ? l.end : l.start;
+        const DVec3& from = a.isStart ? l.start : l.end;
+        const DVec3& other = a.isStart ? l.end : l.start;
         FineNodeRef target;
         if (!impl_->locateAt(other, l.radius, t->level, target)) continue;
         const GroundTile* nt = impl_->tile(target.tile);
@@ -1497,14 +1513,14 @@ void GroundNavMesh::fineNeighbors(const FineNodeRef& node, std::vector<FineEdge>
     }
 }
 
-WorldPos GroundNavMesh::fineNodePosition(const FineNodeRef& node) const {
+DVec3 GroundNavMesh::fineNodePosition(const FineNodeRef& node) const {
     const GroundTile* t = impl_->tile(node.tile);
-    return t && node.node < t->polys.size() ? t->polys[node.node].center : WorldPos{};
+    return t && node.node < t->polys.size() ? t->polys[node.node].center : DVec3{};
 }
 
-double3 GroundNavMesh::fineNodeNormal(const FineNodeRef& node) const {
+DVec3 GroundNavMesh::fineNodeNormal(const FineNodeRef& node) const {
     const GroundTile* t = impl_->tile(node.tile);
-    return t && node.node < t->polys.size() ? t->polys[node.node].up : double3{0, 1, 0};
+    return t && node.node < t->polys.size() ? t->polys[node.node].up : DVec3{0, 1, 0};
 }
 
 ObstacleId GroundNavMesh::fineNodeObstacle(const FineNodeRef& node) const {
@@ -1512,14 +1528,14 @@ ObstacleId GroundNavMesh::fineNodeObstacle(const FineNodeRef& node) const {
     return t && node.node < t->polys.size() ? t->polys[node.node].obstacle : kNoObstacle;
 }
 
-void GroundNavMesh::fineNodesInBox(const Aabb3d& box, u8 level, std::vector<FineNodeRef>& out) const {
+void GroundNavMesh::fineNodesInBox(const DAabb& box, u8 level, std::vector<FineNodeRef>& out) const {
     const auto& sp = impl_->space;
     u8 face = 0xFF;
     double cu = 0, cv = 0, ch = 0;
     sp.toCell(box.center(), level, face, cu, cv, ch);
     double umin = 1e300, umax = -1e300, vmin = 1e300, vmax = -1e300, hmin = 1e300, hmax = -1e300;
     for (int c = 0; c < 8; ++c) {
-        const WorldPos p{(c & 1) ? box.max.x : box.min.x, (c & 2) ? box.max.y : box.min.y, (c & 4) ? box.max.z : box.min.z};
+        const DVec3 p{(c & 1) ? box.upper.x : box.lower.x, (c & 2) ? box.upper.y : box.lower.y, (c & 4) ? box.upper.z : box.lower.z};
         u8 f = face;
         double u = 0, v = 0, h = 0;
         sp.toCell(p, level, f, u, v, h);
@@ -1531,8 +1547,8 @@ void GroundNavMesh::fineNodesInBox(const Aabb3d& box, u8 level, std::vector<Fine
         hmax = std::max(hmax, h);
     }
     const i32 T = static_cast<i32>(sp.T(level));
-    const i32 tx0 = floorDiv(static_cast<i32>(std::floor(umin)), T), tx1 = floorDiv(static_cast<i32>(std::floor(umax)), T);
-    const i32 tz0 = floorDiv(static_cast<i32>(std::floor(vmin)), T), tz1 = floorDiv(static_cast<i32>(std::floor(vmax)), T);
+    const i32 tx0 = floorDiv(cyskalyr::floorToInt(umin), T), tx1 = floorDiv(cyskalyr::floorToInt(umax), T);
+    const i32 tz0 = floorDiv(cyskalyr::floorToInt(vmin), T), tz1 = floorDiv(cyskalyr::floorToInt(vmax), T);
     for (i32 tz = tz0; tz <= tz1; ++tz) {
         for (i32 tx = tx0; tx <= tx1; ++tx) {
             TileKey k;
@@ -1557,10 +1573,10 @@ void GroundNavMesh::fineNodesInBox(const Aabb3d& box, u8 level, std::vector<Fine
     }
 }
 
-void GroundNavMesh::smoothPath(const std::vector<FineNodeRef>& corridor, const WorldPos& start, const WorldPos& goal,
+void GroundNavMesh::smoothPath(const std::vector<FineNodeRef>& corridor, const DVec3& start, const DVec3& goal,
                                std::vector<NavWaypoint>& out) const {
     const auto& sp = impl_->space;
-    auto emit = [&](const WorldPos& p, u32 flags) {
+    auto emit = [&](const DVec3& p, u32 flags) {
         if (!out.empty() && nearlyEqual(out.back().position, p)) {
             out.back().flags |= flags;
             return;
@@ -1573,22 +1589,22 @@ void GroundNavMesh::smoothPath(const std::vector<FineNodeRef>& corridor, const W
     };
     // Split the corridor into funnel segments separated by off-mesh hops.
     struct Portal {
-        WorldPos l, r;
+        DVec3 l, r;
     };
     std::vector<Portal> portals;
-    WorldPos segStart = start;
+    DVec3 segStart = start;
     emit(start, Waypoint_None);
-    auto runFunnel = [&](const WorldPos& segGoal) {
+    auto runFunnel = [&](const DVec3& segGoal) {
         portals.push_back({segGoal, segGoal});
-        WorldPos apex = portals[0].l, left = portals[0].l, right = portals[0].r;
+        DVec3 apex = portals[0].l, left = portals[0].l, right = portals[0].r;
         std::size_t apexIdx = 0, leftIdx = 0, rightIdx = 0;
         for (std::size_t i = 1; i < portals.size(); ++i) {
-            const WorldPos& L = portals[i].l;
-            const WorldPos& R = portals[i].r;
-            const double3 up = sp.upAtWorld(apex);
+            const DVec3& L = portals[i].l;
+            const DVec3& R = portals[i].r;
+            const DVec3 up = sp.upAtWorld(apex);
             // Tighten right side.
-            if (geom::triArea2(up, apex, right, R) >= 0.0) {
-                if (nearlyEqual(apex, right) || geom::triArea2(up, apex, left, R) < 0.0) {
+            if (triArea2(up, apex, right, R) >= 0.0) {
+                if (nearlyEqual(apex, right) || triArea2(up, apex, left, R) < 0.0) {
                     right = R;
                     rightIdx = i;
                 } else {
@@ -1602,8 +1618,8 @@ void GroundNavMesh::smoothPath(const std::vector<FineNodeRef>& corridor, const W
                 }
             }
             // Tighten left side.
-            if (geom::triArea2(up, apex, left, L) <= 0.0) {
-                if (nearlyEqual(apex, left) || geom::triArea2(up, apex, right, L) > 0.0) {
+            if (triArea2(up, apex, left, L) <= 0.0) {
+                if (nearlyEqual(apex, left) || triArea2(up, apex, right, L) > 0.0) {
                     left = L;
                     leftIdx = i;
                 } else {
@@ -1626,19 +1642,19 @@ void GroundNavMesh::smoothPath(const std::vector<FineNodeRef>& corridor, const W
         if (!t) continue;
         const Link* l = impl_->findLink(*t, corridor[i].node, corridor[i + 1]);
         if (l) {
-            const WorldPos ca = t->polys[corridor[i].node].center;
-            const WorldPos cb = fineNodePosition(corridor[i + 1]);
-            const double3 up = sp.upAtWorld(ca);
+            const DVec3 ca = t->polys[corridor[i].node].center;
+            const DVec3 cb = fineNodePosition(corridor[i + 1]);
+            const DVec3 up = sp.upAtWorld(ca);
             // Shrink the portal so corners stay strictly inside walkable cells (not on cell edges).
             const double plen = distance(l->a, l->b);
             const double shrink = std::min(0.1, plen * 0.25) / std::max(plen, 1e-9);
-            const WorldPos pa = lerp(l->a, l->b, shrink), pb = lerp(l->b, l->a, shrink);
+            const DVec3 pa = lerp(l->a, l->b, shrink), pb = lerp(l->b, l->a, shrink);
             // Left endpoint has the larger signed area w.r.t. the travel direction.
-            if (geom::triArea2(up, ca, cb, pa) >= geom::triArea2(up, ca, cb, pb)) portals.push_back({pa, pb});
+            if (triArea2(up, ca, cb, pa) >= triArea2(up, ca, cb, pb)) portals.push_back({pa, pb});
             else portals.push_back({pb, pa});
             continue;
         }
-        WorldPos from, dest;
+        DVec3 from, dest;
         if (impl_->findOffMesh(*t, corridor[i].node, corridor[i + 1], from, dest)) {
             runFunnel(from);
             out.back().flags |= Waypoint_OffMeshLink;
@@ -1654,7 +1670,7 @@ void GroundNavMesh::smoothPath(const std::vector<FineNodeRef>& corridor, const W
     struct AllObstaclesBlock final : INavQueryFilter {
         [[nodiscard]] bool obstacleBlocks(ObstacleId) const override { return true; }
     } conservative;
-    auto clear = [&](const WorldPos& a, const WorldPos& b) {
+    auto clear = [&](const DVec3& a, const DVec3& b) {
         const NavRaycastHit h = impl_->trace(a, b, &conservative, 1u << 16, nullptr, nullptr);
         return !h.blocked && !h.unknown && h.fraction >= 1.0;
     };
@@ -1686,11 +1702,11 @@ void GroundNavMesh::smoothPath(const std::vector<FineNodeRef>& corridor, const W
     // Densify where the straight segment leaves the surface (terrain relief, planet curvature).
     std::vector<NavWaypoint> dense;
     dense.push_back(pruned[0]);
-    auto densify = [&](auto&& self, const WorldPos& a, const WorldPos& b, int depth) -> void {
+    auto densify = [&](auto&& self, const DVec3& a, const DVec3& b, int depth) -> void {
         if (depth >= 9 || distance(a, b) < 1.0) return;
-        const WorldPos m = lerp(a, b, 0.5);
+        const DVec3 m = lerp(a, b, 0.5);
         Impl::SpanRef sr;
-        WorldPos snapped = m;
+        DVec3 snapped = m;
         const NavRaycastHit h = impl_->trace(a, m, nullptr, 1u << 16, &sr, &snapped);
         if (h.fraction < 1.0 || distance(snapped, m) < 0.05) return;
         self(self, a, snapped, depth + 1);
@@ -1707,10 +1723,10 @@ void GroundNavMesh::smoothPath(const std::vector<FineNodeRef>& corridor, const W
     out.swap(dense);
     // Tangent frames + nodes.
     for (std::size_t i = 0; i < out.size(); ++i) {
-        const WorldPos next = i + 1 < out.size() ? out[i + 1].position : out[i].position;
-        const WorldPos prev = i > 0 ? out[i - 1].position : out[i].position;
-        const double3 dir = i + 1 < out.size() ? next - out[i].position : out[i].position - prev;
-        out[i].tangentForward = normalizeOr(projectOnPlane(dir, out[i].normal), out[i].tangentForward);
+        const DVec3 next = i + 1 < out.size() ? out[i + 1].position : out[i].position;
+        const DVec3 prev = i > 0 ? out[i - 1].position : out[i].position;
+        const DVec3 dir = i + 1 < out.size() ? next - out[i].position : out[i].position - prev;
+        out[i].tangentForward = normalizeOr(projectOnPlane(dir, out[i].normal), out[i].tangentForward, 1e-300);
         FineNodeRef ref;
         if (impl_->locateAt(out[i].position, 0.75, 0, ref)) {
             out[i].node = ref;
@@ -1719,21 +1735,21 @@ void GroundNavMesh::smoothPath(const std::vector<FineNodeRef>& corridor, const W
     }
 }
 
-NavRaycastHit GroundNavMesh::raycast(const WorldPos& a, const WorldPos& b, const INavQueryFilter* filter,
+NavRaycastHit GroundNavMesh::raycast(const DVec3& a, const DVec3& b, const INavQueryFilter* filter,
                                      u32 maxSteps) const {
     return impl_->trace(a, b, filter, maxSteps, nullptr, nullptr);
 }
 
-bool GroundNavMesh::moveAlongSurface(const WorldPos& from, const WorldPos& to, FineNodeRef& node, WorldPos& result,
+bool GroundNavMesh::moveAlongSurface(const DVec3& from, const DVec3& to, FineNodeRef& node, DVec3& result,
                                      const INavQueryFilter* filter) const {
     Impl::SpanRef last;
-    WorldPos lastPos = from;
+    DVec3 lastPos = from;
     const NavRaycastHit h = impl_->trace(from, to, filter, 64, &last, &lastPos);
     if (h.fraction <= 0.0 && (h.blocked || h.unknown) && !last.tile) {
         result = from;
         return false;
     }
-    WorldPos best = lastPos;
+    DVec3 best = lastPos;
     if (h.fraction < 1.0 && last.tile) {
         // Slide: try the two cell-space axis components of the remaining motion.
         const auto& sp = impl_->space;
@@ -1741,11 +1757,11 @@ bool GroundNavMesh::moveAlongSurface(const WorldPos& from, const WorldPos& to, F
         double u0 = 0, v0 = 0, h0 = 0, u1 = 0, v1 = 0, h1 = 0;
         sp.toCell(lastPos, 0, f, u0, v0, h0);
         sp.toCell(to, 0, f, u1, v1, h1);
-        const WorldPos cand[2] = {sp.toWorld(f, u1, v0, h0, 0), sp.toWorld(f, u0, v1, h0, 0)};
+        const DVec3 cand[2] = {sp.toWorld(f, u1, v0, h0, 0), sp.toWorld(f, u0, v1, h0, 0)};
         double bestGain = 0.0;
-        for (const WorldPos& c : cand) {
+        for (const DVec3& c : cand) {
             Impl::SpanRef l2;
-            WorldPos p2 = lastPos;
+            DVec3 p2 = lastPos;
             (void)impl_->trace(lastPos, c, filter, 64, &l2, &p2);
             const double gain = distance(lastPos, p2);
             if (gain > bestGain + 1e-9) {
@@ -1760,7 +1776,7 @@ bool GroundNavMesh::moveAlongSurface(const WorldPos& from, const WorldPos& to, F
     return true;
 }
 
-bool GroundNavMesh::sampleSurface(const WorldPos& p, double maxDelta, WorldPos& out, FineNodeRef* node) const {
+bool GroundNavMesh::sampleSurface(const DVec3& p, double maxDelta, DVec3& out, FineNodeRef* node) const {
     Impl::SpanRef r;
     if (!impl_->findSpan(0, p, maxDelta, maxDelta, r)) return false;
     u8 f = r.face;
@@ -1771,7 +1787,7 @@ bool GroundNavMesh::sampleSurface(const WorldPos& p, double maxDelta, WorldPos& 
     return true;
 }
 
-bool GroundNavMesh::locateMacro(const WorldPos& p, MacroNodeId& out) const {
+bool GroundNavMesh::locateMacro(const DVec3& p, MacroNodeId& out) const {
     const TileKey place = tileAt(p, 0);
     if (!tileInWorld(place)) return false;
     const u8 L = impl_->bestLevel(place);
@@ -1903,7 +1919,7 @@ void GroundNavMesh::macroNeighbors(const MacroNodeId& node, std::vector<MacroEdg
         if (t->polys[a.poly].island != node.island) continue;
         const OffMeshLinkDesc& l = *I.links[a.link - 1];
         if (!a.isStart && !l.bidirectional) continue;
-        const WorldPos& other = a.isStart ? l.end : l.start;
+        const DVec3& other = a.isStart ? l.end : l.start;
         MacroNodeId target;
         if (!locateMacro(other, target) || target == node) continue;
         const float extra = static_cast<float>(distance(l.start, l.end) * (l.costMultiplier - 1.0));
@@ -1911,7 +1927,7 @@ void GroundNavMesh::macroNeighbors(const MacroNodeId& node, std::vector<MacroEdg
     }
 }
 
-MemoryCellKey GroundNavMesh::memoryCellAt(const WorldPos& p) const {
+MemoryCellKey GroundNavMesh::memoryCellAt(const DVec3& p) const {
     u8 f = 0;
     i32 i = 0, j = 0;
     double h = 0;
@@ -1925,7 +1941,7 @@ MemoryCellKey GroundNavMesh::memoryCellAt(const WorldPos& p) const {
     return m;
 }
 
-Aabb3d GroundNavMesh::memoryCellBounds(const MemoryCellKey& cell) const {
+DAabb GroundNavMesh::memoryCellBounds(const MemoryCellKey& cell) const {
     const u32 T = impl_->space.T(0);
     const double q = T / 4.0;
     const double u0 = cell.tile.x * static_cast<double>(T) + (cell.sub % 4) * q;
@@ -1934,14 +1950,14 @@ Aabb3d GroundNavMesh::memoryCellBounds(const MemoryCellKey& cell) const {
     if (const GroundTile* t = impl_->tile(cell.tile)) {
         u8 f = t->face;
         double u = 0, v = 0;
-        impl_->space.toCell(t->bounds.min, 0, f, u, v, hlo);
-        impl_->space.toCell(t->bounds.max, 0, f, u, v, hhi);
+        impl_->space.toCell(t->bounds.lower, 0, f, u, v, hlo);
+        impl_->space.toCell(t->bounds.upper, 0, f, u, v, hhi);
         if (hlo > hhi) std::swap(hlo, hhi);
     }
     return impl_->regionBounds(cell.tile.face, u0, v0, u0 + q, v0 + q, 0, hlo, hhi);
 }
 
-WorldPos GroundNavMesh::memoryCellCenter(const MemoryCellKey& cell, const WorldPos& hint) const {
+DVec3 GroundNavMesh::memoryCellCenter(const MemoryCellKey& cell, const DVec3& hint) const {
     const u32 T = impl_->space.T(0);
     const double q = T / 4.0;
     const double u = cell.tile.x * static_cast<double>(T) + (cell.sub % 4 + 0.5) * q;
@@ -1992,8 +2008,8 @@ void GroundNavMesh::debugDraw(IDebugDraw& draw, u32 flags) const {
             u8 f = t.face;
             double u = 0, v = 0, hh = 0;
             impl_->space.toCell(p.center, t.level, f, u, v, hh);
-            const WorldPos a = impl_->cellPoint(t, p.x0, p.z0, hh + h), b = impl_->cellPoint(t, p.x1, p.z0, hh + h);
-            const WorldPos c = impl_->cellPoint(t, p.x1, p.z1, hh + h), d = impl_->cellPoint(t, p.x0, p.z1, hh + h);
+            const DVec3 a = impl_->cellPoint(t, p.x0, p.z0, hh + h), b = impl_->cellPoint(t, p.x1, p.z0, hh + h);
+            const DVec3 c = impl_->cellPoint(t, p.x1, p.z1, hh + h), d = impl_->cellPoint(t, p.x0, p.z1, hh + h);
             const u32 col = p.obstacle != kNoObstacle ? debugColor(220, 60, 60) : debugColor(60, 200, 120);
             draw.line(a, b, col);
             draw.line(b, c, col);

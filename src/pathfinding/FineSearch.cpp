@@ -1,9 +1,14 @@
 #include "cyvekyr/pathfinding/FineSearch.h"
 
+#include <cyskalyr/core/Math.h>
 #include <algorithm>
-#include <cmath>
 
 #include "cyvekyr/geometry/GravityField.h"
+
+using cysokl::u32;
+using cysokl::i64;
+using cyskalyr::DVec3;
+using cyskalyr::DAabb;
 
 namespace cyvekyr {
 
@@ -26,7 +31,7 @@ void KnowledgeSearchGraph::push(std::vector<FineEdge>& out, const FineNodeRef& t
     out.push_back({to, cost, obstacle, FineEdge_None});
 }
 
-WorldPos KnowledgeSearchGraph::position(const FineNodeRef& node) const {
+DVec3 KnowledgeSearchGraph::position(const FineNodeRef& node) const {
     if (isUnknownCellRef(node)) return domain_.memoryCellCenter(memoryCellOfRef(node), hint_);
     return domain_.fineNodePosition(node);
 }
@@ -34,10 +39,10 @@ WorldPos KnowledgeSearchGraph::position(const FineNodeRef& node) const {
 void KnowledgeSearchGraph::neighbors(const FineNodeRef& node, std::vector<FineEdge>& out) const {
     const LocomotionDomain kind = domain_.kind();
     const float unk = view_.unknownCostMultiplier();
-    const WorldPos self = position(node);
+    const DVec3 self = position(node);
     if (isUnknownCellRef(node)) {
         const MemoryCellKey cell = memoryCellOfRef(node);
-        const Aabb3d cb = domain_.memoryCellBounds(cell);
+        const DAabb cb = domain_.memoryCellBounds(cell);
         cells_.clear();
         domain_.memoryCellNeighbors(cell, cells_);
         for (const MemoryCellKey& n : cells_) {
@@ -48,12 +53,12 @@ void KnowledgeSearchGraph::neighbors(const FineNodeRef& node, std::vector<FineEd
                 continue;
             }
             // Known neighbour cell: enter through its real nodes near the shared border.
-            const Aabb3d nb = domain_.memoryCellBounds(n);
-            const double margin = (cb.max.x - cb.min.x) * 0.25;
-            Aabb3d strip = cb.inflated(margin);
-            strip.min = maxPerAxis(strip.min, nb.min);
-            strip.max = minPerAxis(strip.max, nb.max);
-            if (!strip.valid()) continue;
+            const DAabb nb = domain_.memoryCellBounds(n);
+            const double margin = (cb.upper.x - cb.lower.x) * 0.25;
+            DAabb strip = cyskalyr::inflated(cb, margin);
+            strip.lower = (cyskalyr::max)(strip.lower, nb.lower);
+            strip.upper = (cyskalyr::min)(strip.upper, nb.upper);
+            if (strip.isEmpty()) continue;
             nodes_.clear();
             domain_.fineNodesInBox(strip, 0, nodes_);
             for (const FineNodeRef& r : nodes_) {
@@ -79,34 +84,34 @@ void KnowledgeSearchGraph::neighbors(const FineNodeRef& node, std::vector<FineEd
     }
     // Frontier: a known node close to an unknown cell may step into it (optimism).
     const MemoryCellKey own = domain_.memoryCellAt(self);
-    const Aabb3d ob = domain_.memoryCellBounds(own);
-    const double reach = (ob.max.x - ob.min.x) * 0.5;
+    const DAabb ob = domain_.memoryCellBounds(own);
+    const double reach = (ob.upper.x - ob.lower.x) * 0.5;
     cells_.clear();
     domain_.memoryCellNeighbors(own, cells_);
     for (const MemoryCellKey& n : cells_) {
         if (!domain_.tileInWorld(n.tile) || view_.isCellKnown(kind, n)) continue;
-        const Aabb3d nb = domain_.memoryCellBounds(n);
-        const WorldPos q = minPerAxis(maxPerAxis(self, nb.min), nb.max);
+        const DAabb nb = domain_.memoryCellBounds(n);
+        const DVec3 q = (cyskalyr::min)((cyskalyr::max)(self, nb.lower), nb.upper);
         if (distance(q, self) > reach) continue;
         const FineNodeRef r = unknownCellRef(n);
         push(out, r, static_cast<float>(distance(self, position(r))) * unk, kNoObstacle);
     }
 }
 
-bool KnowledgeSearchGraph::lineOfSight(const WorldPos& a, const WorldPos& b) const {
-    const Aabb3d c = domain_.memoryCellBounds(domain_.memoryCellAt(a));
-    const double step = std::max(0.25, (c.max.x - c.min.x) * 0.25);
-    const u32 n = std::max<u32>(1u, static_cast<u32>(std::ceil(distance(a, b) / step)));
+bool KnowledgeSearchGraph::lineOfSight(const DVec3& a, const DVec3& b) const {
+    const DAabb c = domain_.memoryCellBounds(domain_.memoryCellAt(a));
+    const double step = std::max(0.25, (c.upper.x - c.lower.x) * 0.25);
+    const u32 n = std::max<u32>(1u, static_cast<u32>(cyskalyr::ceilToI64(distance(a, b) / step)));
     // Known stretches use the real geometry, unknown stretches are assumed free.
     i64 runStart = -1;
     for (u32 i = 0; i <= n + 1; ++i) {
         const bool inside = i <= n;
-        const WorldPos p = lerp(a, b, static_cast<double>(std::min(i, n)) / n);
+        const DVec3 p = lerp(a, b, static_cast<double>(std::min(i, n)) / n);
         const bool k = inside && known(p);
         if (k && runStart < 0) runStart = i;
         if (!k && runStart >= 0) {
-            const WorldPos pa = lerp(a, b, static_cast<double>(runStart) / n);
-            const WorldPos pb = lerp(a, b, static_cast<double>(std::min(i, n)) / n);
+            const DVec3 pa = lerp(a, b, static_cast<double>(runStart) / n);
+            const DVec3 pb = lerp(a, b, static_cast<double>(std::min(i, n)) / n);
             if (!domain_.lineOfSight(pa, pb, &view_)) return false;
             runStart = -1;
         }
@@ -115,14 +120,14 @@ bool KnowledgeSearchGraph::lineOfSight(const WorldPos& a, const WorldPos& b) con
 }
 
 void smoothMixedPath(const INavDomain& domain, const ISearchGraph& graph, const std::vector<FineNodeRef>& corridor,
-                     const WorldPos& start, const WorldPos& goal, std::vector<NavWaypoint>& out) {
+                     const DVec3& start, const DVec3& goal, std::vector<NavWaypoint>& out) {
     bool anyUnknown = false;
     for (const auto& n : corridor) anyUnknown = anyUnknown || isUnknownCellRef(n);
     if (!anyUnknown) {
         domain.smoothPath(corridor, start, goal, out);
         return;
     }
-    WorldPos cursor = start;
+    DVec3 cursor = start;
     std::vector<NavWaypoint> tmp;
     NavWaypoint first;
     first.position = start;
@@ -147,7 +152,7 @@ void smoothMixedPath(const INavDomain& domain, const ISearchGraph& graph, const 
         } else {
             std::vector<FineNodeRef> run(corridor.begin() + static_cast<std::ptrdiff_t>(i),
                                          corridor.begin() + static_cast<std::ptrdiff_t>(j + 1));
-            const WorldPos runEnd = last ? goal : domain.fineNodePosition(corridor[j]);
+            const DVec3 runEnd = last ? goal : domain.fineNodePosition(corridor[j]);
             tmp.clear();
             domain.smoothPath(run, cursor, runEnd, tmp);
             for (std::size_t k = 0; k < tmp.size(); ++k) {
@@ -162,7 +167,7 @@ void smoothMixedPath(const INavDomain& domain, const ISearchGraph& graph, const 
     out.back().flags |= Waypoint_Goal;
     for (std::size_t i = 0; i + 1 < out.size(); ++i) {
         out[i].tangentForward =
-            normalizeOr(projectOnPlane(out[i + 1].position - out[i].position, out[i].normal), out[i].tangentForward);
+            normalizeOr(projectOnPlane(out[i + 1].position - out[i].position, out[i].normal), out[i].tangentForward, 1e-300);
     }
 }
 
@@ -206,7 +211,7 @@ bool FineSearch::isExit(const FineNodeRef& n) const {
     return false;
 }
 
-WorldPos FineSearch::pos(const FineNodeRef& n) const {
+DVec3 FineSearch::pos(const FineNodeRef& n) const {
     if (n == p_.startNode) return p_.startPos;
     if (p_.goalNode.valid() && n == p_.goalNode) return p_.goalPos;
     return p_.graph->position(n);
@@ -332,7 +337,7 @@ double waypointsLength(const std::vector<NavWaypoint>& wps) {
     return l;
 }
 
-FinePathResult findFinePath(const INavDomain& domain, const WorldPos& start, const WorldPos& goal,
+FinePathResult findFinePath(const INavDomain& domain, const DVec3& start, const DVec3& goal,
                             const INavQueryFilter* filter, double locateRadius) {
     FinePathResult r;
     NavLocation ls, lg;

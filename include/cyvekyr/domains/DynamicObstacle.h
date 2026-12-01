@@ -7,33 +7,31 @@
 
 #include "cyvekyr/core/Types.h"
 
+#include <cyskalyr/geom/Plane.h>
+
 #include <vector>
 
 namespace cyvekyr {
 
-enum class ObstacleShape : u8 { Box = 0, Cylinder = 1, Capsule = 2, Convex = 3 };
+enum class ObstacleShape : cysokl::u8 { Box = 0, Cylinder = 1, Capsule = 2, Convex = 3 };
 
-enum class ObstacleState : u8 {
+enum class ObstacleState : cysokl::u8 {
     Open = 0,      ///< Present but passable (open door, lowered barrier).
     Blocked = 1,   ///< Impassable (closed door, barricade).
     Destroyed = 2, ///< Impassable remains (destroyed bridge, collapsed tunnel).
 };
 
-struct ConvexPlane {
-    double3 normal{0.0, 1.0, 0.0}; ///< Local-space outward unit normal.
-    double offset = 0.0;           ///< Plane: dot(normal, p) = offset.
-};
-
 struct ObstacleDesc {
     ObstacleShape shape = ObstacleShape::Box;
-    WorldPos center{};
-    Quatd rotation{};
-    double3 halfExtents{0.5, 0.5, 0.5}; ///< Box; also the local bounding box of Convex.
+    cyskalyr::DVec3 center{};
+    cyskalyr::DQuat rotation{};
+    cyskalyr::DVec3 halfExtents{0.5, 0.5, 0.5}; ///< Box; also the local bounding box of Convex.
     double radius = 0.5;                ///< Cylinder / Capsule.
     double halfHeight = 0.5;            ///< Cylinder / Capsule (along local +Y).
-    std::vector<ConvexPlane> planes;    ///< Convex (local space).
+    /// Convex (local space): outward unit normals, signedDistance(plane, p) <= 0 inside every plane.
+    std::vector<cyskalyr::DPlane> planes;
     ObstacleState state = ObstacleState::Blocked;
-    u32 userTag = 0;
+    cysokl::u32 userTag = 0;
 };
 
 class DynamicObstacleSet {
@@ -41,7 +39,7 @@ public:
     ObstacleId add(const ObstacleDesc& desc);
     bool remove(ObstacleId id);
     bool setState(ObstacleId id, ObstacleState state);
-    bool setTransform(ObstacleId id, const WorldPos& center, const Quatd& rotation);
+    bool setTransform(ObstacleId id, const cyskalyr::DVec3& center, const cyskalyr::DQuat& rotation);
 
     [[nodiscard]] const ObstacleDesc* get(ObstacleId id) const;
     [[nodiscard]] bool exists(ObstacleId id) const { return get(id) != nullptr; }
@@ -50,26 +48,26 @@ public:
     [[nodiscard]] ObstacleState state(ObstacleId id) const;
 
     /// Signed distance (approximate for Convex) from world point to the obstacle surface.
-    [[nodiscard]] double signedDistance(ObstacleId id, const WorldPos& p) const;
-    [[nodiscard]] static double signedDistance(const ObstacleDesc& d, const WorldPos& p);
-    [[nodiscard]] Aabb3d bounds(ObstacleId id) const;
-    [[nodiscard]] static Aabb3d bounds(const ObstacleDesc& d);
+    [[nodiscard]] double signedDistance(ObstacleId id, const cyskalyr::DVec3& p) const;
+    [[nodiscard]] static double signedDistance(const ObstacleDesc& d, const cyskalyr::DVec3& p);
+    [[nodiscard]] cyskalyr::DAabb bounds(ObstacleId id) const;
+    [[nodiscard]] static cyskalyr::DAabb bounds(const ObstacleDesc& d);
 
     /// Obstacles whose bounds overlap `region`, sorted by id (deterministic).
-    void query(const Aabb3d& region, std::vector<ObstacleId>& out) const;
+    void query(const cyskalyr::DAabb& region, std::vector<ObstacleId>& out) const;
     /// Lowest obstacle id overlapping a box (inflated by `inflate`) at its SDF, kNoObstacle if none.
-    [[nodiscard]] ObstacleId firstOverlapping(const Aabb3d& box, double inflate, bool onlyBlocking = false) const;
+    [[nodiscard]] ObstacleId firstOverlapping(const cyskalyr::DAabb& box, double inflate, bool onlyBlocking = false) const;
     /// Segment vs obstacles (sphere-swept by `radius`); returns first blocking id per `blocking(id)`.
     template <typename BlockingFn>
-    ObstacleId segmentHit(const WorldPos& a, const WorldPos& b, double radius, BlockingFn&& blocking) const;
+    ObstacleId segmentHit(const cyskalyr::DVec3& a, const cyskalyr::DVec3& b, double radius, BlockingFn&& blocking) const;
 
     /// Geometry revision (add / remove / move). State changes bump stateRevision() only.
-    [[nodiscard]] u64 revision() const noexcept { return revision_; }
-    [[nodiscard]] u64 stateRevision() const noexcept { return stateRevision_; }
+    [[nodiscard]] cysokl::u64 revision() const noexcept { return revision_; }
+    [[nodiscard]] cysokl::u64 stateRevision() const noexcept { return stateRevision_; }
     /// Regions touched by geometry changes after `sinceRevision` (old and new bounds).
-    void dirtyRegionsSince(u64 sinceRevision, std::vector<Aabb3d>& out) const;
+    void dirtyRegionsSince(cysokl::u64 sinceRevision, std::vector<cyskalyr::DAabb>& out) const;
     /// Drops dirty history older than `revision` (call once every consumer caught up).
-    void trimDirtyHistory(u64 revision);
+    void trimDirtyHistory(cysokl::u64 revision);
 
     [[nodiscard]] std::size_t size() const noexcept { return count_; }
     /// All live ids, ascending.
@@ -78,37 +76,37 @@ public:
 private:
     struct Slot {
         ObstacleDesc desc;
-        Aabb3d bounds;
+        cyskalyr::DAabb bounds;
         bool alive = false;
     };
     struct Dirty {
-        u64 revision;
-        Aabb3d region;
+        cysokl::u64 revision;
+        cyskalyr::DAabb region;
     };
     std::vector<Slot> slots_; ///< index = id - 1
     std::vector<Dirty> dirty_;
     std::size_t count_ = 0;
-    u64 revision_ = 0;
-    u64 stateRevision_ = 0;
+    cysokl::u64 revision_ = 0;
+    cysokl::u64 stateRevision_ = 0;
 };
 
 template <typename BlockingFn>
-ObstacleId DynamicObstacleSet::segmentHit(const WorldPos& a, const WorldPos& b, double radius,
+ObstacleId DynamicObstacleSet::segmentHit(const cyskalyr::DVec3& a, const cyskalyr::DVec3& b, double radius,
                                           BlockingFn&& blocking) const {
-    Aabb3d seg;
+    cyskalyr::DAabb seg;
     seg.expand(a);
     seg.expand(b);
-    seg = seg.inflated(radius);
+    seg = cyskalyr::inflated(seg, radius);
     const double len = distance(a, b);
     for (std::size_t i = 0; i < slots_.size(); ++i) {
         const Slot& s = slots_[i];
-        if (!s.alive || !s.bounds.overlaps(seg)) continue;
+        if (!s.alive || !cyskalyr::overlaps(s.bounds, seg)) continue;
         const ObstacleId id = static_cast<ObstacleId>(i + 1);
         if (!blocking(id)) continue;
         // Sphere tracing along the segment.
         double t = 0.0;
         for (int it = 0; it < 64 && t <= len; ++it) {
-            const WorldPos p = len > 0.0 ? lerp(a, b, t / len) : a;
+            const cyskalyr::DVec3 p = len > 0.0 ? lerp(a, b, t / len) : a;
             const double d = signedDistance(s.desc, p) - radius;
             if (d <= 1e-4) return id;
             t += d > 0.05 ? d : 0.05;

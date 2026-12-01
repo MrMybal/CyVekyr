@@ -11,6 +11,10 @@
 
 #include "cyprisme/cook/Cooker.h"
 
+using cysokl::u32;
+using cyskalyr::DVec3;
+using cyskalyr::DAabb;
+
 using namespace cyvekyr;
 
 namespace {
@@ -62,7 +66,7 @@ TEST_CASE("CyprismeBridge.NavigateCookedAssetAtLwcDistance") {
     auto cooked = cyprisme::cookMesh(raw, cs);
     REQUIRE(cooked.isOk());
 
-    const double3 offset{1.0e7, 250.0, -3.0e6}; // 10 000 km away
+    const DVec3 offset{1.0e7, 250.0, -3.0e6}; // 10 000 km away
     bridge::CyprismeGeometryProvider provider;
     const Status st = provider.addInstance(cooked.value().asset, cyprisme::Mat4d::translation({offset.x, offset.y, offset.z}));
     REQUIRE(st.ok());
@@ -70,14 +74,14 @@ TEST_CASE("CyprismeBridge.NavigateCookedAssetAtLwcDistance") {
     CHECK(provider.stats().trianglesKept > 0);
     CHECK(provider.stats().trianglesKept == provider.stats().trianglesIn);
     // The render-only decal never reaches navigation (filtered by Cyprisme / the bridge).
-    const WorldPos decal{offset.x + 34.0, offset.y + 0.05, offset.z + 58.0};
-    CHECK(!provider.hasGeometry(Aabb3d::fromCenterHalf(decal, {1.0, 0.02, 1.0})));
+    const DVec3 decal{offset.x + 34.0, offset.y + 0.05, offset.z + 58.0};
+    CHECK(!provider.hasGeometry(DAabb::fromCenterExtents(decal, {1.0, 0.02, 1.0})));
     UniformGravity g;
     GroundNavConfig cfg;
-    cfg.origin = WorldPos{offset.x, offset.y, offset.z};
+    cfg.origin = DVec3{offset.x, offset.y, offset.z};
     GroundNavMesh nav(provider, g, cfg);
-    CHECK(nav.buildTilesInRegion(Aabb3d::fromMinMax(cfg.origin + double3{0, -1, 0}, cfg.origin + double3{63.9, 3, 63.9})) >= 4);
-    const WorldPos s = cfg.origin + double3{10, 0, 10}, e = cfg.origin + double3{54, 0, 10};
+    CHECK(nav.buildTilesInRegion(DAabb(cfg.origin + DVec3{0, -1, 0}, cfg.origin + DVec3{63.9, 3, 63.9})) >= 4);
+    const DVec3 s = cfg.origin + DVec3{10, 0, 10}, e = cfg.origin + DVec3{54, 0, 10};
     const FinePathResult r = findFinePath(nav, s, e);
     REQUIRE(r.found);
     CHECK(r.length > 80.0); // around the wall's end at z = 48
@@ -89,9 +93,9 @@ TEST_CASE("CyprismeBridge.NavigateCookedAssetAtLwcDistance") {
     SvoConfig sv;
     sv.origin = cfg.origin;
     VolumetricSvo svo(provider, sv);
-    CHECK(svo.buildTileNow(svo.tileAt(cfg.origin + double3{30, 2, 20})));
-    CHECK(svo.isBlocked(cfg.origin + double3{32, 1.5, 20}));
-    CHECK(!svo.isBlocked(cfg.origin + double3{20, 20, 20}));
+    CHECK(svo.buildTileNow(svo.tileAt(cfg.origin + DVec3{30, 2, 20})));
+    CHECK(svo.isBlocked(cfg.origin + DVec3{32, 1.5, 20}));
+    CHECK(!svo.isBlocked(cfg.origin + DVec3{20, 20, 20}));
     std::printf("  cyprisme asset at 10^4 km: %llu/%llu triangles kept, path %.1f m (%zu waypoints)\n",
                 static_cast<unsigned long long>(provider.stats().trianglesKept),
                 static_cast<unsigned long long>(provider.stats().trianglesIn), r.length, r.waypoints.size());

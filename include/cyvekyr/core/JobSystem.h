@@ -31,22 +31,22 @@ private:
     R (*call_)(void*, Args...) = nullptr;
 };
 
-using ParallelForFn = FunctionRef<void(u32 begin, u32 end, u32 workerIndex)>;
+using ParallelForFn = FunctionRef<void(cysokl::u32 begin, cysokl::u32 end, cysokl::u32 workerIndex)>;
 
 class IJobSystem {
 public:
     virtual ~IJobSystem() = default;
     /// Number of workers including the calling thread (worker index 0).
-    [[nodiscard]] virtual u32 workerCount() const noexcept = 0;
+    [[nodiscard]] virtual cysokl::u32 workerCount() const noexcept = 0;
     /// Runs fn over [0, count) in chunks of `grain`; blocks until all chunks completed.
-    virtual void parallelFor(u32 count, u32 grain, ParallelForFn fn) = 0;
+    virtual void parallelFor(cysokl::u32 count, cysokl::u32 grain, ParallelForFn fn) = 0;
 };
 
 /// Runs everything on the calling thread.
 class SerialJobSystem final : public IJobSystem {
 public:
-    [[nodiscard]] u32 workerCount() const noexcept override { return 1; }
-    void parallelFor(u32 count, u32 grain, ParallelForFn fn) override;
+    [[nodiscard]] cysokl::u32 workerCount() const noexcept override { return 1; }
+    void parallelFor(cysokl::u32 count, cysokl::u32 grain, ParallelForFn fn) override;
 };
 
 /// Persistent thread pool. Each parallelFor splits the range into one contiguous slice per worker;
@@ -54,13 +54,13 @@ public:
 class WorkStealingJobSystem final : public IJobSystem {
 public:
     /// threadCount = total workers including the caller (0 => hardware concurrency).
-    explicit WorkStealingJobSystem(u32 threadCount = 0);
+    explicit WorkStealingJobSystem(cysokl::u32 threadCount = 0);
     ~WorkStealingJobSystem() override;
     WorkStealingJobSystem(const WorkStealingJobSystem&) = delete;
     WorkStealingJobSystem& operator=(const WorkStealingJobSystem&) = delete;
 
-    [[nodiscard]] u32 workerCount() const noexcept override;
-    void parallelFor(u32 count, u32 grain, ParallelForFn fn) override;
+    [[nodiscard]] cysokl::u32 workerCount() const noexcept override;
+    void parallelFor(cysokl::u32 count, cysokl::u32 grain, ParallelForFn fn) override;
 
 private:
     struct Impl;

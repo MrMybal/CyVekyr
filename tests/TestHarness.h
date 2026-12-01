@@ -6,8 +6,8 @@
 #pragma warning(disable : 4127) // constant conditions in CHECK() are intentional
 #endif
 
+#include <cyskalyr/core/Math.h>
 #include <chrono>
-#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
@@ -94,7 +94,7 @@ inline double nowMs() {
         }                                                                                                         \
     } while (0)
 
-#define CHECK_NEAR(a, b, eps) CHECK_MSG(std::abs(static_cast<double>(a) - static_cast<double>(b)) <= (eps), "%g vs %g", static_cast<double>(a), static_cast<double>(b))
+#define CHECK_NEAR(a, b, eps) CHECK_MSG(cyskalyr::abs(static_cast<double>(a) - static_cast<double>(b)) <= (eps), "%g vs %g", static_cast<double>(a), static_cast<double>(b))
 
 // Time limits (latency, frame budgets, cut times) hold for optimised builds only: Debug and
 // AddressSanitizer runs check results, not speed (the probe takes 60-80 us there, 20-25 us in Release).

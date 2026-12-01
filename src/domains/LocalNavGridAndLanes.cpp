@@ -2,9 +2,13 @@
 #include "cyvekyr/domains/LocalNavGrid.h"
 #include "cyvekyr/domains/ZoneGraph.h"
 
+#include <cyskalyr/core/Math.h>
 #include <algorithm>
-#include <cmath>
 #include <queue>
+
+using cysokl::u32;
+using cyskalyr::DQuat;
+using cyskalyr::DVec3;
 
 namespace cyvekyr {
 
@@ -12,11 +16,8 @@ namespace cyvekyr {
 // FrameTransform / LocalNavGrid
 // ---------------------------------------------------------------------------------------------
 void FrameTransform::integrate(double dt) {
-    position += linearVelocity * dt;
-    const double w = length(angularVelocity);
-    if (w > 1e-15) {
-        rotation = (Quatd::fromAxisAngle(angularVelocity / w, w * dt) * rotation).normalized();
-    }
+    pose.translation += linearVelocity * dt;
+    pose.rotation = cyskalyr::integrateRotation(pose.rotation, angularVelocity, dt);
 }
 
 INavDomain* LocalNavGrid::domain(LocomotionDomain d) noexcept {
@@ -41,7 +42,7 @@ u32 LocalNavGridSystem::create(const LocalNavGridDesc& desc) {
     g->id_ = static_cast<u32>(grids_.size() + 1);
     g->parent_ = desc.parent;
     g->frame_ = desc.frame;
-    g->frame_.rotation = desc.frame.rotation.normalized();
+    g->frame_.pose.rotation = cyskalyr::normalizeOr(desc.frame.pose.rotation, cyskalyr::DQuat::identity(), 0.0);
     g->bounds_ = desc.localBounds;
     g->gravity_ = std::make_unique<UniformGravity>(desc.localUp);
     if (desc.localGeometry) {
@@ -65,10 +66,10 @@ bool LocalNavGridSystem::destroy(u32 id) {
     const u32 parent = grids_[id - 1]->parent_;
     for (auto& g : grids_) {
         if (!g || g->parent_ != id) continue;
-        const WorldPos worldPos = localToWorld(g->id_, {0, 0, 0});
-        const Quatd worldRot = worldRotation(g->id_);
-        g->frame_.position = parent == kWorldGrid ? worldPos : worldToLocal(parent, worldPos);
-        g->frame_.rotation = parent == kWorldGrid ? worldRot : (worldRotation(parent).conjugate() * worldRot).normalized();
+        const DVec3 worldPos = localToWorld(g->id_, {0, 0, 0});
+        const DQuat worldRot = worldRotation(g->id_);
+        g->frame_.pose.translation = parent == kWorldGrid ? worldPos : worldToLocal(parent, worldPos);
+        g->frame_.pose.rotation = parent == kWorldGrid ? worldRot : cyskalyr::normalizeOr((cyskalyr::conjugate(worldRotation(parent)) * worldRot), cyskalyr::DQuat::identity(), 0.0);
         g->parent_ = parent;
     }
     grids_[id - 1].reset();
@@ -82,49 +83,49 @@ const LocalNavGrid* LocalNavGridSystem::grid(u32 id) const {
     return (id == 0 || id > grids_.size()) ? nullptr : grids_[id - 1].get();
 }
 
-WorldPos LocalNavGridSystem::localToWorld(u32 id, const WorldPos& local) const {
-    WorldPos p = local;
+DVec3 LocalNavGridSystem::localToWorld(u32 id, const DVec3& local) const {
+    DVec3 p = local;
     for (const LocalNavGrid* g = grid(id); g; g = grid(g->parent_)) p = g->frame_.toParent(p);
     return p;
 }
 
-WorldPos LocalNavGridSystem::worldToLocal(u32 id, const WorldPos& world) const {
+DVec3 LocalNavGridSystem::worldToLocal(u32 id, const DVec3& world) const {
     u32 chain[64];
     u32 n = 0;
     for (const LocalNavGrid* g = grid(id); g && n < 64; g = grid(g->parent_)) chain[n++] = g->id_;
-    WorldPos p = world;
+    DVec3 p = world;
     for (u32 i = n; i > 0; --i) p = grid(chain[i - 1])->frame_.toLocal(p);
     return p;
 }
 
-double3 LocalNavGridSystem::directionToWorld(u32 id, const double3& d) const {
-    double3 v = d;
+DVec3 LocalNavGridSystem::directionToWorld(u32 id, const DVec3& d) const {
+    DVec3 v = d;
     for (const LocalNavGrid* g = grid(id); g; g = grid(g->parent_)) v = g->frame_.dirToParent(v);
     return v;
 }
 
-double3 LocalNavGridSystem::directionToLocal(u32 id, const double3& d) const {
-    return worldRotation(id).conjugate().rotate(d);
+DVec3 LocalNavGridSystem::directionToLocal(u32 id, const DVec3& d) const {
+    return cyskalyr::rotate(cyskalyr::conjugate(worldRotation(id)), d);
 }
 
-Quatd LocalNavGridSystem::worldRotation(u32 id) const {
-    Quatd q{};
-    for (const LocalNavGrid* g = grid(id); g; g = grid(g->parent_)) q = g->frame_.rotation * q;
-    return q.normalized();
+DQuat LocalNavGridSystem::worldRotation(u32 id) const {
+    DQuat q{};
+    for (const LocalNavGrid* g = grid(id); g; g = grid(g->parent_)) q = g->frame_.pose.rotation * q;
+    return cyskalyr::normalizeOr(q, cyskalyr::DQuat::identity(), 0.0);
 }
 
-WorldPos LocalNavGridSystem::transfer(u32 from, u32 to, const WorldPos& p) const {
-    const WorldPos w = from == kWorldGrid ? p : localToWorld(from, p);
+DVec3 LocalNavGridSystem::transfer(u32 from, u32 to, const DVec3& p) const {
+    const DVec3 w = from == kWorldGrid ? p : localToWorld(from, p);
     return to == kWorldGrid ? w : worldToLocal(to, w);
 }
 
-double3 LocalNavGridSystem::pointVelocityWorld(u32 id, const WorldPos& local) const {
-    WorldPos p = local;
-    double3 v{};
+DVec3 LocalNavGridSystem::pointVelocityWorld(u32 id, const DVec3& local) const {
+    DVec3 p = local;
+    DVec3 v{};
     for (const LocalNavGrid* g = grid(id); g; g = grid(g->parent_)) {
         const FrameTransform& f = g->frame_;
-        const WorldPos pp = f.toParent(p);
-        v = f.dirToParent(v) + f.linearVelocity + cross(f.angularVelocity, pp - f.position);
+        const DVec3 pp = f.toParent(p);
+        v = f.dirToParent(v) + f.linearVelocity + cross(f.angularVelocity, pp - f.pose.translation);
         p = pp;
     }
     return v;
@@ -136,11 +137,11 @@ u32 LocalNavGridSystem::depth(u32 id) const {
     return d;
 }
 
-u32 LocalNavGridSystem::innermostGridAt(const WorldPos& world) const {
+u32 LocalNavGridSystem::innermostGridAt(const DVec3& world) const {
     u32 best = kWorldGrid, bestDepth = 0;
     for (const auto& g : grids_) {
         if (!g) continue;
-        if (!g->bounds_.contains(worldToLocal(g->id_, world))) continue;
+        if (!cyskalyr::contains(g->bounds_, worldToLocal(g->id_, world))) continue;
         const u32 d = depth(g->id_);
         if (d > bestDepth) {
             bestDepth = d;
@@ -246,7 +247,7 @@ const std::vector<LaneId>& ZoneGraph::successors(LaneId id) const {
     return l ? l->next : empty;
 }
 
-WorldPos ZoneGraph::positionAt(LaneId id, double s) const {
+DVec3 ZoneGraph::positionAt(LaneId id, double s) const {
     const Lane* l = get(id);
     if (!l || l->desc.points.empty()) return {};
     if (l->desc.points.size() == 1) return l->desc.points[0];
@@ -259,31 +260,31 @@ WorldPos ZoneGraph::positionAt(LaneId id, double s) const {
     return lerp(l->desc.points[i0], l->desc.points[i], t);
 }
 
-double3 ZoneGraph::tangentAt(LaneId id, double s) const {
+DVec3 ZoneGraph::tangentAt(LaneId id, double s) const {
     const double len = laneLength(id);
     const double e = std::min(0.5, len * 0.5);
-    return normalizeOr(positionAt(id, std::min(len, s + e)) - positionAt(id, std::max(0.0, s - e)), double3{0, 0, 1});
+    return normalizeOr(positionAt(id, std::min(len, s + e)) - positionAt(id, std::max(0.0, s - e)), DVec3{0, 0, 1}, 1e-300);
 }
 
-LaneLocation ZoneGraph::nearest(const WorldPos& p, u32 requiredTags) const {
+LaneLocation ZoneGraph::nearest(const DVec3& p, u32 requiredTags) const {
     LaneLocation best;
     double bestD = 1e300;
     for (LaneId id = 1; id <= lanes_.size(); ++id) {
         const Lane& l = lanes_[id - 1];
         if (requiredTags && (l.desc.tags & requiredTags) != requiredTags) continue;
         for (std::size_t i = 1; i < l.desc.points.size(); ++i) {
-            const WorldPos& a = l.desc.points[i - 1];
-            const WorldPos& b = l.desc.points[i];
-            const double3 ab = b - a;
-            const double len2 = lengthSq(ab);
+            const DVec3& a = l.desc.points[i - 1];
+            const DVec3& b = l.desc.points[i];
+            const DVec3 ab = b - a;
+            const double len2 = lengthSquared(ab);
             const double t = len2 > 0.0 ? std::clamp(dot(p - a, ab) / len2, 0.0, 1.0) : 0.0;
-            const WorldPos q = a + ab * t;
+            const DVec3 q = a + ab * t;
             const double d = distance(p, q);
             if (d < bestD) {
                 bestD = d;
                 best.lane = id;
-                best.distance = l.cumulative[i - 1] + std::sqrt(len2) * t;
-                const double3 side = cross(double3{0, 1, 0}, normalizeOr(ab, double3{0, 0, 1}));
+                best.distance = l.cumulative[i - 1] + cyskalyr::sqrt(len2) * t;
+                const DVec3 side = cross(DVec3{0, 1, 0}, normalizeOr(ab, DVec3{0, 0, 1}, 1e-300));
                 best.lateral = dot(p - q, side);
             }
         }
@@ -300,7 +301,7 @@ bool ZoneGraph::findRoute(const LaneLocation& from, const LaneLocation& to, std:
         length = to.distance - from.distance;
         return true;
     }
-    const WorldPos goal = positionAt(to.lane, to.distance);
+    const DVec3 goal = positionAt(to.lane, to.distance);
     std::vector<double> g(lanes_.size() + 1, 1e300);
     std::vector<LaneId> parent(lanes_.size() + 1, kInvalidLane);
     using E = std::pair<double, LaneId>;
@@ -354,7 +355,7 @@ bool ZoneGraph::advance(const std::vector<LaneId>& route, LaneCursor& c, double 
     return false;
 }
 
-WorldPos ZoneGraph::cursorPosition(const std::vector<LaneId>& route, const LaneCursor& c) const {
+DVec3 ZoneGraph::cursorPosition(const std::vector<LaneId>& route, const LaneCursor& c) const {
     if (route.empty()) return {};
     const std::size_t i = std::min(c.routeIndex, route.size() - 1);
     return positionAt(route[i], c.s);

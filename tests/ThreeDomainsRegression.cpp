@@ -8,12 +8,21 @@
 #include "cyvekyr/domains/GroundNavMesh.h"
 #include "cyvekyr/domains/SurfaceNavGraph.h"
 #include "cyvekyr/domains/VolumetricSvo.h"
-#include "cyvekyr/geometry/GeometryMath.h"
+#include <cyskalyr/core/Math.h>
+#include <cyskalyr/core/Angle.h>
+#include <cyskalyr/geom/Ray.h>
 #include "cyvekyr/geometry/GravityField.h"
 #include "cyvekyr/geometry/NavGeometryProvider.h"
 #include "cyvekyr/pathfinding/FineSearch.h"
 
-#include <random>
+#include <cysokl/types/Random.h>
+#include <cyskalyr/random/Distributions.h>
+
+using cysokl::u8;
+using cysokl::u32;
+using cysokl::i32;
+using cyskalyr::DVec3;
+using cyskalyr::DAabb;
 
 using namespace cyvekyr;
 
@@ -40,16 +49,16 @@ TEST_CASE("Ground.FlatRoomDoorFunnel") {
     geo.build();
     UniformGravity g;
     GroundNavMesh nav(geo, g);
-    const u32 built = nav.buildTilesInRegion(Aabb3d::fromMinMax({0, -1, 0}, {64, 3, 64}));
+    const u32 built = nav.buildTilesInRegion(DAabb({0, -1, 0}, {64, 3, 64}));
     CHECK(built >= 4);
-    const WorldPos s{10, 0, 10}, e{54, 0, 10};
+    const DVec3 s{10, 0, 10}, e{54, 0, 10};
     const FinePathResult r = findFinePath(nav, s, e);
     REQUIRE(r.found);
     CHECK(r.length > 44.0 + 10.0);
     bool throughDoor = false;
     for (std::size_t i = 1; i < r.waypoints.size(); ++i) {
-        const WorldPos& a = r.waypoints[i - 1].position;
-        const WorldPos& b = r.waypoints[i].position;
+        const DVec3& a = r.waypoints[i - 1].position;
+        const DVec3& b = r.waypoints[i].position;
         if ((a.x - 32) * (b.x - 32) <= 0.0) {
             const double t = (32 - a.x) / (b.x - a.x + 1e-12);
             const double z = a.z + (b.z - a.z) * t;
@@ -59,13 +68,13 @@ TEST_CASE("Ground.FlatRoomDoorFunnel") {
     CHECK(throughDoor);
     for (const auto& w : r.waypoints) CHECK_NEAR(w.position.y, 0.0, 0.05);
     // Funnel + shortcuts keep the path tight: optimum hugs the eroded door corners.
-    const WorldPos c0{31.0, 0, 28.5}, c1{33.0, 0, 28.5};
+    const DVec3 c0{31.0, 0, 28.5}, c1{33.0, 0, 28.5};
     const double ideal = distance(s, c0) + distance(c0, c1) + distance(c1, e);
     CHECK_MSG(r.length < ideal + 1.0, "len %.2f ideal %.2f", r.length, ideal);
     CHECK(r.waypoints.size() <= 6);
     // Navmesh raycasts.
     CHECK(nav.raycast(s, e, nullptr, 100000).blocked);
-    CHECK(!nav.raycast(s, WorldPos{20, 0, 40}, nullptr, 100000).blocked);
+    CHECK(!nav.raycast(s, DVec3{20, 0, 40}, nullptr, 100000).blocked);
     std::printf("  door path %.2f m, %zu waypoints, %u polys expanded\n", r.length, r.waypoints.size(), r.expanded);
 }
 
@@ -75,14 +84,14 @@ TEST_CASE("Ground.SlopesStairsLedgesOffMesh") {
     for (int variant = 0; variant < 2; ++variant) {
         TriangleMeshProvider geo;
         const double angle = variant == 0 ? 30.0 : 60.0;
-        const double rise = 4.0, run = rise / std::tan(degToRad(angle));
+        const double rise = 4.0, run = rise / cyskalyr::tan(cyskalyr::radians(angle));
         addFloor(geo, 0, 0, 20, 10, 0.0, 4);
         geo.addQuad({20, 0, 0}, {20, 0, 10}, {20 + run, rise, 10}, {20 + run, rise, 0}, 8, 4);
         addFloor(geo, 20 + run, 0, 40 + run, 10, rise, 4);
         geo.build();
         GroundNavMesh nav(geo, g);
-        nav.buildTilesInRegion(Aabb3d::fromMinMax({0, -1, 0}, {40 + run, 6, 10}));
-        const WorldPos s{5, 0, 5}, e{30 + run, rise, 5};
+        nav.buildTilesInRegion(DAabb({0, -1, 0}, {40 + run, 6, 10}));
+        const DVec3 s{5, 0, 5}, e{30 + run, rise, 5};
         FinePathResult r = findFinePath(nav, s, e);
         if (variant == 0) {
             CHECK(r.found);
@@ -111,14 +120,14 @@ TEST_CASE("Ground.SlopesStairsLedgesOffMesh") {
         addFloor(geo, 15, 0, 25, 6, y, 4);
         geo.build();
         GroundNavMesh nav(geo, g);
-        nav.buildTilesInRegion(Aabb3d::fromMinMax({0, -1, 0}, {25, 5, 6}));
+        nav.buildTilesInRegion(DAabb({0, -1, 0}, {25, 5, 6}));
         const FinePathResult r = findFinePath(nav, {3, 0, 3}, {22, y, 3});
         CHECK(r.found == (variant == 0));
     }
 }
 
 TEST_CASE("Ground.PlanetaryRadialGravity") {
-    const WorldPos center{5000, -3000, 2000};
+    const DVec3 center{5000, -3000, 2000};
     const double R = 120.0;
     TriangleMeshProvider geo;
     geo.addIcosphere(center, R, 5);
@@ -129,8 +138,8 @@ TEST_CASE("Ground.PlanetaryRadialGravity") {
     CHECK(nav.isPlanetary());
     // Build the +X (0) and +Z (4) cube faces.
     std::vector<TileKey> faceTiles;
-    const TileKey kx = nav.tileAt(center + double3{R, 0, 0});
-    const TileKey kz = nav.tileAt(center + double3{0, 0, R});
+    const TileKey kx = nav.tileAt(center + DVec3{R, 0, 0});
+    const TileKey kz = nav.tileAt(center + DVec3{0, 0, R});
     CHECK(kx.face != kz.face);
     u32 built = 0;
     for (u8 face : {kx.face, kz.face}) {
@@ -145,16 +154,16 @@ TEST_CASE("Ground.PlanetaryRadialGravity") {
         }
     }
     CHECK(built >= 50);
-    const WorldPos s = center + double3{R, 0, 0}, e = center + double3{0, 0, R};
+    const DVec3 s = center + DVec3{R, 0, 0}, e = center + DVec3{0, 0, R};
     const FinePathResult r = findFinePath(nav, s, e, nullptr, 3.0);
     REQUIRE(r.found);
-    const double arc = kPi * 0.5 * R;
+    const double arc = cyskalyr::Constants<double>::pi * 0.5 * R;
     CHECK_MSG(r.length > arc - 2.0 && r.length < arc * 1.08, "len %.2f arc %.2f", r.length, arc);
     for (const auto& w : r.waypoints) {
         const double alt = distance(w.position, center);
         CHECK_MSG(alt > R - 2.0 && alt < R + 0.5, "alt %.3f", alt);
         CHECK(dot(w.normal, normalize(w.position - center)) > 0.999);
-        CHECK(std::abs(dot(w.tangentForward, w.normal)) < 1e-6);
+        CHECK(cyskalyr::abs(dot(w.tangentForward, w.normal)) < 1e-6);
     }
     std::printf("  planet arc %.1f m -> path %.1f m, %zu waypoints, %u tiles\n", arc, r.length, r.waypoints.size(), built);
 }
@@ -169,8 +178,8 @@ TEST_CASE("Surface.FloorWallCeilingAndHull") {
     cfg.maxDihedralDeg = 100.0;
     cfg.agentHeight = 0.3;
     SurfaceNavGraph nav(geo, cfg);
-    nav.buildTilesInRegion(Aabb3d::fromMinMax({-7, -1, -7}, {7, 11, 7}));
-    nav.buildTilesInRegion(Aabb3d::fromMinMax({94, -6, -6}, {106, 6, 6}));
+    nav.buildTilesInRegion(DAabb({-7, -1, -7}, {7, 11, 7}));
+    nav.buildTilesInRegion(DAabb({94, -6, -6}, {106, 6, 6}));
     // Floor (normal +Y) -> wall -> ceiling (normal -Y, 180 deg).
     const FinePathResult r = findFinePath(nav, {0, 0, 0.5}, {0.5, 10, 0}, nullptr, 1.0);
     REQUIRE(r.found);
@@ -178,8 +187,8 @@ TEST_CASE("Surface.FloorWallCeilingAndHull") {
     CHECK(r.waypoints.back().normal.y < -0.99);
     bool onWall = false;
     for (const auto& w : r.waypoints) {
-        onWall = onWall || std::abs(w.normal.y) < 0.2;
-        CHECK(std::abs(dot(w.tangentForward, w.normal)) < 1e-6);
+        onWall = onWall || cyskalyr::abs(w.normal.y) < 0.2;
+        CHECK(cyskalyr::abs(dot(w.tangentForward, w.normal)) < 1e-6);
     }
     CHECK(onWall);
     CHECK_MSG(r.length > 20.0 && r.length < 27.0, "len %.2f", r.length);
@@ -192,7 +201,7 @@ TEST_CASE("Surface.FloorWallCeilingAndHull") {
     SurfaceNavConfig strict = cfg;
     strict.maxDihedralDeg = 60.0;
     SurfaceNavGraph nav2(geo, strict);
-    nav2.buildTilesInRegion(Aabb3d::fromMinMax({-7, -1, -7}, {7, 11, 7}));
+    nav2.buildTilesInRegion(DAabb({-7, -1, -7}, {7, 11, 7}));
     CHECK(!findFinePath(nav2, {0, 0, 0.5}, {0.5, 10, 0}, nullptr, 1.0).found);
     CHECK(findFinePath(nav2, {-3, 0, -3}, {3, 0, 3}, nullptr, 1.0).found); // floor-only still fine
     std::printf("  floor->ceiling %.2f m (%zu wp), hull %.2f m\n", r.length, r.waypoints.size(), h.length);
@@ -201,12 +210,13 @@ TEST_CASE("Surface.FloorWallCeilingAndHull") {
 TEST_CASE("Volumetric.AsteroidFieldLazyTheta") {
     TriangleMeshProvider geo;
     struct Rock {
-        WorldPos c;
+        DVec3 c;
         double r;
     };
     std::vector<Rock> rocks;
-    std::mt19937 rng(2026);
-    std::uniform_real_distribution<double> U(20.0, 236.0), RR(5.0, 14.0);
+    cysokl::Pcg32 rng(2026);
+    const auto U = [](cysokl::Pcg32& g) { return cyskalyr::uniform(g, 20.0, 236.0); };
+    const auto RR = [](cysokl::Pcg32& g) { return cyskalyr::uniform(g, 5.0, 14.0); };
     while (rocks.size() < 28) {
         const Rock rk{{U(rng), U(rng), U(rng)}, RR(rng)};
         if (rk.c.x > 170 && rk.c.y > 170 && rk.c.z < 86) continue; // keep one tile empty
@@ -216,7 +226,7 @@ TEST_CASE("Volumetric.AsteroidFieldLazyTheta") {
     // A rock right on the diagonal forces a detour.
     rocks.push_back({{128, 128, 128}, 16.0});
     geo.addIcosphere(rocks.back().c, rocks.back().r, 3);
-    geo.setWorldBounds(Aabb3d::fromMinMax({0, 0, 0}, {256, 256, 256}));
+    geo.setWorldBounds(DAabb({0, 0, 0}, {256, 256, 256}));
     geo.build();
     SvoConfig cfg;
     cfg.tileSize = 64.0;
@@ -224,7 +234,7 @@ TEST_CASE("Volumetric.AsteroidFieldLazyTheta") {
     cfg.agentRadius = 1.0;
     VolumetricSvo svo(geo, cfg);
     const double t0 = cyvtest::nowMs();
-    const u32 built = svo.buildTilesInRegion(Aabb3d::fromMinMax({0, 0, 0}, {255.9, 255.9, 255.9}));
+    const u32 built = svo.buildTilesInRegion(DAabb({0, 0, 0}, {255.9, 255.9, 255.9}));
     const double buildMs = cyvtest::nowMs() - t0;
     CHECK(built == 64);
     TileKey empty;
@@ -232,7 +242,7 @@ TEST_CASE("Volumetric.AsteroidFieldLazyTheta") {
     empty.y = 3;
     empty.z = 0;
     CHECK_MSG(svo.nodeCount(empty) == 1, "empty tile nodes %u", svo.nodeCount(empty));
-    const WorldPos s{4, 4, 4}, e{250, 250, 250};
+    const DVec3 s{4, 4, 4}, e{250, 250, 250};
     const FinePathResult r = findFinePath(svo, s, e, nullptr, 2.0);
     REQUIRE(r.found);
     const double straight = distance(s, e);
@@ -242,12 +252,12 @@ TEST_CASE("Volumetric.AsteroidFieldLazyTheta") {
     double minClear = 1e9;
     for (std::size_t i = 1; i < r.waypoints.size(); ++i) {
         for (const Rock& rk : rocks) {
-            minClear = std::min(minClear, geom::pointSegmentDistance(rk.c, r.waypoints[i - 1].position, r.waypoints[i].position) - rk.r);
+            minClear = std::min(minClear, cyskalyr::sqrt(cyskalyr::distanceSquared(cyskalyr::DSegment{r.waypoints[i - 1].position, r.waypoints[i].position}, rk.c)) - rk.r);
         }
     }
     CHECK_MSG(minClear > 0.25, "min clearance %.3f", minClear);
     CHECK(!svo.isBlocked(s));
-    CHECK(svo.isBlocked(WorldPos{128, 128, 128 + 15.5}));
+    CHECK(svo.isBlocked(DVec3{128, 128, 128 + 15.5}));
     std::printf("  SVO: %u tiles in %.1f ms, path %.1f m (straight %.1f), %zu wp, clearance %.2f, %u expanded\n", built,
                 buildMs, r.length, straight, r.waypoints.size(), minClear, r.expanded);
 }

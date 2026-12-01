@@ -10,22 +10,33 @@
 #include "cyvekyr/core/Status.h"
 #include "cyvekyr/core/Types.h"
 #include "cyvekyr/core/Version.h"
-#include "cyvekyr/geometry/GeometryMath.h"
 #include "cyvekyr/geometry/GravityField.h"
 #include "cyvekyr/geometry/NavGeometryProvider.h"
 
 #include "simd/SimdKernels.h"
 
+#include <cyskalyr/core/Math.h>
 #include <cyskalyr/core/Approx.h>
 #include <cyskalyr/core/Version.h>
+#include <cyskalyr/geom/Intersections.h>
+#include <cyskalyr/geom/Triangle.h>
+#include <cyskalyr/lwc/Sectors.h>
 #include <cysokl/platform/Cpu.h>
 #include <cysokl/types/Version.h>
 
 #include <atomic>
 #include <cstring>
 #include <new>
-#include <random>
+#include <cysokl/types/Random.h>
+#include <cyskalyr/random/Distributions.h>
 #include <vector>
+
+using cysokl::u8;
+using cysokl::u32;
+using cyskalyr::DQuat;
+using cyskalyr::DVec3;
+using cyskalyr::DAabb;
+using cyskalyr::Vec3;
 
 // ---------------------------------------------------------------------------------------------
 // Global allocation counter (proves hot paths do not allocate).
@@ -96,25 +107,32 @@ TEST_CASE("SoA.AlignedArray.64B") {
 
 TEST_CASE("LWC.SectorCoord.1e8km") {
     const double km = 1000.0;
-    const WorldPos far{1.0e8 * km + 0.123, -2.5e7 * km + 1234.567, 3.3e7 * km - 0.001};
-    const SectorCoord s = SectorCoord::fromWorld(far);
-    const WorldPos back = s.toWorld();
+    const DVec3 far{1.0e8 * km + 0.123, -2.5e7 * km + 1234.567, 3.3e7 * km - 0.001};
+    // CyVekyr names regions with CySkalyr's sectors: i64 coordinates plus an f32 offset inside.
+    // Sectors of 4096 m while CyVekyr works in metres (phase 2 of the port moves to cm and 2^16 cm).
+    constexpr double kSize = 4096.0;
+    const cyskalyr::SectorCoord s = cyskalyr::sectorOf(far, kSize);
+    const Vec3 local = cyskalyr::localInSector(far, s, kSize);
+    const DVec3 back = cyskalyr::worldFromSector(s, local, kSize);
     CHECK_MSG(distance(far, back) < 1e-3, "roundtrip error %g m", distance(far, back));
-    CHECK(s.local.x >= 0.0f && s.local.x < static_cast<float>(kSectorSize));
-    CHECK(s.local.y >= 0.0f && s.local.y < static_cast<float>(kSectorSize));
+    CHECK(local.x >= 0.0f && local.x < static_cast<float>(kSize));
+    CHECK(local.y >= 0.0f && local.y < static_cast<float>(kSize));
 
-    // Relative offsets between two far points stay exact at the mm level.
-    const WorldPos a{1.0e11 + 10.0, 5.0, -1.0e11};
-    const WorldPos b{1.0e11 + 12.5, 5.75, -1.0e11 + 3.0};
-    const double3 delta = sectorDelta(SectorCoord::fromWorld(a), SectorCoord::fromWorld(b));
+    // Relative offsets between two far points stay exact at the mm level: the integer sector
+    // difference first, then the difference of the two local offsets.
+    const DVec3 a{1.0e11 + 10.0, 5.0, -1.0e11};
+    const DVec3 b{1.0e11 + 12.5, 5.75, -1.0e11 + 3.0};
+    const cyskalyr::SectorCoord sa = cyskalyr::sectorOf(a, kSize), sb = cyskalyr::sectorOf(b, kSize);
+    const DVec3 delta = cyskalyr::sectorOrigin(sb - sa, kSize) +
+                        (DVec3(cyskalyr::localInSector(b, sb, kSize)) - DVec3(cyskalyr::localInSector(a, sa, kSize)));
     CHECK_NEAR(delta.x, 2.5, 1e-3);
     CHECK_NEAR(delta.y, 0.75, 1e-3);
     CHECK_NEAR(delta.z, 3.0, 1e-3);
 
-    // Double precision WorldPos at 1e11 m still resolves sub-millimetre steps.
-    const WorldPos c = a + double3{0.0005, 0.0, 0.0};
+    // Double precision DVec3 at 1e11 m still resolves sub-millimetre steps.
+    const DVec3 c = a + DVec3{0.0005, 0.0, 0.0};
     CHECK(c.x != a.x);
-    CHECK(sizeof(WorldPos) == 24);
+    CHECK(sizeof(DVec3) == 24);
 }
 
 TEST_CASE("Cpu.Dispatch.Resolve") {
@@ -134,8 +152,8 @@ TEST_CASE("Cpu.Dispatch.Resolve") {
 }
 
 TEST_CASE("Cpu.Dispatch.SquaredDistancesParity") {
-    std::mt19937 rng(1234);
-    std::uniform_real_distribution<float> U(-100.0f, 100.0f);
+    cysokl::Pcg32 rng(1234);
+    const auto U = [](cysokl::Pcg32& g) { return cyskalyr::uniform(g, -100.0f, 100.0f); };
     const u32 n = 1037;
     std::vector<float> v[6];
     for (auto& a : v) {
@@ -155,9 +173,9 @@ TEST_CASE("Cpu.Dispatch.SquaredDistancesParity") {
 }
 
 TEST_CASE("Cpu.Dispatch.OrcaKernelParity") {
-    std::mt19937 rng(99);
-    std::uniform_real_distribution<float> U(-6.0f, 6.0f);
-    std::uniform_real_distribution<float> R(0.3f, 1.2f);
+    cysokl::Pcg32 rng(99);
+    const auto U = [](cysokl::Pcg32& g) { return cyskalyr::uniform(g, -6.0f, 6.0f); };
+    const auto R = [](cysokl::Pcg32& g) { return cyskalyr::uniform(g, 0.3f, 1.2f); };
     const u32 n = simd::padCount(203);
     AlignedArray<float> buf[16];
     for (auto& b : buf) {
@@ -197,7 +215,7 @@ TEST_CASE("Cpu.Dispatch.OrcaKernelParity") {
         (void)got[i].resize(n);
     }
     run(simd::scalarKernels(), ref);
-    for (u32 i = 0; i < n; ++i) CHECK(std::isfinite(ref[0][i]) && std::isfinite(ref[7][i]));
+    for (u32 i = 0; i < n; ++i) CHECK(cyskalyr::isFinite(ref[0][i]) && cyskalyr::isFinite(ref[7][i]));
     const SimdLevel levels[] = {SimdLevel::Sse2, SimdLevel::Avx2, SimdLevel::Avx512, SimdLevel::Neon};
     for (SimdLevel l : levels) {
         if (!isSimdLevelSupported(l)) continue;
@@ -261,7 +279,7 @@ TEST_CASE("JobSystem.CoverageDeterminismZeroAlloc") {
             (void)w;
             for (u32 i = b; i < e; ++i) {
                 ++hits[i];
-                values[i] = std::sqrt(static_cast<double>(i)) * 1.5;
+                values[i] = cyskalyr::sqrt(static_cast<double>(i)) * 1.5;
             }
         });
     }
@@ -273,7 +291,7 @@ TEST_CASE("JobSystem.CoverageDeterminismZeroAlloc") {
     SerialJobSystem serial;
     std::vector<double> sv(n, 0.0);
     serial.parallelFor(n, 97, [&](u32 b, u32 e, u32) {
-        for (u32 i = b; i < e; ++i) sv[i] = std::sqrt(static_cast<double>(i)) * 1.5;
+        for (u32 i = b; i < e; ++i) sv[i] = cyskalyr::sqrt(static_cast<double>(i)) * 1.5;
     });
     CHECK(std::memcmp(sv.data(), values.data(), n * sizeof(double)) == 0);
 }
@@ -282,11 +300,11 @@ TEST_CASE("Gravity.UniformAndRadial") {
     UniformGravity ug({0, 2, 0});
     CHECK_NEAR(ug.up({5, 5, 5}).y, 1.0, 1e-12);
     RadialGravity rg({1000, 0, 0}, 200.0, 9.81);
-    const double3 up = rg.up({1000, 0, 300});
+    const DVec3 up = rg.up({1000, 0, 300});
     CHECK_NEAR(up.z, 1.0, 1e-12);
     CHECK_NEAR(rg.magnitude({1000, 0, 200}), 9.81, 1e-9);
     CHECK(rg.magnitude({1000, 0, 400}) < 9.81 * 0.26);
-    const TangentFrame tf = makeTangentFrame(normalize(double3{1, 1, 0}));
+    const TangentFrame tf = makeTangentFrame(normalize(DVec3{1, 1, 0}));
     CHECK_NEAR(dot(tf.up, tf.forward), 0.0, 1e-12);
     CHECK_NEAR(dot(tf.up, tf.right), 0.0, 1e-12);
     CHECK_NEAR(length(tf.right), 1.0, 1e-12);
@@ -295,27 +313,28 @@ TEST_CASE("Gravity.UniformAndRadial") {
 TEST_CASE("Geometry.ProviderBvhMatchesBruteForce") {
     TriangleMeshProvider p;
     p.addQuad({-100, 0, -100}, {100, 0, -100}, {100, 0, 100}, {-100, 0, 100}, 4, 4);
-    p.addBox({10, 2, 10}, {2, 2, 2}, Quatd::fromAxisAngle({0, 1, 0}, 0.3), 2);
+    p.addBox({10, 2, 10}, {2, 2, 2}, DQuat::fromAxisAngle(cyskalyr::normalizeOr(DVec3{0, 1, 0}, cyskalyr::DVec3{0.0, 1.0, 0.0}, 1e-300), 0.3), 2);
     p.addIcosphere({-20, 5, 30}, 4.0, 2);
     p.build();
     CHECK(p.triangleCount() == 32 + 48 + 320);
-    std::mt19937 rng(7);
-    std::uniform_real_distribution<double> U(-60.0, 60.0);
+    cysokl::Pcg32 rng(7);
+    const auto U = [](cysokl::Pcg32& g) { return cyskalyr::uniform(g, -60.0, 60.0); };
     for (int i = 0; i < 200; ++i) {
-        const double3 c{U(rng), U(rng) * 0.1, U(rng)};
-        const Aabb3d box = Aabb3d::fromCenterHalf(c, {3, 3, 3});
+        const DVec3 c{U(rng), U(rng) * 0.1, U(rng)};
+        const DAabb box = DAabb::fromCenterExtents(c, {3, 3, 3});
         std::vector<NavTriangle> got;
         p.collectTriangles(box, got);
         std::size_t brute = 0;
         for (const auto& t : p.triangles()) {
-            if (geom::triangleOverlapsAabb(t.v[0], t.v[1], t.v[2], c, {3, 3, 3})) ++brute;
+            if (cyskalyr::overlaps(cyskalyr::DTriangle{t.v[0], t.v[1], t.v[2]}, DAabb::fromCenterExtents(c, {3, 3, 3}))) ++brute;
         }
         CHECK(got.size() == brute);
         CHECK(p.hasGeometry(box) == (brute > 0));
     }
-    double t = 0;
-    CHECK(geom::segmentTriangle({0, 1, 0}, {0, -1, 0}, {-1, 0, -1}, {1, 0, -1}, {0, 0, 2}, t));
-    CHECK_NEAR(t, 0.5, 1e-12);
+    const cyskalyr::TTriangleHit<double> hit =
+        cyskalyr::intersect(cyskalyr::DSegment{{0, 1, 0}, {0, -1, 0}}, cyskalyr::DTriangle{{-1, 0, -1}, {1, 0, -1}, {0, 0, 2}});
+    CHECK(hit.hit);
+    CHECK_NEAR(hit.distance, 0.5, 1e-12);
 }
 
 CYV_TEST_MAIN()

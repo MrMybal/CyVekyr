@@ -19,22 +19,22 @@ namespace cyvekyr {
 
 struct TileStreamerConfig {
     bool deterministic = false;
-    u32 workerThreads = 1;          ///< Async mode background builders.
-    u32 maxInFlight = 16;           ///< Async: queued + building.
-    u32 maxBuildsPerUpdate = 8;     ///< Deterministic mode.
-    u32 maxCommitsPerUpdate = 16;
+    cysokl::u32 workerThreads = 1;          ///< Async mode background builders.
+    cysokl::u32 maxInFlight = 16;           ///< Async: queued + building.
+    cysokl::u32 maxBuildsPerUpdate = 8;     ///< Deterministic mode.
+    cysokl::u32 maxCommitsPerUpdate = 16;
     double commitBudgetMs = 2.0;    ///< Owning-thread time budget for commits per update.
     double evictAfterSeconds = 8.0; ///< Unrequested tiles older than this are evicted.
-    u32 maxEvictionsPerUpdate = 32;
+    cysokl::u32 maxEvictionsPerUpdate = 32;
 };
 
 struct TileStreamerStats {
-    u64 built = 0;
-    u64 committed = 0;
-    u64 evicted = 0;
-    u32 pending = 0;  ///< Wanted but not built nor in flight.
-    u32 inFlight = 0;
-    u32 wanted = 0;
+    cysokl::u64 built = 0;
+    cysokl::u64 committed = 0;
+    cysokl::u64 evicted = 0;
+    cysokl::u32 pending = 0;  ///< Wanted but not built nor in flight.
+    cysokl::u32 inFlight = 0;
+    cysokl::u32 wanted = 0;
     double lastCommitMs = 0.0;
     double maxBuildMs = 0.0;
 };
@@ -48,11 +48,11 @@ public:
 
     void addDomain(INavDomain* domain);
 
-    u32 addInvoker(const NavInvokerDesc& desc);
-    void updateInvoker(u32 id, const WorldPos& position, const double3& velocity);
-    void setInvokerDesc(u32 id, const NavInvokerDesc& desc);
-    void removeInvoker(u32 id);
-    [[nodiscard]] const NavInvoker* invoker(u32 id) const;
+    cysokl::u32 addInvoker(const NavInvokerDesc& desc);
+    void updateInvoker(cysokl::u32 id, const cyskalyr::DVec3& position, const cyskalyr::DVec3& velocity);
+    void setInvokerDesc(cysokl::u32 id, const NavInvokerDesc& desc);
+    void removeInvoker(cysokl::u32 id);
+    [[nodiscard]] const NavInvoker* invoker(cysokl::u32 id) const;
 
     /// Explicit requests (path refinement windows, flow fields...). Kept alive for ttlSeconds.
     void requestTiles(LocomotionDomain domain, const std::vector<TileKey>& keys, float priority, double ttlSeconds = 2.0);

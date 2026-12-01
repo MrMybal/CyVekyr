@@ -18,6 +18,10 @@
 #include <malloc.h>
 #endif
 
+using cysokl::u8;
+using cysokl::u32;
+using cysokl::u64;
+
 namespace cyvekyr {
 
 bool libraryFloatEnvironmentIsStrict() noexcept { return cyskalyr::floatEnvironmentIsStrict(); }

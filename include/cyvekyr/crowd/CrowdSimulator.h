@@ -31,34 +31,34 @@ class SurfaceNavGraph;
 class VolumetricSvo;
 
 struct CrowdConfig {
-    u32 capacity = 20000;
-    u32 maxNeighbors = 10;      ///< <= kMaxOrcaNeighbors
+    cysokl::u32 capacity = 20000;
+    cysokl::u32 maxNeighbors = 10;      ///< <= kMaxOrcaNeighbors
     float neighborRadius = 4.0f;
     float timeHorizon = 2.0f;
     float arriveRadius = 1.0f;
     SimdLevel simd = SimdLevel::Automatic;
     AgentLodConfig lod{};
-    WorldPos origin{};          ///< LWC origin of the float positions
-    u32 grain = 256;            ///< parallelFor chunk
+    cyskalyr::DVec3 origin{};          ///< LWC origin of the float positions
+    cysokl::u32 grain = 256;            ///< parallelFor chunk
 };
 
 struct CrowdAgentDesc {
-    WorldPos position{};
-    double3 velocity{};
+    cyskalyr::DVec3 position{};
+    cyskalyr::DVec3 velocity{};
     float radius = 0.35f;
     float maxSpeed = 1.4f;
     LocomotionDomain domain = LocomotionDomain::Ground;
     FlowFieldId flowField = kNoFlowField;
-    WorldPos target{};           ///< used when flowField == kNoFlowField
-    double3 up{0.0, 1.0, 0.0};
+    cyskalyr::DVec3 target{};           ///< used when flowField == kNoFlowField
+    cyskalyr::DVec3 up{0.0, 1.0, 0.0};
 };
 
 struct CrowdStats {
-    u32 active = 0;
-    u32 lodCount[4] = {0, 0, 0, 0};
-    u32 reached = 0;
+    cysokl::u32 active = 0;
+    cysokl::u32 lodCount[4] = {0, 0, 0, 0};
+    cysokl::u32 reached = 0;
     double lastUpdateMs = 0.0;
-    u64 frame = 0;
+    cysokl::u64 frame = 0;
 };
 
 class CrowdSimulator {
@@ -79,17 +79,17 @@ public:
 
     AgentId addAgent(const CrowdAgentDesc& desc);
     bool removeAgent(AgentId id);
-    void setAgentTarget(AgentId id, const WorldPos& target);
+    void setAgentTarget(AgentId id, const cyskalyr::DVec3& target);
     void setAgentFlowField(AgentId id, FlowFieldId field);
-    void setViewers(const WorldPos* viewers, u32 count);
+    void setViewers(const cyskalyr::DVec3* viewers, cysokl::u32 count);
 
     void prepare();
     void updateCrowd(float dt);
 
-    [[nodiscard]] u64 stateHash64() const;
+    [[nodiscard]] cysokl::u64 stateHash64() const;
     [[nodiscard]] const AgentStorage& agents() const noexcept;
-    [[nodiscard]] WorldPos agentPosition(AgentId id) const;
-    [[nodiscard]] double3 agentVelocity(AgentId id) const;
+    [[nodiscard]] cyskalyr::DVec3 agentPosition(AgentId id) const;
+    [[nodiscard]] cyskalyr::DVec3 agentVelocity(AgentId id) const;
     [[nodiscard]] AgentLodLevel agentLod(AgentId id) const;
     [[nodiscard]] const CrowdStats& stats() const noexcept;
     [[nodiscard]] const CrowdConfig& config() const noexcept;

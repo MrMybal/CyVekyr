@@ -2,15 +2,25 @@
 #include "cyvekyr/domains/SurfaceNavGraph.h"
 
 #include "cyvekyr/domains/DynamicObstacle.h"
-#include "cyvekyr/geometry/GeometryMath.h"
+
+#include <cyskalyr/core/Math.h>
+#include <cyskalyr/core/Angle.h>
+#include <cyskalyr/geom/Intersections.h>
+#include <cyskalyr/geom/Triangle.h>
 #include "cyvekyr/geometry/GravityField.h"
 #include "domains/Grid3D.h"
 
 #include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <map>
 #include <unordered_map>
+
+using cysokl::u8;
+using cysokl::u32;
+using cysokl::u64;
+using cysokl::i64;
+using cyskalyr::DVec3;
+using cyskalyr::DAabb;
 
 namespace cyvekyr {
 
@@ -49,22 +59,22 @@ struct EKeyHash {
 EKey makeEdge(const VKey& a, const VKey& b) { return (b < a) ? EKey{b, a} : EKey{a, b}; }
 
 struct SFace {
-    WorldPos v[3]{};
+    DVec3 v[3]{};
     VKey k[3]{};
-    double3 n{0, 1, 0};
-    WorldPos c{};
+    DVec3 n{0, 1, 0};
+    DVec3 c{};
     double area = 0.0;
     u32 island = 0;
 };
 
 struct SLink {
     FineNodeRef to{};
-    WorldPos a{}, b{};
+    DVec3 a{}, b{};
     float cost = 0.0f;
 };
 
 struct SIsland {
-    WorldPos pos{};
+    DVec3 pos{};
     ObstacleId obstacle = kNoObstacle;
     std::vector<TileKey> touches;
 };
@@ -77,7 +87,7 @@ struct SurfaceChunk final : TileBuildData {
     std::vector<std::pair<EKey, u32>> openEdges;
     std::vector<SIsland> islands;
     std::vector<ObstacleId> faceObstacle;
-    Aabb3d bounds;
+    DAabb bounds;
 };
 
 struct UF {
@@ -107,21 +117,21 @@ struct SurfaceNavGraph::Impl {
     mutable std::unordered_map<TileKey, bool, TileKeyHash> presence;
     u64 revision = 1;
     u64 obstacleRevisionSeen = 0;
-    Aabb3d world;
+    DAabb world;
     double cosMax = 0.0;
 
     Impl(const INavGeometryProvider& p, const SurfaceNavConfig& c, const DynamicObstacleSet* o)
         : provider(p), cfg(c), obstacles(o) {
         world = provider.worldBounds();
-        cosMax = std::cos(degToRad(std::min(179.9, cfg.maxDihedralDeg)));
+        cosMax = cyskalyr::cos(cyskalyr::radians(std::min(179.9, cfg.maxDihedralDeg)));
         if (obstacles) obstacleRevisionSeen = obstacles->revision();
     }
 
-    [[nodiscard]] VKey quantize(const WorldPos& p) const {
-        return {static_cast<i64>(std::llround(p.x / cfg.weldEpsilon)), static_cast<i64>(std::llround(p.y / cfg.weldEpsilon)),
-                static_cast<i64>(std::llround(p.z / cfg.weldEpsilon))};
+    [[nodiscard]] VKey quantize(const DVec3& p) const {
+        return {cyskalyr::roundToI64(p.x / cfg.weldEpsilon), cyskalyr::roundToI64(p.y / cfg.weldEpsilon),
+                cyskalyr::roundToI64(p.z / cfg.weldEpsilon)};
     }
-    [[nodiscard]] Aabb3d chunkBox(const TileKey& k) const { return grid3d::tileBounds(cfg.origin, cfg.chunkSize, k); }
+    [[nodiscard]] DAabb chunkBox(const TileKey& k) const { return grid3d::tileBounds(cfg.origin, cfg.chunkSize, k); }
     SurfaceChunk* chunk(const TileKey& k) {
         auto it = chunks.find(k);
         return it == chunks.end() ? nullptr : it->second.get();
@@ -137,23 +147,23 @@ struct SurfaceNavGraph::Impl {
         presence.emplace(k, v);
         return v;
     }
-    [[nodiscard]] bool dihedralOk(const double3& a, const double3& b) const { return dot(a, b) >= cosMax - 1e-9; }
+    [[nodiscard]] bool dihedralOk(const DVec3& a, const DVec3& b) const { return dot(a, b) >= cosMax - 1e-9; }
 
     std::unique_ptr<SurfaceChunk> buildStatic(const TileKey& key) const {
         const auto t0 = std::chrono::steady_clock::now();
         auto ch = std::make_unique<SurfaceChunk>();
         ch->key = key.withLevel(0);
-        const Aabb3d box = chunkBox(key);
+        const DAabb box = chunkBox(key);
         std::vector<NavTriangle> tris;
-        provider.collectTriangles(box.inflated(cfg.agentHeight + 0.05), tris);
+        provider.collectTriangles(cyskalyr::inflated(box, cfg.agentHeight + 0.05), tris);
         // Owned faces: centroid in [min, max).
         std::vector<u32> owned;
         for (u32 i = 0; i < tris.size(); ++i) {
             const NavTriangle& t = tris[i];
             if (t.flags & NavTri_NoSurface) continue;
-            const WorldPos c = (t.v[0] + t.v[1] + t.v[2]) / 3.0;
-            if (c.x < box.min.x || c.y < box.min.y || c.z < box.min.z || c.x >= box.max.x || c.y >= box.max.y ||
-                c.z >= box.max.z) {
+            const DVec3 c = (t.v[0] + t.v[1] + t.v[2]) / 3.0;
+            if (c.x < box.lower.x || c.y < box.lower.y || c.z < box.lower.z || c.x >= box.upper.x || c.y >= box.upper.y ||
+                c.z >= box.upper.z) {
                 continue;
             }
             const double area = 0.5 * length(cross(t.v[1] - t.v[0], t.v[2] - t.v[0]));
@@ -168,15 +178,14 @@ struct SurfaceNavGraph::Impl {
                 f.v[k] = t.v[k];
                 f.k[k] = quantize(t.v[k]);
             }
-            f.n = geom::triangleNormal(t.v[0], t.v[1], t.v[2]);
+            f.n = normalizeOr(cyskalyr::DTriangle{t.v[0], t.v[1], t.v[2]}.scaledNormal(), DVec3{0.0, 1.0, 0.0}, 1e-300);
             f.c = (t.v[0] + t.v[1] + t.v[2]) / 3.0;
             f.area = 0.5 * length(cross(t.v[1] - t.v[0], t.v[2] - t.v[0]));
-            const WorldPos a = f.c + f.n * 0.02, b = f.c + f.n * cfg.agentHeight;
+            const DVec3 a = f.c + f.n * 0.02, b = f.c + f.n * cfg.agentHeight;
             bool blocked = false;
             for (u32 j = 0; j < tris.size() && !blocked; ++j) {
                 if (j == idx) continue;
-                double tt = 0.0;
-                blocked = geom::segmentTriangle(a, b, tris[j].v[0], tris[j].v[1], tris[j].v[2], tt);
+                blocked = cyskalyr::intersect(cyskalyr::DSegment{a, b}, cyskalyr::DTriangle{tris[j].v[0], tris[j].v[1], tris[j].v[2]}).hit;
             }
             if (!blocked) ch->faces.push_back(f);
         }
@@ -197,7 +206,7 @@ struct SurfaceNavGraph::Impl {
                     const SFace& A = ch->faces[fl[i]];
                     const SFace& B = ch->faces[fl[j]];
                     if (!dihedralOk(A.n, B.n)) continue;
-                    WorldPos ea{}, eb{};
+                    DVec3 ea{}, eb{};
                     bool foundA = false;
                     for (int k = 0; k < 3; ++k) {
                         if (A.k[k] == ek.a) ea = A.v[k];
@@ -207,7 +216,7 @@ struct SurfaceNavGraph::Impl {
                         }
                     }
                     if (!foundA) continue;
-                    const WorldPos mid = (ea + eb) * 0.5;
+                    const DVec3 mid = (ea + eb) * 0.5;
                     const float cost = static_cast<float>(distance(A.c, mid) + distance(mid, B.c));
                     tmp.emplace_back(fl[i], SLink{FineNodeRef{ch->key, fl[j]}, ea, eb, cost});
                     tmp.emplace_back(fl[j], SLink{FineNodeRef{ch->key, fl[i]}, ea, eb, cost});
@@ -220,11 +229,11 @@ struct SurfaceNavGraph::Impl {
         for (std::size_t i = 1; i < ch->adjStart.size(); ++i) ch->adjStart[i] += ch->adjStart[i - 1];
         for (const auto& e : tmp) ch->adj.push_back(e.second);
         // Bounds.
-        Aabb3d b;
+        DAabb b;
         for (const auto& f : ch->faces) {
             for (const auto& v : f.v) b.expand(v);
         }
-        ch->bounds = b.valid() ? b.inflated(cfg.agentHeight) : box;
+        ch->bounds = !b.isEmpty() ? cyskalyr::inflated(b, cfg.agentHeight) : box;
         ch->faceObstacle.assign(ch->faces.size(), kNoObstacle);
         ch->buildMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         return ch;
@@ -234,13 +243,13 @@ struct SurfaceNavGraph::Impl {
         std::fill(ch.faceObstacle.begin(), ch.faceObstacle.end(), kNoObstacle);
         if (!obstacles) return;
         std::vector<ObstacleId> ids;
-        obstacles->query(ch.bounds.inflated(cfg.agentRadius), ids);
+        obstacles->query(cyskalyr::inflated(ch.bounds, cfg.agentRadius), ids);
         for (ObstacleId id : ids) {
             const ObstacleDesc* d = obstacles->get(id);
-            const Aabb3d ob = obstacles->bounds(id).inflated(cfg.agentRadius + cfg.agentHeight);
+            const DAabb ob = cyskalyr::inflated(obstacles->bounds(id), cfg.agentRadius + cfg.agentHeight);
             for (u32 i = 0; i < ch.faces.size(); ++i) {
-                if (ch.faceObstacle[i] != kNoObstacle || !ob.contains(ch.faces[i].c)) continue;
-                const WorldPos p = ch.faces[i].c + ch.faces[i].n * (cfg.agentHeight * 0.5);
+                if (ch.faceObstacle[i] != kNoObstacle || !cyskalyr::contains(ob, ch.faces[i].c)) continue;
+                const DVec3 p = ch.faces[i].c + ch.faces[i].n * (cfg.agentHeight * 0.5);
                 if (DynamicObstacleSet::signedDistance(*d, p) <= cfg.agentRadius + cfg.agentHeight * 0.5) {
                     ch.faceObstacle[i] = id;
                 }
@@ -278,13 +287,13 @@ struct SurfaceNavGraph::Impl {
         }
         for (const auto& [ek, f] : ch.openEdges) {
             const SFace& face = ch.faces[f];
-            WorldPos ea{}, eb{};
+            DVec3 ea{}, eb{};
             for (int k = 0; k < 3; ++k) {
                 if (face.k[k] == ek.a) ea = face.v[k];
                 if (face.k[k] == ek.b) eb = face.v[k];
             }
-            const WorldPos mid = (ea + eb) * 0.5;
-            const double3 out = normalizeOr(mid - face.c, face.n);
+            const DVec3 mid = (ea + eb) * 0.5;
+            const DVec3 out = normalizeOr(mid - face.c, face.n, 1e-300);
             TileKey nk = grid3d::tileAt(cfg.origin, cfg.chunkSize, mid + out * 0.01, 0);
             if (nk == ch.key) continue;
             auto& t = ch.islands[face.island].touches;
@@ -301,12 +310,12 @@ struct SurfaceNavGraph::Impl {
                 const SFace& A = ch.faces[f];
                 const SFace& B = oc->faces[other.node];
                 if (!dihedralOk(A.n, B.n)) continue;
-                WorldPos ea{}, eb{};
+                DVec3 ea{}, eb{};
                 for (int k = 0; k < 3; ++k) {
                     if (A.k[k] == ek.a) ea = A.v[k];
                     if (A.k[k] == ek.b) eb = A.v[k];
                 }
-                const WorldPos mid = (ea + eb) * 0.5;
+                const DVec3 mid = (ea + eb) * 0.5;
                 const float cost = static_cast<float>(distance(A.c, mid) + distance(mid, B.c));
                 ch.ext.emplace_back(f, SLink{other, ea, eb, cost});
                 oc->ext.emplace_back(other.node, SLink{FineNodeRef{ch.key, f}, ea, eb, cost});
@@ -348,7 +357,7 @@ struct SurfaceNavGraph::Impl {
         for (auto it = range.first; it != range.second; ++it) fn(it->second);
     }
 
-    bool nearestFace(const WorldPos& p, double maxDist, FineNodeRef& out, WorldPos& proj) const {
+    bool nearestFace(const DVec3& p, double maxDist, FineNodeRef& out, DVec3& proj) const {
         const TileKey k = grid3d::tileAt(cfg.origin, cfg.chunkSize, p, 0);
         std::vector<TileKey> keys{k};
         grid3d::neighbors(k, true, keys);
@@ -356,11 +365,11 @@ struct SurfaceNavGraph::Impl {
         bool found = false;
         for (const TileKey& ck : keys) {
             const SurfaceChunk* ch = chunk(ck);
-            if (!ch || !ch->bounds.inflated(maxDist).contains(p)) continue;
+            if (!ch || !cyskalyr::contains(cyskalyr::inflated(ch->bounds, maxDist), p)) continue;
             for (u32 f = 0; f < ch->faces.size(); ++f) {
                 const SFace& face = ch->faces[f];
-                const WorldPos q = geom::closestPointOnTriangle(p, face.v[0], face.v[1], face.v[2]);
-                const double d2 = lengthSq(q - p);
+                const DVec3 q = cyskalyr::closestPoint(cyskalyr::DTriangle{face.v[0], face.v[1], face.v[2]}, p);
+                const double d2 = lengthSquared(q - p);
                 if (d2 < best || (d2 == best && found && FineNodeRef{ck, f} < out)) {
                     best = d2;
                     out = FineNodeRef{ck, f};
@@ -386,10 +395,10 @@ u32 SurfaceNavGraph::faceCount(const TileKey& key) const {
 }
 const DynamicObstacleSet* SurfaceNavGraph::obstacles() const { return impl_->obstacles; }
 
-TileKey SurfaceNavGraph::tileAt(const WorldPos& p, u8) const { return grid3d::tileAt(impl_->cfg.origin, impl_->cfg.chunkSize, p, 0); }
-Aabb3d SurfaceNavGraph::tileBounds(const TileKey& key) const { return impl_->chunkBox(key); }
+TileKey SurfaceNavGraph::tileAt(const DVec3& p, u8) const { return grid3d::tileAt(impl_->cfg.origin, impl_->cfg.chunkSize, p, 0); }
+DAabb SurfaceNavGraph::tileBounds(const TileKey& key) const { return impl_->chunkBox(key); }
 bool SurfaceNavGraph::tileInWorld(const TileKey& key) const {
-    return key.level == 0 && key.face == 0 && impl_->chunkBox(key).overlaps(impl_->world);
+    return key.level == 0 && key.face == 0 && cyskalyr::overlaps(impl_->chunkBox(key), impl_->world);
 }
 void SurfaceNavGraph::neighborTiles(const TileKey& key, std::vector<TileKey>& out) const { grid3d::neighbors(key, true, out); }
 double SurfaceNavGraph::tileSize(u8) const { return impl_->cfg.chunkSize; }
@@ -427,13 +436,13 @@ void SurfaceNavGraph::evictTile(const TileKey& key) {
 
 u32 SurfaceNavGraph::syncObstacles() {
     if (!impl_->obstacles || impl_->obstacles->revision() == impl_->obstacleRevisionSeen) return 0;
-    std::vector<Aabb3d> regions;
+    std::vector<DAabb> regions;
     impl_->obstacles->dirtyRegionsSince(impl_->obstacleRevisionSeen, regions);
     impl_->obstacleRevisionSeen = impl_->obstacles->revision();
     u32 n = 0;
     for (auto& [k, c] : impl_->chunks) {
         bool hit = false;
-        for (const auto& r : regions) hit = hit || c->bounds.overlaps(r.inflated(impl_->cfg.agentHeight));
+        for (const auto& r : regions) hit = hit || cyskalyr::overlaps(c->bounds, cyskalyr::inflated(r, impl_->cfg.agentHeight));
         if (!hit) continue;
         impl_->tagObstacles(*c);
         impl_->buildIslands(*c);
@@ -443,9 +452,9 @@ u32 SurfaceNavGraph::syncObstacles() {
     return n;
 }
 
-bool SurfaceNavGraph::locate(const WorldPos& p, double maxDistance, NavLocation& out) const {
+bool SurfaceNavGraph::locate(const DVec3& p, double maxDistance, NavLocation& out) const {
     FineNodeRef r;
-    WorldPos q;
+    DVec3 q;
     if (!impl_->nearestFace(p, maxDistance, r, q)) return false;
     out.node = r;
     out.position = q;
@@ -463,34 +472,34 @@ void SurfaceNavGraph::fineNeighbors(const FineNodeRef& node, std::vector<FineEdg
     });
 }
 
-WorldPos SurfaceNavGraph::fineNodePosition(const FineNodeRef& node) const {
+DVec3 SurfaceNavGraph::fineNodePosition(const FineNodeRef& node) const {
     const SurfaceChunk* ch = impl_->chunk(node.tile);
-    return ch && node.node < ch->faces.size() ? ch->faces[node.node].c : WorldPos{};
+    return ch && node.node < ch->faces.size() ? ch->faces[node.node].c : DVec3{};
 }
-double3 SurfaceNavGraph::fineNodeNormal(const FineNodeRef& node) const {
+DVec3 SurfaceNavGraph::fineNodeNormal(const FineNodeRef& node) const {
     const SurfaceChunk* ch = impl_->chunk(node.tile);
-    return ch && node.node < ch->faces.size() ? ch->faces[node.node].n : double3{0, 1, 0};
+    return ch && node.node < ch->faces.size() ? ch->faces[node.node].n : DVec3{0, 1, 0};
 }
 ObstacleId SurfaceNavGraph::fineNodeObstacle(const FineNodeRef& node) const {
     const SurfaceChunk* ch = impl_->chunk(node.tile);
     return ch && node.node < ch->faces.size() ? ch->faceObstacle[node.node] : kNoObstacle;
 }
 
-void SurfaceNavGraph::fineNodesInBox(const Aabb3d& box, u8, std::vector<FineNodeRef>& out) const {
+void SurfaceNavGraph::fineNodesInBox(const DAabb& box, u8, std::vector<FineNodeRef>& out) const {
     for (const auto& [k, ch] : impl_->chunks) {
-        if (!ch->bounds.overlaps(box)) continue;
+        if (!cyskalyr::overlaps(ch->bounds, box)) continue;
         for (u32 f = 0; f < ch->faces.size(); ++f) {
-            if (box.contains(ch->faces[f].c)) out.push_back({k, f});
+            if (cyskalyr::contains(box, ch->faces[f].c)) out.push_back({k, f});
         }
     }
     std::sort(out.begin(), out.end());
 }
 
-void SurfaceNavGraph::smoothPath(const std::vector<FineNodeRef>& corridor, const WorldPos& start, const WorldPos& goal,
+void SurfaceNavGraph::smoothPath(const std::vector<FineNodeRef>& corridor, const DVec3& start, const DVec3& goal,
                                  std::vector<NavWaypoint>& out) const {
     struct Cross {
-        WorldPos e0, e1, p;
-        double3 n;
+        DVec3 e0, e1, p;
+        DVec3 n;
     };
     std::vector<Cross> cr;
     for (std::size_t i = 0; i + 1 < corridor.size(); ++i) {
@@ -500,7 +509,7 @@ void SurfaceNavGraph::smoothPath(const std::vector<FineNodeRef>& corridor, const
         impl_->forLinks(*ch, corridor[i].node, [&](const SLink& l) {
             if (found || l.to != corridor[i + 1]) return;
             found = true;
-            const double3 n = normalizeOr(fineNodeNormal(corridor[i]) + fineNodeNormal(corridor[i + 1]), fineNodeNormal(corridor[i]));
+            const DVec3 n = normalizeOr(fineNodeNormal(corridor[i]) + fineNodeNormal(corridor[i + 1]), fineNodeNormal(corridor[i]), 1e-300);
             cr.push_back({l.a, l.b, (l.a + l.b) * 0.5, n});
         });
     }
@@ -508,20 +517,20 @@ void SurfaceNavGraph::smoothPath(const std::vector<FineNodeRef>& corridor, const
     // (closed form by unfolding both neighbours around the edge line).
     for (int sweep = 0; sweep < 24; ++sweep) {
         for (std::size_t i = 0; i < cr.size(); ++i) {
-            const WorldPos A = i == 0 ? start : cr[i - 1].p;
-            const WorldPos B = i + 1 == cr.size() ? goal : cr[i + 1].p;
-            const double3 d = cr[i].e1 - cr[i].e0;
-            const double len2 = lengthSq(d);
+            const DVec3 A = i == 0 ? start : cr[i - 1].p;
+            const DVec3 B = i + 1 == cr.size() ? goal : cr[i + 1].p;
+            const DVec3 d = cr[i].e1 - cr[i].e0;
+            const double len2 = lengthSquared(d);
             if (len2 < 1e-18) continue;
             const double tA = dot(A - cr[i].e0, d) / len2, tB = dot(B - cr[i].e0, d) / len2;
             const double hA = length(A - (cr[i].e0 + d * tA)), hB = length(B - (cr[i].e0 + d * tB));
             double t = (hA + hB) > 1e-12 ? tA + (tB - tA) * (hA / (hA + hB)) : 0.5;
-            const double margin = std::min(0.45, impl_->cfg.agentRadius / std::sqrt(len2));
+            const double margin = std::min(0.45, impl_->cfg.agentRadius / cyskalyr::sqrt(len2));
             t = std::clamp(t, margin, 1.0 - margin);
             cr[i].p = cr[i].e0 + d * t;
         }
     }
-    auto emit = [&](const WorldPos& p, const double3& n, const FineNodeRef& node, u32 flags) {
+    auto emit = [&](const DVec3& p, const DVec3& n, const FineNodeRef& node, u32 flags) {
         NavWaypoint w;
         w.position = p;
         w.normal = n;
@@ -531,32 +540,32 @@ void SurfaceNavGraph::smoothPath(const std::vector<FineNodeRef>& corridor, const
         out.push_back(w);
     };
     const FineNodeRef first = corridor.empty() ? FineNodeRef{} : corridor.front();
-    emit(start, corridor.empty() ? double3{0, 1, 0} : fineNodeNormal(first), first, Waypoint_None);
+    emit(start, corridor.empty() ? DVec3{0, 1, 0} : fineNodeNormal(first), first, Waypoint_None);
     for (std::size_t i = 0; i < cr.size(); ++i) {
         // Drop crossings on flat, collinear stretches.
-        const WorldPos prev = out.back().position;
-        const WorldPos next = i + 1 < cr.size() ? cr[i + 1].p : goal;
-        const double3 n0 = fineNodeNormal(corridor[i]), n1 = fineNodeNormal(corridor[i + 1]);
-        const double3 d0 = normalizeOr(cr[i].p - prev, double3{}), d1 = normalizeOr(next - cr[i].p, double3{});
+        const DVec3 prev = out.back().position;
+        const DVec3 next = i + 1 < cr.size() ? cr[i + 1].p : goal;
+        const DVec3 n0 = fineNodeNormal(corridor[i]), n1 = fineNodeNormal(corridor[i + 1]);
+        const DVec3 d0 = normalizeOr(cr[i].p - prev, DVec3{}, 1e-300), d1 = normalizeOr(next - cr[i].p, DVec3{}, 1e-300);
         if (dot(n0, n1) > 0.9999 && dot(d0, d1) > 0.9999) continue;
         emit(cr[i].p, cr[i].n, corridor[i + 1], Waypoint_None);
     }
-    emit(goal, corridor.empty() ? double3{0, 1, 0} : fineNodeNormal(corridor.back()),
+    emit(goal, corridor.empty() ? DVec3{0, 1, 0} : fineNodeNormal(corridor.back()),
          corridor.empty() ? FineNodeRef{} : corridor.back(), Waypoint_Goal);
     for (std::size_t i = 0; i < out.size(); ++i) {
-        const double3 dir = i + 1 < out.size() ? out[i + 1].position - out[i].position
-                                               : (i > 0 ? out[i].position - out[i - 1].position : double3{0, 0, 1});
-        out[i].tangentForward = normalizeOr(projectOnPlane(dir, out[i].normal), out[i].tangentForward);
+        const DVec3 dir = i + 1 < out.size() ? out[i + 1].position - out[i].position
+                                               : (i > 0 ? out[i].position - out[i - 1].position : DVec3{0, 0, 1});
+        out[i].tangentForward = normalizeOr(projectOnPlane(dir, out[i].normal), out[i].tangentForward, 1e-300);
     }
 }
 
-NavRaycastHit SurfaceNavGraph::raycast(const WorldPos& a, const WorldPos& b, const INavQueryFilter* filter,
+NavRaycastHit SurfaceNavGraph::raycast(const DVec3& a, const DVec3& b, const INavQueryFilter* filter,
                                        u32 maxSteps) const {
     NavRaycastHit hit;
     hit.fraction = 0.0;
     const double len = distance(a, b);
     const double stepLen = std::max(0.1, std::min(0.5, impl_->cfg.chunkSize / 64.0));
-    const u32 n = std::max<u32>(1u, static_cast<u32>(std::ceil(len / stepLen)));
+    const u32 n = std::max<u32>(1u, static_cast<u32>(cyskalyr::ceilToI64(len / stepLen)));
     const double tol = impl_->cfg.agentRadius + 0.3;
     for (u32 k = 0; k <= n; ++k) {
         if (hit.steps >= maxSteps) {
@@ -564,13 +573,13 @@ NavRaycastHit SurfaceNavGraph::raycast(const WorldPos& a, const WorldPos& b, con
             return hit;
         }
         ++hit.steps;
-        const WorldPos p = lerp(a, b, static_cast<double>(k) / n);
+        const DVec3 p = lerp(a, b, static_cast<double>(k) / n);
         if (!impl_->chunk(tileAt(p, 0))) {
             hit.unknown = true;
             return hit;
         }
         FineNodeRef r;
-        WorldPos q;
+        DVec3 q;
         if (!impl_->nearestFace(p, tol, r, q)) {
             hit.blocked = true;
             return hit;
@@ -587,7 +596,7 @@ NavRaycastHit SurfaceNavGraph::raycast(const WorldPos& a, const WorldPos& b, con
     return hit;
 }
 
-bool SurfaceNavGraph::locateMacro(const WorldPos& p, MacroNodeId& out) const {
+bool SurfaceNavGraph::locateMacro(const DVec3& p, MacroNodeId& out) const {
     const TileKey k = tileAt(p, 0);
     const SurfaceChunk* ch = impl_->chunk(k);
     if (!ch) {
@@ -684,13 +693,13 @@ void SurfaceNavGraph::macroNeighbors(const MacroNodeId& node, std::vector<MacroE
     }
 }
 
-MemoryCellKey SurfaceNavGraph::memoryCellAt(const WorldPos& p) const {
+MemoryCellKey SurfaceNavGraph::memoryCellAt(const DVec3& p) const {
     return grid3d::memoryCellAt(impl_->cfg.origin, impl_->cfg.chunkSize, p);
 }
-Aabb3d SurfaceNavGraph::memoryCellBounds(const MemoryCellKey& c) const {
+DAabb SurfaceNavGraph::memoryCellBounds(const MemoryCellKey& c) const {
     return grid3d::memoryCellBounds(impl_->cfg.origin, impl_->cfg.chunkSize, c);
 }
-WorldPos SurfaceNavGraph::memoryCellCenter(const MemoryCellKey& c, const WorldPos&) const { return memoryCellBounds(c).center(); }
+DVec3 SurfaceNavGraph::memoryCellCenter(const MemoryCellKey& c, const DVec3&) const { return memoryCellBounds(c).center(); }
 void SurfaceNavGraph::memoryCellNeighbors(const MemoryCellKey& c, std::vector<MemoryCellKey>& out) const {
     grid3d::memoryNeighbors(impl_->cfg.origin, impl_->cfg.chunkSize, c, out);
 }
@@ -703,7 +712,7 @@ void SurfaceNavGraph::debugDraw(IDebugDraw& draw, u32 flags) const {
         const SurfaceChunk& ch = *impl_->chunk(k);
         for (u32 f = 0; f < ch.faces.size(); ++f) {
             const SFace& face = ch.faces[f];
-            const double3 o = face.n * 0.02;
+            const DVec3 o = face.n * 0.02;
             draw.triangle(face.v[0] + o, face.v[1] + o, face.v[2] + o,
                           ch.faceObstacle[f] ? debugColor(220, 60, 60) : debugColor(80, 160, 230));
         }

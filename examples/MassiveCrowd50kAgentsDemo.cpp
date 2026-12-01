@@ -7,6 +7,10 @@
 #include <cstdio>
 #include <thread>
 
+using cysokl::u32;
+using cyskalyr::DVec3;
+using cyskalyr::DAabb;
+
 using namespace cyvekyr;
 
 int main(int argc, char** argv) {
@@ -17,7 +21,7 @@ int main(int argc, char** argv) {
     geo.build();
     UniformGravity gravity;
     GroundNavMesh nav(geo, gravity);
-    nav.buildTilesInRegion(Aabb3d::fromMinMax({0, -1, 0}, {639.9, 3, 639.9}));
+    nav.buildTilesInRegion(DAabb({0, -1, 0}, {639.9, 3, 639.9}));
     FlowFieldManager flows;
     flows.reserveRequests(count);
     const FlowFieldId east = flows.create(nav, {620, 0, 320}), west = flows.create(nav, {20, 0, 320});
@@ -39,7 +43,7 @@ int main(int argc, char** argv) {
         d.flowField = grp ? west : east;
         crowd.addAgent(d);
     }
-    const WorldPos camera{320, 0, 320};
+    const DVec3 camera{320, 0, 320};
     crowd.setViewers(&camera, 1);
     std::printf("%u agents, %u threads, SIMD %s\n", count, jobs.workerCount(), toString(crowd.simdLevel()));
     for (int f = 0; f < 300; ++f) {

@@ -7,11 +7,11 @@
 // supported by the running CPU / OS and not above the CySokl ceiling. Every level gives the same
 // bits.
 
-#include "cyvekyr/core/Types.h"
+#include <cysokl/types/Primitives.h> // integers only: the SIMD units include no CySkalyr header
 
 namespace cyvekyr {
 
-enum class SimdLevel : u8 {
+enum class SimdLevel : cysokl::u8 {
     Automatic = 0,
     Scalar,
     Sse2,
@@ -39,7 +39,7 @@ struct CpuFeatures {
     bool osAvx512 = false; ///< OS saves ZMM/opmask state.
     bool neon = false;
     bool sve = false;
-    u32 logicalCores = 1;
+    cysokl::u32 logicalCores = 1;
 };
 
 /// Detected once (thread-safe static initialisation).
@@ -56,14 +56,14 @@ struct CpuFeatures {
 [[nodiscard]] SimdLevel resolveSimdLevel(SimdLevel requested) noexcept;
 
 /// Number of float lanes processed per kernel iteration at `level`.
-[[nodiscard]] u32 simdLaneCount(SimdLevel level) noexcept;
+[[nodiscard]] cysokl::u32 simdLaneCount(SimdLevel level) noexcept;
 
 namespace simd {
 
 /// Reference kernel used by contract tests to prove dispatch + bit parity:
 /// out[i] = (ax[i]-bx[i])^2 + (ay[i]-by[i])^2 + (az[i]-bz[i])^2.
 void squaredDistances(SimdLevel level, const float* ax, const float* ay, const float* az, const float* bx,
-                      const float* by, const float* bz, float* out, u32 count) noexcept;
+                      const float* by, const float* bz, float* out, cysokl::u32 count) noexcept;
 
 } // namespace simd
 

@@ -4,6 +4,9 @@
 
 #include <cysokl/platform/Cpu.h>
 
+using cysokl::u8;
+using cysokl::u32;
+
 namespace cyvekyr {
 
 namespace {

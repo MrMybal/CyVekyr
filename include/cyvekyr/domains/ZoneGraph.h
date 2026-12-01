@@ -11,15 +11,15 @@
 
 namespace cyvekyr {
 
-using LaneId = u32;
+using LaneId = cysokl::u32;
 inline constexpr LaneId kInvalidLane = 0;
 
 struct LaneDesc {
-    std::vector<WorldPos> points;
+    std::vector<cyskalyr::DVec3> points;
     float width = 3.0f;
     bool bidirectional = false;
     float speedLimit = 0.0f; ///< 0 = unlimited
-    u32 tags = 0;
+    cysokl::u32 tags = 0;
 };
 
 struct LaneLocation {
@@ -41,22 +41,22 @@ public:
     /// Connects the end of `from` to the start of `to`.
     void connect(LaneId from, LaneId to);
     /// Connects every lane end to lane starts within `tolerance` metres. Returns connections made.
-    u32 autoConnect(double tolerance = 0.5);
+    cysokl::u32 autoConnect(double tolerance = 0.5);
 
     [[nodiscard]] LaneId reverseOf(LaneId id) const;
     [[nodiscard]] double laneLength(LaneId id) const;
-    [[nodiscard]] WorldPos positionAt(LaneId id, double s) const;
-    [[nodiscard]] double3 tangentAt(LaneId id, double s) const;
+    [[nodiscard]] cyskalyr::DVec3 positionAt(LaneId id, double s) const;
+    [[nodiscard]] cyskalyr::DVec3 tangentAt(LaneId id, double s) const;
     [[nodiscard]] const LaneDesc* lane(LaneId id) const;
     [[nodiscard]] const std::vector<LaneId>& successors(LaneId id) const;
     [[nodiscard]] std::size_t laneCount() const noexcept { return lanes_.size(); }
 
-    [[nodiscard]] LaneLocation nearest(const WorldPos& p, u32 requiredTags = 0) const;
+    [[nodiscard]] LaneLocation nearest(const cyskalyr::DVec3& p, cysokl::u32 requiredTags = 0) const;
     /// Shortest lane route (A*); `route` starts with from.lane and ends with to.lane.
     bool findRoute(const LaneLocation& from, const LaneLocation& to, std::vector<LaneId>& route, double& length) const;
     /// Advances a cursor along a route; returns false once the end of the route is reached.
     bool advance(const std::vector<LaneId>& route, LaneCursor& cursor, double distance) const;
-    [[nodiscard]] WorldPos cursorPosition(const std::vector<LaneId>& route, const LaneCursor& cursor) const;
+    [[nodiscard]] cyskalyr::DVec3 cursorPosition(const std::vector<LaneId>& route, const LaneCursor& cursor) const;
 
     void debugDraw(IDebugDraw& draw) const;
 

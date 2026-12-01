@@ -11,16 +11,16 @@
 
 namespace cyvekyr {
 
-enum AgentFlags : u8 {
+enum AgentFlags : cysokl::u8 {
     AgentFlag_Active = 1u << 0,
     AgentFlag_ReachedGoal = 1u << 1,
     AgentFlag_Stuck = 1u << 2,
 };
 
 struct AgentStorage {
-    explicit AgentStorage(u32 capacity = 0) { reserve(capacity); }
+    explicit AgentStorage(cysokl::u32 capacity = 0) { reserve(capacity); }
 
-    void reserve(u32 capacity) {
+    void reserve(cysokl::u32 capacity) {
         cap = capacity;
         for (AlignedArray<float>* a : floatArrays()) {
             a->reserve(capacity);
@@ -40,10 +40,10 @@ struct AgentStorage {
         (void)freeList.resize(0);
     }
 
-    [[nodiscard]] bool active(u32 i) const noexcept { return (flags[i] & AgentFlag_Active) != 0; }
+    [[nodiscard]] bool active(cysokl::u32 i) const noexcept { return (flags[i] & AgentFlag_Active) != 0; }
 
-    u32 cap = 0;
-    u32 count = 0; ///< High-water mark of used slots (slots [0, count) may contain inactive agents).
+    cysokl::u32 cap = 0;
+    cysokl::u32 count = 0; ///< High-water mark of used slots (slots [0, count) may contain inactive agents).
 
     // Kinematics (float, relative to the crowd origin)
     AlignedArray<float> px, py, pz;    ///< position
@@ -53,12 +53,12 @@ struct AgentStorage {
     AlignedArray<float> tx, ty, tz;    ///< target (when no flow field)
     AlignedArray<float> radius, maxSpeed;
     // Discrete state
-    AlignedArray<u8> domain; ///< LocomotionDomain
-    AlignedArray<u8> lod;    ///< AgentLodLevel
-    AlignedArray<u8> flags;
-    AlignedArray<u16> flowField;
+    AlignedArray<cysokl::u8> domain; ///< LocomotionDomain
+    AlignedArray<cysokl::u8> lod;    ///< AgentLodLevel
+    AlignedArray<cysokl::u8> flags;
+    AlignedArray<cysokl::u16> flowField;
     AlignedArray<FineNodeRef> node; ///< current fine node (Ground poly, SVO leaf, Surface face)
-    AlignedArray<u32> freeList;
+    AlignedArray<cysokl::u32> freeList;
 
 private:
     std::array<AlignedArray<float>*, 17> floatArrays() {

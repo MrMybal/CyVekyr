@@ -6,8 +6,14 @@
 #include "cyvekyr/domains/DynamicObstacle.h"
 #include "cyvekyr/geometry/GravityField.h"
 
+#include <cyskalyr/core/Math.h>
 #include <algorithm>
-#include <cmath>
+
+using cysokl::u8;
+using cysokl::u32;
+using cysokl::u64;
+using cyskalyr::Vec3;
+using cyskalyr::DVec3;
 
 namespace cyvekyr {
 
@@ -120,7 +126,7 @@ bool HpaGraph::knownConnected(const MacroNodeId& a, const MacroNodeId& b) const 
 // ---------------------------------------------------------------------------------------------
 bool HpaGraph::Search::isUnknownForView(const MacroNodeId& n) const { return n.isUnknown(); }
 
-WorldPos HpaGraph::Search::pos(const MacroNodeId& n) const {
+DVec3 HpaGraph::Search::pos(const MacroNodeId& n) const {
     if (n == startNode_) return p_.start;
     if (n == goalNode_) return p_.goal;
     return g_->domain_.macroNodeInfo(n).position;
@@ -153,7 +159,7 @@ void HpaGraph::Search::neighbors(const MacroNodeId& n, std::vector<MacroEdge>& o
     const float unk = view ? view->unknownCostMultiplier() : p_.unknownCostMultiplier;
     scratch_.clear();
     d.macroNeighbors(n, scratch_);
-    const WorldPos self = pos(n);
+    const DVec3 self = pos(n);
     auto banned = [&](const MacroNodeId& m) {
         return std::find(p_.banned.begin(), p_.banned.end(), m) != p_.banned.end();
     };
@@ -181,11 +187,11 @@ void HpaGraph::Search::neighbors(const MacroNodeId& n, std::vector<MacroEdge>& o
         // the in-world test). Cost ~0.1 us per tile, so a 20 km jump stays well under 0.1 ms.
         const double step = d.tileSize(0);
         const double len = distance(self, p_.goal);
-        const u32 samples = static_cast<u32>(std::min(8192.0, std::ceil(len / step)));
+        const u32 samples = static_cast<u32>(std::min(8192.0, cyskalyr::ceil(len / step)));
         MacroNodeId last = n;
         bool reachedGoal = d.tileInWorld(d.tileAt(p_.goal, 0));
         for (u32 i = 1; i <= samples && reachedGoal; ++i) {
-            const WorldPos q = lerp(self, p_.goal, static_cast<double>(i) / samples);
+            const DVec3 q = lerp(self, p_.goal, static_cast<double>(i) / samples);
             const TileKey place = d.tileAt(q, 0);
             const bool unknown = d.bestBuiltLevel(place) == 0xFF || !g_->tileKnown(place, view);
             if (!unknown) {
@@ -278,8 +284,8 @@ MacroPath HpaGraph::findPath(const MacroSearchParams& params) const {
 // =============================================================================================
 // FastEstimate
 // =============================================================================================
-FastEstimateResult quickPassabilityProbe(const INavDomain& domain, const HpaGraph* hpa, const WorldPos& from,
-                                         const WorldPos& to, const AgentProfile& profile, const INavKnowledgeView* view,
+FastEstimateResult quickPassabilityProbe(const INavDomain& domain, const HpaGraph* hpa, const DVec3& from,
+                                         const DVec3& to, const AgentProfile& profile, const INavKnowledgeView* view,
                                          const ProbeOptions& opt) {
     const auto t0 = std::chrono::steady_clock::now();
     FastEstimateResult r;
@@ -294,9 +300,9 @@ FastEstimateResult quickPassabilityProbe(const INavDomain& domain, const HpaGrap
         return r;
     };
     const double straight = distance(from, to);
-    double3 dir = to - from;
+    DVec3 dir = to - from;
     if (domain.planarTiling()) dir = projectOnPlane(dir, domain.upAt(from));
-    r.initialDirection = toFloat(normalizeOr(dir, double3{}));
+    r.initialDirection = Vec3(normalizeOr(dir, DVec3{}, 1e-300));
 
     MacroNodeId mg, ms;
     if (!domain.locateMacro(to, mg)) return done(FeasibilityState::DefinitelyBlocked, 1.0f, EstimateReason::GoalOutsideWorld, 0.0);
@@ -320,7 +326,7 @@ FastEstimateResult quickPassabilityProbe(const INavDomain& domain, const HpaGrap
     bool unbuilt = false, unknown = false;
     const u32 ns = std::max<u32>(2u, opt.maxLineSamples);
     for (u32 i = 0; i <= ns; ++i) {
-        const WorldPos q = lerp(from, to, static_cast<double>(i) / ns);
+        const DVec3 q = lerp(from, to, static_cast<double>(i) / ns);
         if (domain.bestBuiltLevel(domain.tileAt(q, 0)) == 0xFF) unbuilt = true;
         if (!knowStatic && !view->isCellKnown(domain.kind(), domain.memoryCellAt(q))) unknown = true;
     }

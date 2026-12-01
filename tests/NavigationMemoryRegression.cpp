@@ -18,6 +18,12 @@
 #include "cyvekyr/pathfinding/FastEstimate.h"
 #include "cyvekyr/pathfinding/FineSearch.h"
 
+using cysokl::u8;
+using cysokl::u32;
+using cysokl::u64;
+using cyskalyr::DVec3;
+using cyskalyr::DAabb;
+
 using namespace cyvekyr;
 
 namespace {
@@ -30,7 +36,7 @@ void addFloor(TriangleMeshProvider& p, double x0, double z0, double x1, double z
 
 /// Follows refined waypoints on the TRUE walkable surface (cannot cross walls / blocking obstacles).
 struct Follower {
-    WorldPos pos;
+    DVec3 pos;
     FineNodeRef node{};
     double travelled = 0.0;
     void step(const GroundNavMesh& nav, const std::vector<NavWaypoint>& path, double speed, double dt) {
@@ -39,7 +45,7 @@ struct Follower {
         double best = 1e300;
         for (std::size_t i = 0; i + 1 < path.size(); ++i) {
             const double t = std::clamp(dot(pos - path[i].position, path[i + 1].position - path[i].position) /
-                                            std::max(1e-12, lengthSq(path[i + 1].position - path[i].position)),
+                                            std::max(1e-12, lengthSquared(path[i + 1].position - path[i].position)),
                                         0.0, 1.0);
             const double d = distance(pos, lerp(path[i].position, path[i + 1].position, t));
             if (d < best) {
@@ -47,12 +53,12 @@ struct Follower {
                 seg = i;
             }
         }
-        WorldPos target = path[seg + 1].position;
+        DVec3 target = path[seg + 1].position;
         if (distance(pos, target) < 0.3 && seg + 2 < path.size()) target = path[seg + 2].position;
         const double dd = distance(pos, target);
         if (dd < 1e-9) return;
-        const WorldPos want = lerp(pos, target, std::min(1.0, speed * dt / dd));
-        WorldPos out = pos;
+        const DVec3 want = lerp(pos, target, std::min(1.0, speed * dt / dd));
+        DVec3 out = pos;
         nav.moveAlongSurface(pos, want, node, out);
         travelled += distance(pos, out);
         pos = out;
@@ -76,7 +82,7 @@ struct CorridorMap {
         b.center = {48, 1, 47};
         b.halfExtents = {0.5, 1.0, 4.0};
         barricade = obstacles.add(b);
-        nav->buildTilesInRegion(Aabb3d::fromMinMax({-4, -1, -4}, {100, 3, 68}));
+        nav->buildTilesInRegion(DAabb({-4, -1, -4}, {100, 3, 68}));
     }
 };
 
@@ -97,7 +103,7 @@ DiscoveryRun runDiscovery(CorridorMap& m, KnowledgeMode mode, NavMemoryLayer* ba
     if (baseMap) view.pushLayer(baseMap);
     AnytimePathfinder pf;
     pf.setDomain(m.nav.get());
-    const WorldPos start{8, 0, 47}, goal{88, 0, 47};
+    const DVec3 start{8, 0, 47}, goal{88, 0, 47};
     PathRequestDesc rq;
     rq.start = start;
     rq.goal = goal;
@@ -118,8 +124,8 @@ DiscoveryRun runDiscovery(CorridorMap& m, KnowledgeMode mode, NavMemoryLayer* ba
         if (firstPlan && !s->refined.empty()) {
             firstPlan = false;
             for (std::size_t i = 1; i < s->refined.size(); ++i) {
-                const WorldPos& a = s->refined[i - 1].position;
-                const WorldPos& b = s->refined[i].position;
+                const DVec3& a = s->refined[i - 1].position;
+                const DVec3& b = s->refined[i].position;
                 if ((a.x - 48) * (b.x - 48) <= 0 && std::max(a.z, b.z) > 40.0) out.firstPlanThroughNorth = true;
             }
         }
@@ -223,7 +229,7 @@ TEST_CASE("Memory.SharedSquadMemoryAvoidsDestroyedBridge") {
     UniformGravity g;
     DynamicObstacleSet truth;
     GroundNavMesh nav(geo, g, {}, &truth);
-    nav.buildTilesInRegion(Aabb3d::fromMinMax({-4, -1, -4}, {104, 3, 104}));
+    nav.buildTilesInRegion(DAabb({-4, -1, -4}, {104, 3, 104}));
     ObstacleDesc wreck;
     wreck.center = {50, 1, 50};
     wreck.halfExtents = {9.5, 1.0, 5.5};
@@ -243,8 +249,8 @@ TEST_CASE("Memory.SharedSquadMemoryAvoidsDestroyedBridge") {
     };
     auto crossesMainBridge = [](const std::vector<NavWaypoint>& w) {
         for (std::size_t i = 1; i < w.size(); ++i) {
-            const WorldPos& a = w[i - 1].position;
-            const WorldPos& b = w[i].position;
+            const DVec3& a = w[i - 1].position;
+            const DVec3& b = w[i].position;
             if ((a.x - 50) * (b.x - 50) <= 0) {
                 const double t = (50 - a.x) / (b.x - a.x + 1e-12);
                 const double z = a.z + (b.z - a.z) * t;

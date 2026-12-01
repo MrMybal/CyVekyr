@@ -15,7 +15,7 @@
 
 namespace cyvekyr {
 
-enum class JobResult : u8 {
+enum class JobResult : cysokl::u8 {
     Done = 0,  ///< Finished: removed from the queue.
     Yield = 1, ///< More work: may run again this frame if budget remains.
     Wait = 2,  ///< Blocked on external data: skipped until the next step().
@@ -24,9 +24,9 @@ enum class JobResult : u8 {
 struct PathQueueStats {
     double lastStepMs = 0.0;
     double maxStepMs = 0.0;
-    u64 slices = 0;
-    u64 completed = 0;
-    u32 queued = 0;
+    cysokl::u64 slices = 0;
+    cysokl::u64 completed = 0;
+    cysokl::u32 queued = 0;
 };
 
 class PathQueue {
@@ -34,7 +34,7 @@ public:
     using Clock = std::chrono::steady_clock;
     using JobFn = FunctionRef<JobResult(PathRequestId id, Clock::time_point deadline)>;
 
-    void push(PathRequestId id, u8 priority);
+    void push(PathRequestId id, cysokl::u8 priority);
     void remove(PathRequestId id);
     [[nodiscard]] bool contains(PathRequestId id) const;
     [[nodiscard]] std::size_t size() const noexcept;
@@ -45,7 +45,7 @@ public:
     [[nodiscard]] const PathQueueStats& stats() const noexcept { return stats_; }
 
 private:
-    std::map<u8, std::deque<PathRequestId>> levels_;
+    std::map<cysokl::u8, std::deque<PathRequestId>> levels_;
     PathQueueStats stats_;
 };
 

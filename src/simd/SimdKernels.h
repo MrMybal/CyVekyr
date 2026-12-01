@@ -12,8 +12,8 @@
 
 namespace cyvekyr::simd {
 
-inline constexpr u32 kSimdPad = 16;
-[[nodiscard]] constexpr u32 padCount(u32 n) { return (n + kSimdPad - 1) / kSimdPad * kSimdPad; }
+inline constexpr cysokl::u32 kSimdPad = 16;
+[[nodiscard]] constexpr cysokl::u32 padCount(cysokl::u32 n) { return (n + kSimdPad - 1) / kSimdPad * kSimdPad; }
 
 /// SoA inputs for the ORCA 2D line kernel (tangent plane coordinates).
 struct OrcaLineInputs {
@@ -62,11 +62,11 @@ struct OrcaPlaneOutputs {
 
 struct KernelTable {
     SimdLevel level = SimdLevel::Scalar;
-    u32 lanes = 1;
+    cysokl::u32 lanes = 1;
     void (*squaredDistances)(const float* ax, const float* ay, const float* az, const float* bx, const float* by,
-                             const float* bz, float* out, u32 count) = nullptr;
-    void (*orcaLines2D)(const OrcaLineInputs& in, const OrcaLineOutputs& out, u32 count) = nullptr;
-    void (*orcaPlanes3D)(const OrcaPlaneInputs& in, const OrcaPlaneOutputs& out, u32 count) = nullptr;
+                             const float* bz, float* out, cysokl::u32 count) = nullptr;
+    void (*orcaLines2D)(const OrcaLineInputs& in, const OrcaLineOutputs& out, cysokl::u32 count) = nullptr;
+    void (*orcaPlanes3D)(const OrcaPlaneInputs& in, const OrcaPlaneOutputs& out, cysokl::u32 count) = nullptr;
 };
 
 const KernelTable& scalarKernels() noexcept;

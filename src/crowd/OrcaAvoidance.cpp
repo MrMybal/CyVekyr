@@ -3,8 +3,12 @@
 
 #include "simd/SimdKernels.h"
 
+#include <cyskalyr/core/Math.h>
 #include <algorithm>
-#include <cmath>
+
+using cysokl::u32;
+using cyskalyr::Vec2;
+using cyskalyr::Vec3;
 
 namespace cyvekyr {
 
@@ -16,7 +20,7 @@ inline float det(const Vec2& a, const Vec2& b) { return a.x * b.y - a.y * b.x; }
 inline float dot2(const Vec2& a, const Vec2& b) { return a.x * b.x + a.y * b.y; }
 inline float absSq(const Vec2& a) { return dot2(a, a); }
 inline Vec2 normalize2(const Vec2& a) {
-    const float l = std::sqrt(absSq(a));
+    const float l = cyskalyr::sqrt(absSq(a));
     return l > 0.0f ? Vec2{a.x / l, a.y / l} : Vec2{};
 }
 
@@ -24,12 +28,12 @@ bool lp1(const OrcaLine* lines, u32 lineNo, float radius, const Vec2& opt, bool 
     const float dp = dot2(lines[lineNo].point, lines[lineNo].direction);
     const float disc = dp * dp + radius * radius - absSq(lines[lineNo].point);
     if (disc < 0.0f) return false;
-    const float sq = std::sqrt(disc);
+    const float sq = cyskalyr::sqrt(disc);
     float tLeft = -dp - sq, tRight = -dp + sq;
     for (u32 i = 0; i < lineNo; ++i) {
         const float den = det(lines[lineNo].direction, lines[i].direction);
         const float num = det(lines[i].direction, lines[lineNo].point - lines[i].point);
-        if (std::fabs(den) <= kEps) {
+        if (cyskalyr::abs(den) <= kEps) {
             if (num < 0.0f) return false;
             continue;
         }
@@ -72,7 +76,7 @@ void lp3(const OrcaLine* lines, u32 n, u32 begin, float radius, Vec2& result, Or
         for (u32 j = 0; j < i; ++j) {
             OrcaLine line;
             const float d = det(lines[i].direction, lines[j].direction);
-            if (std::fabs(d) <= kEps) {
+            if (cyskalyr::abs(d) <= kEps) {
                 if (dot2(lines[i].direction, lines[j].direction) > 0.0f) continue;
                 line.point = (lines[i].point + lines[j].point) * 0.5f;
             } else {
@@ -94,9 +98,9 @@ struct Line3 {
 
 bool lp1_3(const OrcaPlane* planes, u32 planeNo, const Line3& line, float radius, const Vec3& opt, bool dirOpt, Vec3& result) {
     const float dp = dot(line.point, line.direction);
-    const float disc = dp * dp + radius * radius - lengthSq(line.point);
+    const float disc = dp * dp + radius * radius - lengthSquared(line.point);
     if (disc < 0.0f) return false;
-    const float sq = std::sqrt(disc);
+    const float sq = cyskalyr::sqrt(disc);
     float tLeft = -dp - sq, tRight = -dp + sq;
     for (u32 i = 0; i < planeNo; ++i) {
         const float num = dot(planes[i].point - line.point, planes[i].normal);
@@ -127,14 +131,14 @@ bool lp2_3(const OrcaPlane* planes, u32 planeNo, float radius, const Vec3& opt, 
     const Vec3 pc = planes[planeNo].normal * pd;
     if (dirOpt) {
         const Vec3 po = opt - planes[planeNo].normal * dot(opt, planes[planeNo].normal);
-        const float l2 = lengthSq(po);
-        result = l2 <= kEps ? pc : pc + po * std::sqrt(prSq / l2);
+        const float l2 = lengthSquared(po);
+        result = l2 <= kEps ? pc : pc + po * cyskalyr::sqrt(prSq / l2);
     } else {
         const Vec3 po = opt + planes[planeNo].normal * dot(planes[planeNo].point - opt, planes[planeNo].normal);
-        if (lengthSq(po) > rSq) {
+        if (lengthSquared(po) > rSq) {
             const Vec3 pr = po - pc;
-            const float l2 = lengthSq(pr);
-            result = l2 <= kEps ? pc : pc + pr * std::sqrt(prSq / l2);
+            const float l2 = lengthSquared(pr);
+            result = l2 <= kEps ? pc : pc + pr * cyskalyr::sqrt(prSq / l2);
         } else {
             result = po;
         }
@@ -142,12 +146,12 @@ bool lp2_3(const OrcaPlane* planes, u32 planeNo, float radius, const Vec3& opt, 
     for (u32 i = 0; i < planeNo; ++i) {
         if (dot(planes[i].normal, planes[i].point - result) > 0.0f) {
             const Vec3 cp = cross(planes[i].normal, planes[planeNo].normal);
-            if (lengthSq(cp) <= kEps) return false;
+            if (lengthSquared(cp) <= kEps) return false;
             Line3 line;
-            line.direction = normalizeOr(cp, Vec3{});
+            line.direction = normalizeOr(cp, Vec3{}, 1e-12f);
             const Vec3 ln = cross(line.direction, planes[planeNo].normal);
             const float denom = dot(ln, planes[i].normal);
-            if (std::fabs(denom) <= kEps) return false;
+            if (cyskalyr::abs(denom) <= kEps) return false;
             line.point = planes[planeNo].point + ln * (dot(planes[i].point - planes[planeNo].point, planes[i].normal) / denom);
             if (!lp1_3(planes, i, line, radius, opt, dirOpt, result)) return false;
         }
@@ -157,7 +161,7 @@ bool lp2_3(const OrcaPlane* planes, u32 planeNo, float radius, const Vec3& opt, 
 
 u32 lp3_3(const OrcaPlane* planes, u32 n, float radius, const Vec3& opt, bool dirOpt, Vec3& result) {
     if (dirOpt) result = opt * radius;
-    else if (lengthSq(opt) > radius * radius) result = normalizeOr(opt, Vec3{}) * radius;
+    else if (lengthSquared(opt) > radius * radius) result = normalizeOr(opt, Vec3{}, 1e-12f) * radius;
     else result = opt;
     for (u32 i = 0; i < n; ++i) {
         if (dot(planes[i].normal, planes[i].point - result) > 0.0f) {
@@ -179,16 +183,16 @@ void lp4_3(const OrcaPlane* planes, u32 n, u32 begin, float radius, Vec3& result
         for (u32 j = 0; j < i; ++j) {
             OrcaPlane pl;
             const Vec3 cp = cross(planes[j].normal, planes[i].normal);
-            if (lengthSq(cp) <= kEps) {
+            if (lengthSquared(cp) <= kEps) {
                 if (dot(planes[i].normal, planes[j].normal) > 0.0f) continue;
                 pl.point = (planes[i].point + planes[j].point) * 0.5f;
             } else {
                 const Vec3 ln = cross(cp, planes[i].normal);
                 const float denom = dot(ln, planes[j].normal);
-                if (std::fabs(denom) <= kEps) continue;
+                if (cyskalyr::abs(denom) <= kEps) continue;
                 pl.point = planes[i].point + ln * (dot(planes[j].point - planes[i].point, planes[j].normal) / denom);
             }
-            pl.normal = normalizeOr(planes[j].normal - planes[i].normal, Vec3{});
+            pl.normal = normalizeOr(planes[j].normal - planes[i].normal, Vec3{}, 1e-12f);
             proj[np++] = pl;
         }
         const Vec3 tmp = result;

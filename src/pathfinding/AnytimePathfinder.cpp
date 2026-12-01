@@ -4,11 +4,17 @@
 #include "cyvekyr/pathfinding/FineSearch.h"
 #include "cyvekyr/streaming/TileStreamer.h"
 
+#include <cyskalyr/core/Math.h>
 #include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <map>
 #include <set>
+
+using cysokl::u8;
+using cysokl::u32;
+using cysokl::u64;
+using cyskalyr::Vec3;
+using cyskalyr::DVec3;
 
 namespace cyvekyr {
 
@@ -17,18 +23,18 @@ void applyTurnRadius(std::vector<NavWaypoint>& w, double radius) {
     std::vector<NavWaypoint> out;
     out.push_back(w.front());
     for (std::size_t i = 1; i + 1 < w.size(); ++i) {
-        const WorldPos a = out.back().position, b = w[i].position, c = w[i + 1].position;
+        const DVec3 a = out.back().position, b = w[i].position, c = w[i + 1].position;
         const double lab = distance(a, b), lbc = distance(b, c);
-        const double3 d1 = normalizeOr(b - a, double3{}), d2 = normalizeOr(c - b, double3{});
+        const DVec3 d1 = normalizeOr(b - a, DVec3{}, 1e-300), d2 = normalizeOr(c - b, DVec3{}, 1e-300);
         const double cosT = std::clamp(dot(d1, d2), -1.0, 1.0);
-        const double theta = std::acos(cosT);
+        const double theta = cyskalyr::acos(cosT);
         if (theta < 1e-3 || lab < 1e-6 || lbc < 1e-6 || (w[i].flags & Waypoint_OffMeshLink)) {
             out.push_back(w[i]);
             continue;
         }
-        double t = radius * std::tan(theta * 0.5);
+        double t = radius * cyskalyr::tan(theta * 0.5);
         t = std::min(t, 0.5 * std::min(lab, lbc));
-        const WorldPos p0 = b - d1 * t, p2 = b + d2 * t;
+        const DVec3 p0 = b - d1 * t, p2 = b + d2 * t;
         for (int k = 0; k <= 6; ++k) {
             const double s = k / 6.0;
             NavWaypoint q = w[i];
@@ -39,7 +45,7 @@ void applyTurnRadius(std::vector<NavWaypoint>& w, double radius) {
     }
     out.push_back(w.back());
     for (std::size_t i = 0; i + 1 < out.size(); ++i) {
-        out[i].tangentForward = normalizeOr(out[i + 1].position - out[i].position, out[i].tangentForward);
+        out[i].tangentForward = normalizeOr(out[i + 1].position - out[i].position, out[i].tangentForward, 1e-300);
     }
     w.swap(out);
 }
@@ -80,7 +86,7 @@ struct AnytimePathfinder::Impl {
     void requeue(Req& r) { queue.push(r.s.id, r.s.desc.priority); }
 
     /// Window along the macro polyline starting at the agent position.
-    void computeWindow(Req& r, std::vector<TileKey>& tiles, WorldPos& carrot) {
+    void computeWindow(Req& r, std::vector<TileKey>& tiles, DVec3& carrot) {
         const INavDomain& d = *domainOf(r);
         const u8 L = std::min(r.s.desc.profile.resolutionLevel, d.maxLevel());
         const auto& pts = r.s.macro.points;
@@ -89,8 +95,8 @@ struct AnytimePathfinder::Impl {
         std::size_t seg = 0;
         double segT = 0.0, best = 1e300;
         for (std::size_t i = 1; i < pts.size(); ++i) {
-            const double3 ab = pts[i] - pts[i - 1];
-            const double l2 = lengthSq(ab);
+            const DVec3 ab = pts[i] - pts[i - 1];
+            const double l2 = lengthSquared(ab);
             const double t = l2 > 0 ? std::clamp(dot(r.s.agentPos - pts[i - 1], ab) / l2, 0.0, 1.0) : 0.0;
             const double dd = distance(r.s.agentPos, pts[i - 1] + ab * t);
             if (dd < best) {
@@ -99,7 +105,7 @@ struct AnytimePathfinder::Impl {
                 segT = t;
             }
         }
-        std::vector<WorldPos> path;
+        std::vector<DVec3> path;
         path.push_back(r.s.agentPos);
         if (pts.size() >= 2) {
             path.push_back(pts[seg - 1] + (pts[seg] - pts[seg - 1]) * segT);
@@ -109,7 +115,7 @@ struct AnytimePathfinder::Impl {
         double remaining = r.windowDist;
         carrot = path.back();
         r.windowGoal = true;
-        auto addTile = [&](const WorldPos& p) {
+        auto addTile = [&](const DVec3& p) {
             const TileKey k = d.tileAt(p, L);
             if (d.tileInWorld(k) && std::find(tiles.begin(), tiles.end(), k) == tiles.end()) tiles.push_back(k);
         };
@@ -117,10 +123,10 @@ struct AnytimePathfinder::Impl {
         const TileKey agentTile = d.tileAt(r.s.agentPos, L);
         for (std::size_t i = 1; i < path.size(); ++i) {
             const double len = distance(path[i - 1], path[i]);
-            const u32 n = std::max<u32>(1u, static_cast<u32>(std::ceil(len / stepLen)));
+            const u32 n = std::max<u32>(1u, static_cast<u32>(cyskalyr::ceilToI64(len / stepLen)));
             bool stop = false;
             for (u32 k = 1; k <= n; ++k) {
-                const WorldPos q = lerp(path[i - 1], path[i], static_cast<double>(k) / n);
+                const DVec3 q = lerp(path[i - 1], path[i], static_cast<double>(k) / n);
                 remaining -= len / n;
                 addTile(q);
                 // The exit tile must differ from the agent tile, otherwise the search would stop
@@ -203,7 +209,7 @@ struct AnytimePathfinder::Impl {
                     break;
                 }
                 std::vector<TileKey> tiles;
-                WorldPos carrot;
+                DVec3 carrot;
                 computeWindow(r, tiles, carrot);
                 std::vector<TileKey> missing;
                 for (const TileKey& k : tiles) {
@@ -223,7 +229,7 @@ struct AnytimePathfinder::Impl {
                 r.s.flags &= ~static_cast<u32>(PathFlag_WaitingForTiles);
                 const INavKnowledgeView* view = r.s.desc.view;
                 const bool belief = view && !view->isOmniscient();
-                auto cellKnown = [&](const WorldPos& p) { return !belief || view->isCellKnown(d->kind(), d->memoryCellAt(p)); };
+                auto cellKnown = [&](const DVec3& p) { return !belief || view->isCellKnown(d->kind(), d->memoryCellAt(p)); };
                 const double lr = r.s.desc.profile.locateRadius;
                 bool located = false;
                 if (!cellKnown(r.s.agentPos)) {
@@ -294,7 +300,7 @@ struct AnytimePathfinder::Impl {
                 }
                 std::vector<NavWaypoint> wps;
                 const auto& corr = r.fine.corridor();
-                const WorldPos end = r.windowGoal ? r.goalLoc.position : r.graph->position(corr.back());
+                const DVec3 end = r.windowGoal ? r.goalLoc.position : r.graph->position(corr.back());
                 smoothMixedPath(*d, *r.graph, corr, r.startLoc.position, end, wps);
                 r.corridorObstacles.clear();
                 for (const FineNodeRef& n : corr) {
@@ -455,7 +461,7 @@ const PathState* AnytimePathfinder::get(PathRequestId id) const {
     return it == impl_->reqs.end() ? nullptr : &it->second->s;
 }
 
-void AnytimePathfinder::updateAgentPosition(PathRequestId id, const WorldPos& position) {
+void AnytimePathfinder::updateAgentPosition(PathRequestId id, const DVec3& position) {
     auto it = impl_->reqs.find(id);
     if (it == impl_->reqs.end()) return;
     Req& r = *it->second;
@@ -513,7 +519,7 @@ FastEstimateResult AnytimePathfinder::estimate(PathRequestId id) const {
         e.estimatedDistance = static_cast<float>(s->macro.length());
     }
     if (!s->refined.empty() && s->refined.size() > 1) {
-        e.initialDirection = toFloat(normalizeOr(s->refined[1].position - s->refined[0].position, double3{}));
+        e.initialDirection = Vec3(normalizeOr(s->refined[1].position - s->refined[0].position, DVec3{}, 1e-300));
     }
     return e;
 }

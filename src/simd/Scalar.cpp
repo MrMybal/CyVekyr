@@ -1,11 +1,11 @@
 // Scalar reference kernels (baseline ISA flags).
 #include "simd/SimdKernels.h"
 
-#include <cmath>
+#include <cmath> // std::sqrt only (correctly rounded): the SIMD units include no CySkalyr header
 
 namespace {
 
-using cyvekyr::u32;
+using cysokl::u32;
 
 struct V {
     static constexpr u32 W = 1;

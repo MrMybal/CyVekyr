@@ -2,14 +2,23 @@
 #include "cyvekyr/domains/VolumetricSvo.h"
 
 #include "cyvekyr/domains/DynamicObstacle.h"
-#include "cyvekyr/geometry/GeometryMath.h"
+#include <cyskalyr/core/Math.h>
+#include <cyskalyr/geom/Intersections.h>
+#include <cyskalyr/geom/Triangle.h>
 #include "domains/Grid3D.h"
 
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <cmath>
 #include <unordered_map>
+
+using cysokl::u8;
+using cysokl::u16;
+using cysokl::u32;
+using cysokl::u64;
+using cysokl::i32;
+using cyskalyr::DVec3;
+using cyskalyr::DAabb;
 
 namespace cyvekyr {
 
@@ -30,14 +39,14 @@ struct Bnd {
 };
 
 struct SIsland {
-    WorldPos pos{};
+    DVec3 pos{};
     std::vector<TileKey> touches;
 };
 
 struct SvoTile final : TileBuildData {
     u8 D = 6;
     double unit = 1.0;
-    WorldPos minCorner{};
+    DVec3 minCorner{};
     std::vector<SvoNode> nodes;
     std::vector<u32> leaves;   ///< free leaf -> node
     std::vector<u32> nodeLeaf; ///< node -> free leaf index or kNone
@@ -48,12 +57,12 @@ struct SvoTile final : TileBuildData {
     std::vector<SIsland> islands;
 
     [[nodiscard]] u32 sizeUnits(const SvoNode& n) const { return 1u << (D - n.depth); }
-    [[nodiscard]] Aabb3d nodeBox(const SvoNode& n) const {
+    [[nodiscard]] DAabb nodeBox(const SvoNode& n) const {
         const double s = sizeUnits(n) * unit;
-        const double3 mn = minCorner + double3{n.x * unit, n.y * unit, n.z * unit};
-        return Aabb3d::fromMinMax(mn, mn + double3{s, s, s});
+        const DVec3 mn = minCorner + DVec3{n.x * unit, n.y * unit, n.z * unit};
+        return DAabb(mn, mn + DVec3{s, s, s});
     }
-    [[nodiscard]] WorldPos leafCenter(u32 leaf) const { return nodeBox(nodes[leaves[leaf]]).center(); }
+    [[nodiscard]] DVec3 leafCenter(u32 leaf) const { return nodeBox(nodes[leaves[leaf]]).center(); }
 };
 
 // Face directions: 0 +X, 1 -X, 2 +Y, 3 -Y, 4 +Z, 5 -Z
@@ -85,7 +94,7 @@ struct VolumetricSvo::Impl {
     std::unordered_map<TileKey, std::unique_ptr<SvoTile>, TileKeyHash> tiles;
     u64 revision = 1;
     u64 obstacleRevisionSeen = 0;
-    Aabb3d world;
+    DAabb world;
 
     Impl(const INavGeometryProvider& p, const SvoConfig& c, const DynamicObstacleSet* o) : provider(p), cfg(c), obstacles(o) {
         world = provider.worldBounds();
@@ -107,7 +116,7 @@ struct VolumetricSvo::Impl {
         }
         return 0xFF;
     }
-    [[nodiscard]] const SvoTile* bestTile(const WorldPos& p) const {
+    [[nodiscard]] const SvoTile* bestTile(const DVec3& p) const {
         const TileKey k = grid3d::tileAt(cfg.origin, cfg.tileSize, p, 0);
         const u8 l = bestLevel(k);
         return l == 0xFF ? nullptr : tile(k.withLevel(l));
@@ -119,10 +128,10 @@ struct VolumetricSvo::Impl {
         t->key = key;
         t->D = static_cast<u8>(cfg.maxDepth - std::min(key.level, cfg.maxDepth));
         t->unit = cfg.tileSize / static_cast<double>(1u << t->D);
-        const Aabb3d box = grid3d::tileBounds(cfg.origin, cfg.tileSize, key);
-        t->minCorner = box.min;
+        const DAabb box = grid3d::tileBounds(cfg.origin, cfg.tileSize, key);
+        t->minCorner = box.lower;
         std::vector<NavTriangle> tris;
-        provider.collectTriangles(box.inflated(cfg.agentRadius), tris);
+        provider.collectTriangles(cyskalyr::inflated(box, cfg.agentRadius), tris);
         tris.erase(std::remove_if(tris.begin(), tris.end(), [](const NavTriangle& tr) { return (tr.flags & NavTri_NoBlockVolume) != 0; }),
                    tris.end());
         struct Item {
@@ -141,12 +150,12 @@ struct VolumetricSvo::Impl {
             Item it = std::move(stack.back());
             stack.pop_back();
             const SvoNode n = t->nodes[it.node];
-            const Aabb3d nb = t->nodeBox(n);
-            const double3 c = nb.center(), h = nb.extents() + double3{cfg.agentRadius, cfg.agentRadius, cfg.agentRadius};
+            const DAabb nb = t->nodeBox(n);
+            const DVec3 c = nb.center(), h = nb.extents() + DVec3{cfg.agentRadius, cfg.agentRadius, cfg.agentRadius};
             std::vector<u32> inside;
             for (u32 ti : it.tris) {
                 const NavTriangle& tr = tris[ti];
-                if (geom::triangleOverlapsAabb(tr.v[0], tr.v[1], tr.v[2], c, h)) inside.push_back(ti);
+                if (cyskalyr::overlaps(cyskalyr::DTriangle{tr.v[0], tr.v[1], tr.v[2]}, DAabb::fromCenterExtents(c, h))) inside.push_back(ti);
             }
             if (inside.empty()) continue; // free leaf
             if (n.depth == t->D) {
@@ -272,8 +281,8 @@ struct VolumetricSvo::Impl {
         }
     }
 
-    static u32 leafAt(const SvoTile& t, const WorldPos& p, bool& blocked) {
-        const double3 rel = (p - t.minCorner) / t.unit;
+    static u32 leafAt(const SvoTile& t, const DVec3& p, bool& blocked) {
+        const DVec3 rel = (p - t.minCorner) / t.unit;
         const double N = static_cast<double>(1u << t.D);
         const u32 ux = static_cast<u32>(std::clamp(rel.x, 0.0, N - 1e-6));
         const u32 uy = static_cast<u32>(std::clamp(rel.y, 0.0, N - 1e-6));
@@ -292,7 +301,7 @@ struct VolumetricSvo::Impl {
     }
 
     /// First blocked-leaf entry parameter along a->b inside tile t (1e300 if none).
-    static double segmentHit(const SvoTile& t, const WorldPos& a, const WorldPos& b) {
+    static double segmentHit(const SvoTile& t, const DVec3& a, const DVec3& b) {
         double best = 1e300;
         u32 stack[64 * 8];
         u32 sp = 0;
@@ -300,9 +309,10 @@ struct VolumetricSvo::Impl {
         while (sp > 0) {
             const u32 ni = stack[--sp];
             const SvoNode& n = t.nodes[ni];
-            const Aabb3d nb = t.nodeBox(n);
-            double t0 = 0, t1 = 0;
-            if (!geom::segmentAabb(a, b, nb.min, nb.max, t0, t1)) continue;
+            const DAabb nb = t.nodeBox(n);
+            const cyskalyr::TRayInterval<double> span = cyskalyr::intersect(cyskalyr::DSegment{a, b}, nb);
+            if (!span) continue;
+            const double t0 = span.entry;
             if (t0 >= best) continue;
             if (n.firstChild == 0) {
                 if (n.blocked) best = std::min(best, t0);
@@ -369,12 +379,12 @@ struct VolumetricSvo::Impl {
         return obstacles->firstOverlapping(t.nodeBox(t.nodes[t.leaves[leaf]]), cfg.agentRadius);
     }
 
-    bool losTiles(const WorldPos& a, const WorldPos& b) const {
-        Aabb3d seg;
+    bool losTiles(const DVec3& a, const DVec3& b) const {
+        DAabb seg;
         seg.expand(a);
         seg.expand(b);
-        const TileKey k0 = grid3d::tileAt(cfg.origin, cfg.tileSize, seg.min, 0);
-        const TileKey k1 = grid3d::tileAt(cfg.origin, cfg.tileSize, seg.max, 0);
+        const TileKey k0 = grid3d::tileAt(cfg.origin, cfg.tileSize, seg.lower, 0);
+        const TileKey k1 = grid3d::tileAt(cfg.origin, cfg.tileSize, seg.upper, 0);
         for (i32 z = k0.z; z <= k1.z; ++z) {
             for (i32 y = k0.y; y <= k1.y; ++y) {
                 for (i32 x = k0.x; x <= k1.x; ++x) {
@@ -382,9 +392,8 @@ struct VolumetricSvo::Impl {
                     k.x = x;
                     k.y = y;
                     k.z = z;
-                    const Aabb3d tb = grid3d::tileBounds(cfg.origin, cfg.tileSize, k);
-                    double t0 = 0, t1 = 0;
-                    if (!geom::segmentAabb(a, b, tb.min, tb.max, t0, t1)) continue;
+                    const DAabb tb = grid3d::tileBounds(cfg.origin, cfg.tileSize, k);
+                    if (!cyskalyr::intersect(cyskalyr::DSegment{a, b}, tb)) continue;
                     const u8 l = bestLevel(k);
                     if (l == 0xFF) return false; // unknown space
                     if (segmentHit(*tile(k.withLevel(l)), a, b) < 1e299) return false;
@@ -411,7 +420,7 @@ u32 VolumetricSvo::freeLeafCount(const TileKey& key) const {
     return t ? static_cast<u32>(t->leaves.size()) : 0u;
 }
 
-bool VolumetricSvo::isBlocked(const WorldPos& p, bool* unknown) const {
+bool VolumetricSvo::isBlocked(const DVec3& p, bool* unknown) const {
     const SvoTile* t = impl_->bestTile(p);
     if (unknown) *unknown = t == nullptr;
     if (!t) return false;
@@ -420,7 +429,7 @@ bool VolumetricSvo::isBlocked(const WorldPos& p, bool* unknown) const {
     return blocked;
 }
 
-bool VolumetricSvo::leafAt(const WorldPos& p, FineNodeRef& out) const {
+bool VolumetricSvo::leafAt(const DVec3& p, FineNodeRef& out) const {
     const SvoTile* t = impl_->bestTile(p);
     if (!t) return false;
     bool blocked = false;
@@ -430,10 +439,10 @@ bool VolumetricSvo::leafAt(const WorldPos& p, FineNodeRef& out) const {
     return true;
 }
 
-TileKey VolumetricSvo::tileAt(const WorldPos& p, u8 level) const { return grid3d::tileAt(impl_->cfg.origin, impl_->cfg.tileSize, p, level); }
-Aabb3d VolumetricSvo::tileBounds(const TileKey& key) const { return grid3d::tileBounds(impl_->cfg.origin, impl_->cfg.tileSize, key); }
+TileKey VolumetricSvo::tileAt(const DVec3& p, u8 level) const { return grid3d::tileAt(impl_->cfg.origin, impl_->cfg.tileSize, p, level); }
+DAabb VolumetricSvo::tileBounds(const TileKey& key) const { return grid3d::tileBounds(impl_->cfg.origin, impl_->cfg.tileSize, key); }
 bool VolumetricSvo::tileInWorld(const TileKey& key) const {
-    return key.level <= impl_->cfg.maxLevel && key.face == 0 && tileBounds(key).overlaps(impl_->world);
+    return key.level <= impl_->cfg.maxLevel && key.face == 0 && cyskalyr::overlaps(tileBounds(key), impl_->world);
 }
 void VolumetricSvo::neighborTiles(const TileKey& key, std::vector<TileKey>& out) const { grid3d::neighbors(key, false, out); }
 double VolumetricSvo::tileSize(u8) const { return impl_->cfg.tileSize; }
@@ -476,7 +485,7 @@ u32 VolumetricSvo::syncObstacles() {
     return 0;
 }
 
-bool VolumetricSvo::locate(const WorldPos& p, double maxDistance, NavLocation& out) const {
+bool VolumetricSvo::locate(const DVec3& p, double maxDistance, NavLocation& out) const {
     const SvoTile* t = impl_->bestTile(p);
     if (!t) return false;
     bool blocked = false;
@@ -488,14 +497,14 @@ bool VolumetricSvo::locate(const WorldPos& p, double maxDistance, NavLocation& o
         return true;
     }
     std::vector<FineNodeRef> cands;
-    fineNodesInBox(Aabb3d::fromCenterHalf(p, {maxDistance, maxDistance, maxDistance}), t->key.level, cands);
+    fineNodesInBox(DAabb::fromCenterExtents(p, {maxDistance, maxDistance, maxDistance}), t->key.level, cands);
     double best = maxDistance * maxDistance;
     bool found = false;
     for (const auto& c : cands) {
         const SvoTile* ct = impl_->tile(c.tile);
-        const Aabb3d b = ct->nodeBox(ct->nodes[ct->leaves[c.node]]);
-        const WorldPos q = minPerAxis(maxPerAxis(p, b.min), b.max);
-        const double d2 = lengthSq(q - p);
+        const DAabb b = ct->nodeBox(ct->nodes[ct->leaves[c.node]]);
+        const DVec3 q = (cyskalyr::min)((cyskalyr::max)(p, b.lower), b.upper);
+        const double d2 = lengthSquared(q - p);
         if (d2 <= best) {
             best = d2;
             out.node = c;
@@ -510,7 +519,7 @@ bool VolumetricSvo::locate(const WorldPos& p, double maxDistance, NavLocation& o
 void VolumetricSvo::fineNeighbors(const FineNodeRef& node, std::vector<FineEdge>& out) const {
     const SvoTile* t = impl_->tile(node.tile);
     if (!t || node.node >= t->leaves.size()) return;
-    const WorldPos c = t->leafCenter(node.node);
+    const DVec3 c = t->leafCenter(node.node);
     for (u32 k = t->adjStart[node.node]; k < t->adjStart[node.node + 1]; ++k) {
         const u32 nl = t->adj[k];
         out.push_back({FineNodeRef{t->key, nl}, static_cast<float>(distance(c, t->leafCenter(nl))), impl_->leafObstacle(*t, nl),
@@ -526,18 +535,18 @@ void VolumetricSvo::fineNeighbors(const FineNodeRef& node, std::vector<FineEdge>
     }
 }
 
-WorldPos VolumetricSvo::fineNodePosition(const FineNodeRef& node) const {
+DVec3 VolumetricSvo::fineNodePosition(const FineNodeRef& node) const {
     const SvoTile* t = impl_->tile(node.tile);
-    return t && node.node < t->leaves.size() ? t->leafCenter(node.node) : WorldPos{};
+    return t && node.node < t->leaves.size() ? t->leafCenter(node.node) : DVec3{};
 }
-double3 VolumetricSvo::fineNodeNormal(const FineNodeRef&) const { return {0, 1, 0}; }
+DVec3 VolumetricSvo::fineNodeNormal(const FineNodeRef&) const { return {0, 1, 0}; }
 ObstacleId VolumetricSvo::fineNodeObstacle(const FineNodeRef& node) const {
     const SvoTile* t = impl_->tile(node.tile);
     return t && node.node < t->leaves.size() ? impl_->leafObstacle(*t, node.node) : kNoObstacle;
 }
 
-void VolumetricSvo::fineNodesInBox(const Aabb3d& box, u8 level, std::vector<FineNodeRef>& out) const {
-    const TileKey k0 = tileAt(box.min, level), k1 = tileAt(box.max, level);
+void VolumetricSvo::fineNodesInBox(const DAabb& box, u8 level, std::vector<FineNodeRef>& out) const {
+    const TileKey k0 = tileAt(box.lower, level), k1 = tileAt(box.upper, level);
     for (i32 z = k0.z; z <= k1.z; ++z) {
         for (i32 y = k0.y; y <= k1.y; ++y) {
             for (i32 x = k0.x; x <= k1.x; ++x) {
@@ -548,14 +557,14 @@ void VolumetricSvo::fineNodesInBox(const Aabb3d& box, u8 level, std::vector<Fine
                 k.level = level;
                 const SvoTile* t = impl_->tile(k);
                 if (!t) continue;
-                const double3 lo = (box.min - t->minCorner) / t->unit, hi = (box.max - t->minCorner) / t->unit;
+                const DVec3 lo = (box.lower - t->minCorner) / t->unit, hi = (box.upper - t->minCorner) / t->unit;
                 const double N = static_cast<double>(1u << t->D);
-                const u32 ulo[3] = {static_cast<u32>(std::clamp(std::floor(lo.x), 0.0, N)),
-                                    static_cast<u32>(std::clamp(std::floor(lo.y), 0.0, N)),
-                                    static_cast<u32>(std::clamp(std::floor(lo.z), 0.0, N))};
-                const u32 uhi[3] = {static_cast<u32>(std::clamp(std::ceil(hi.x), 0.0, N)),
-                                    static_cast<u32>(std::clamp(std::ceil(hi.y), 0.0, N)),
-                                    static_cast<u32>(std::clamp(std::ceil(hi.z), 0.0, N))};
+                const u32 ulo[3] = {static_cast<u32>(std::clamp(cyskalyr::floor(lo.x), 0.0, N)),
+                                    static_cast<u32>(std::clamp(cyskalyr::floor(lo.y), 0.0, N)),
+                                    static_cast<u32>(std::clamp(cyskalyr::floor(lo.z), 0.0, N))};
+                const u32 uhi[3] = {static_cast<u32>(std::clamp(cyskalyr::ceil(hi.x), 0.0, N)),
+                                    static_cast<u32>(std::clamp(cyskalyr::ceil(hi.y), 0.0, N)),
+                                    static_cast<u32>(std::clamp(cyskalyr::ceil(hi.z), 0.0, N))};
                 std::vector<u32> leaves;
                 Impl::collect(*t, ulo, uhi, leaves);
                 std::sort(leaves.begin(), leaves.end());
@@ -565,14 +574,14 @@ void VolumetricSvo::fineNodesInBox(const Aabb3d& box, u8 level, std::vector<Fine
     }
 }
 
-void VolumetricSvo::smoothPath(const std::vector<FineNodeRef>& corridor, const WorldPos& start, const WorldPos& goal,
+void VolumetricSvo::smoothPath(const std::vector<FineNodeRef>& corridor, const DVec3& start, const DVec3& goal,
                                std::vector<NavWaypoint>& out) const {
-    std::vector<WorldPos> pts;
+    std::vector<DVec3> pts;
     pts.push_back(start);
     for (std::size_t i = 1; i + 1 < corridor.size(); ++i) pts.push_back(fineNodePosition(corridor[i]));
     pts.push_back(goal);
     // Greedy line-of-sight pruning (truth geometry).
-    std::vector<WorldPos> pruned;
+    std::vector<DVec3> pruned;
     std::size_t i = 0;
     pruned.push_back(pts[0]);
     while (i + 1 < pts.size()) {
@@ -585,8 +594,8 @@ void VolumetricSvo::smoothPath(const std::vector<FineNodeRef>& corridor, const W
         NavWaypoint w;
         w.position = pruned[k];
         w.normal = {0, 1, 0};
-        const double3 dir = k + 1 < pruned.size() ? pruned[k + 1] - pruned[k] : (k > 0 ? pruned[k] - pruned[k - 1] : double3{0, 0, 1});
-        w.tangentForward = normalizeOr(dir, double3{0, 0, 1});
+        const DVec3 dir = k + 1 < pruned.size() ? pruned[k + 1] - pruned[k] : (k > 0 ? pruned[k] - pruned[k - 1] : DVec3{0, 0, 1});
+        w.tangentForward = normalizeOr(dir, DVec3{0, 0, 1}, 1e-300);
         NavLocation loc;
         if (locate(pruned[k], impl_->cfg.agentRadius * 2.0, loc)) w.node = loc.node;
         if (k + 1 == pruned.size()) w.flags = Waypoint_Goal;
@@ -594,7 +603,7 @@ void VolumetricSvo::smoothPath(const std::vector<FineNodeRef>& corridor, const W
     }
 }
 
-bool VolumetricSvo::lineOfSight(const WorldPos& a, const WorldPos& b, const INavQueryFilter* filter) const {
+bool VolumetricSvo::lineOfSight(const DVec3& a, const DVec3& b, const INavQueryFilter* filter) const {
     if (!impl_->losTiles(a, b)) return false;
     if (impl_->obstacles && impl_->obstacles->size() > 0) {
         const ObstacleId hit = impl_->obstacles->segmentHit(a, b, impl_->cfg.agentRadius,
@@ -604,12 +613,12 @@ bool VolumetricSvo::lineOfSight(const WorldPos& a, const WorldPos& b, const INav
     return true;
 }
 
-NavRaycastHit VolumetricSvo::raycast(const WorldPos& a, const WorldPos& b, const INavQueryFilter* filter, u32 maxSteps) const {
+NavRaycastHit VolumetricSvo::raycast(const DVec3& a, const DVec3& b, const INavQueryFilter* filter, u32 maxSteps) const {
     NavRaycastHit hit;
-    Aabb3d seg;
+    DAabb seg;
     seg.expand(a);
     seg.expand(b);
-    const TileKey k0 = tileAt(seg.min, 0), k1 = tileAt(seg.max, 0);
+    const TileKey k0 = tileAt(seg.lower, 0), k1 = tileAt(seg.upper, 0);
     double best = 1e300;
     for (i32 z = k0.z; z <= k1.z; ++z) {
         for (i32 y = k0.y; y <= k1.y; ++y) {
@@ -622,13 +631,13 @@ NavRaycastHit VolumetricSvo::raycast(const WorldPos& a, const WorldPos& b, const
                 k.x = x;
                 k.y = y;
                 k.z = z;
-                const Aabb3d tb = tileBounds(k);
-                double t0 = 0, t1 = 0;
-                if (!geom::segmentAabb(a, b, tb.min, tb.max, t0, t1)) continue;
+                const DAabb tb = tileBounds(k);
+                const cyskalyr::TRayInterval<double> span = cyskalyr::intersect(cyskalyr::DSegment{a, b}, tb);
+                if (!span) continue;
                 const u8 l = impl_->bestLevel(k);
                 if (l == 0xFF) {
                     hit.unknown = true;
-                    best = std::min(best, t0);
+                    best = std::min(best, span.entry);
                     continue;
                 }
                 best = std::min(best, Impl::segmentHit(*impl_->tile(k.withLevel(l)), a, b));
@@ -653,7 +662,7 @@ NavRaycastHit VolumetricSvo::raycast(const WorldPos& a, const WorldPos& b, const
     return hit;
 }
 
-bool VolumetricSvo::locateMacro(const WorldPos& p, MacroNodeId& out) const {
+bool VolumetricSvo::locateMacro(const DVec3& p, MacroNodeId& out) const {
     const TileKey k = tileAt(p, 0);
     if (!tileInWorld(k)) return false;
     const u8 l = impl_->bestLevel(k);
@@ -756,13 +765,13 @@ void VolumetricSvo::macroNeighbors(const MacroNodeId& node, std::vector<MacroEdg
     }
 }
 
-MemoryCellKey VolumetricSvo::memoryCellAt(const WorldPos& p) const {
+MemoryCellKey VolumetricSvo::memoryCellAt(const DVec3& p) const {
     return grid3d::memoryCellAt(impl_->cfg.origin, impl_->cfg.tileSize, p);
 }
-Aabb3d VolumetricSvo::memoryCellBounds(const MemoryCellKey& c) const {
+DAabb VolumetricSvo::memoryCellBounds(const MemoryCellKey& c) const {
     return grid3d::memoryCellBounds(impl_->cfg.origin, impl_->cfg.tileSize, c);
 }
-WorldPos VolumetricSvo::memoryCellCenter(const MemoryCellKey& c, const WorldPos&) const { return memoryCellBounds(c).center(); }
+DVec3 VolumetricSvo::memoryCellCenter(const MemoryCellKey& c, const DVec3&) const { return memoryCellBounds(c).center(); }
 void VolumetricSvo::memoryCellNeighbors(const MemoryCellKey& c, std::vector<MemoryCellKey>& out) const {
     grid3d::memoryNeighbors(impl_->cfg.origin, impl_->cfg.tileSize, c, out);
 }

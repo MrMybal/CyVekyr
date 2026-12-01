@@ -51,7 +51,7 @@ struct NavWorldFrameStats {
     double obstacleMs = 0.0;
     double pathMs = 0.0;
     double crowdMs = 0.0;
-    u32 tilesCut = 0;
+    cysokl::u32 tilesCut = 0;
 };
 
 class NavWorld {
@@ -79,12 +79,12 @@ public:
     [[nodiscard]] const NavWorldFrameStats& frameStats() const noexcept;
 
     PathRequestId requestPath(const PathRequestDesc& desc);
-    [[nodiscard]] FastEstimateResult quickProbe(const WorldPos& from, const WorldPos& to, const AgentProfile& profile,
+    [[nodiscard]] FastEstimateResult quickProbe(const cyskalyr::DVec3& from, const cyskalyr::DVec3& to, const AgentProfile& profile,
                                                 const INavKnowledgeView* view = nullptr) const;
-    ObservationResult observe(NavMemoryLayer& layer, LocomotionDomain d, const WorldPos& eye, double radius, double time);
-    FlowFieldId createFlowField(LocomotionDomain d, const WorldPos& goal, const INavKnowledgeView* view = nullptr);
+    ObservationResult observe(NavMemoryLayer& layer, LocomotionDomain d, const cyskalyr::DVec3& eye, double radius, double time);
+    FlowFieldId createFlowField(LocomotionDomain d, const cyskalyr::DVec3& goal, const INavKnowledgeView* view = nullptr);
 
-    void debugDraw(IDebugDraw& draw, u32 flags) const;
+    void debugDraw(IDebugDraw& draw, cysokl::u32 flags) const;
 
 private:
     struct Impl;

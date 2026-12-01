@@ -4,23 +4,29 @@
 
 #include "cyvekyr/core/Types.h"
 
-#include <cmath>
+#include <cyskalyr/core/Math.h>
+#include <cstdlib>
 #include <vector>
+
+using cysokl::u8;
+using cysokl::i32;
+using cyskalyr::DVec3;
+using cyskalyr::DAabb;
 
 namespace cyvekyr::grid3d {
 
-[[nodiscard]] inline TileKey tileAt(const WorldPos& origin, double size, const WorldPos& p, u8 level) {
+[[nodiscard]] inline TileKey tileAt(const DVec3& origin, double size, const DVec3& p, u8 level) {
     TileKey k;
-    k.x = static_cast<i32>(std::floor((p.x - origin.x) / size));
-    k.y = static_cast<i32>(std::floor((p.y - origin.y) / size));
-    k.z = static_cast<i32>(std::floor((p.z - origin.z) / size));
+    k.x = cyskalyr::floorToInt((p.x - origin.x) / size);
+    k.y = cyskalyr::floorToInt((p.y - origin.y) / size);
+    k.z = cyskalyr::floorToInt((p.z - origin.z) / size);
     k.level = level;
     return k;
 }
 
-[[nodiscard]] inline Aabb3d tileBounds(const WorldPos& origin, double size, const TileKey& k) {
-    const double3 mn{origin.x + k.x * size, origin.y + k.y * size, origin.z + k.z * size};
-    return Aabb3d::fromMinMax(mn, mn + double3{size, size, size});
+[[nodiscard]] inline DAabb tileBounds(const DVec3& origin, double size, const TileKey& k) {
+    const DVec3 mn{origin.x + k.x * size, origin.y + k.y * size, origin.z + k.z * size};
+    return DAabb(mn, mn + DVec3{size, size, size});
 }
 
 inline void neighbors(const TileKey& k, bool full26, std::vector<TileKey>& out) {
@@ -39,31 +45,31 @@ inline void neighbors(const TileKey& k, bool full26, std::vector<TileKey>& out) 
     }
 }
 
-[[nodiscard]] inline MemoryCellKey memoryCellAt(const WorldPos& origin, double size, const WorldPos& p) {
+[[nodiscard]] inline MemoryCellKey memoryCellAt(const DVec3& origin, double size, const DVec3& p) {
     MemoryCellKey m;
     m.tile = tileAt(origin, size, p, 0);
-    const Aabb3d b = tileBounds(origin, size, m.tile);
+    const DAabb b = tileBounds(origin, size, m.tile);
     const double q = size / 4.0;
     auto idx = [&](double v, double mn) {
-        const int i = static_cast<int>(std::floor((v - mn) / q));
+        const int i = cyskalyr::floorToInt((v - mn) / q);
         return i < 0 ? 0 : (i > 3 ? 3 : i);
     };
-    m.sub = static_cast<u8>(idx(p.x, b.min.x) + 4 * idx(p.y, b.min.y) + 16 * idx(p.z, b.min.z));
+    m.sub = static_cast<u8>(idx(p.x, b.lower.x) + 4 * idx(p.y, b.lower.y) + 16 * idx(p.z, b.lower.z));
     return m;
 }
 
-[[nodiscard]] inline Aabb3d memoryCellBounds(const WorldPos& origin, double size, const MemoryCellKey& c) {
-    const Aabb3d b = tileBounds(origin, size, c.tile);
+[[nodiscard]] inline DAabb memoryCellBounds(const DVec3& origin, double size, const MemoryCellKey& c) {
+    const DAabb b = tileBounds(origin, size, c.tile);
     const double q = size / 4.0;
-    const double3 mn{b.min.x + (c.sub % 4) * q, b.min.y + ((c.sub / 4) % 4) * q, b.min.z + (c.sub / 16) * q};
-    return Aabb3d::fromMinMax(mn, mn + double3{q, q, q});
+    const DVec3 mn{b.lower.x + (c.sub % 4) * q, b.lower.y + ((c.sub / 4) % 4) * q, b.lower.z + (c.sub / 16) * q};
+    return DAabb(mn, mn + DVec3{q, q, q});
 }
 
-inline void memoryNeighbors(const WorldPos& origin, double size, const MemoryCellKey& c, std::vector<MemoryCellKey>& out) {
-    const Aabb3d b = memoryCellBounds(origin, size, c);
-    const double3 ctr = b.center();
+inline void memoryNeighbors(const DVec3& origin, double size, const MemoryCellKey& c, std::vector<MemoryCellKey>& out) {
+    const DAabb b = memoryCellBounds(origin, size, c);
+    const DVec3 ctr = b.center();
     const double q = size / 4.0;
-    const double3 off[6] = {{q, 0, 0}, {-q, 0, 0}, {0, q, 0}, {0, -q, 0}, {0, 0, q}, {0, 0, -q}};
+    const DVec3 off[6] = {{q, 0, 0}, {-q, 0, 0}, {0, q, 0}, {0, -q, 0}, {0, 0, q}, {0, 0, -q}};
     for (const auto& o : off) out.push_back(memoryCellAt(origin, size, ctr + o));
 }
 

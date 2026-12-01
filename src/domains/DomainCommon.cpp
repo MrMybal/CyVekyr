@@ -2,9 +2,16 @@
 #include "cyvekyr/domains/DynamicObstacle.h"
 #include "cyvekyr/domains/NavDomain.h"
 
+#include <cyskalyr/core/Math.h>
 #include <algorithm>
-#include <cmath>
 #include <set>
+
+using cysokl::u8;
+using cysokl::u32;
+using cysokl::u64;
+using cyskalyr::DQuat;
+using cyskalyr::DVec3;
+using cyskalyr::DAabb;
 
 namespace cyvekyr {
 
@@ -13,48 +20,48 @@ namespace cyvekyr {
 // ---------------------------------------------------------------------------------------------
 namespace {
 
-double sdBox(const double3& p, const double3& h) {
-    const double3 q{std::abs(p.x) - h.x, std::abs(p.y) - h.y, std::abs(p.z) - h.z};
-    const double3 qp{std::max(q.x, 0.0), std::max(q.y, 0.0), std::max(q.z, 0.0)};
+double sdBox(const DVec3& p, const DVec3& h) {
+    const DVec3 q{cyskalyr::abs(p.x) - h.x, cyskalyr::abs(p.y) - h.y, cyskalyr::abs(p.z) - h.z};
+    const DVec3 qp{std::max(q.x, 0.0), std::max(q.y, 0.0), std::max(q.z, 0.0)};
     return length(qp) + std::min(std::max(q.x, std::max(q.y, q.z)), 0.0);
 }
 
 } // namespace
 
-double DynamicObstacleSet::signedDistance(const ObstacleDesc& d, const WorldPos& p) {
-    const double3 l = d.rotation.conjugate().rotate(p - d.center);
+double DynamicObstacleSet::signedDistance(const ObstacleDesc& d, const DVec3& p) {
+    const DVec3 l = cyskalyr::rotate(cyskalyr::conjugate(d.rotation), p - d.center);
     switch (d.shape) {
     case ObstacleShape::Box: return sdBox(l, d.halfExtents);
     case ObstacleShape::Cylinder: {
-        const double radial = std::sqrt(l.x * l.x + l.z * l.z) - d.radius;
-        const double axial = std::abs(l.y) - d.halfHeight;
-        const double outside = std::sqrt(std::max(radial, 0.0) * std::max(radial, 0.0) +
+        const double radial = cyskalyr::sqrt(l.x * l.x + l.z * l.z) - d.radius;
+        const double axial = cyskalyr::abs(l.y) - d.halfHeight;
+        const double outside = cyskalyr::sqrt(std::max(radial, 0.0) * std::max(radial, 0.0) +
                                          std::max(axial, 0.0) * std::max(axial, 0.0));
         return outside + std::min(std::max(radial, axial), 0.0);
     }
     case ObstacleShape::Capsule: {
         const double y = std::clamp(l.y, -d.halfHeight, d.halfHeight);
-        return length(double3{l.x, l.y - y, l.z}) - d.radius;
+        return length(DVec3{l.x, l.y - y, l.z}) - d.radius;
     }
     case ObstacleShape::Convex: {
         if (d.planes.empty()) return sdBox(l, d.halfExtents);
         double m = -1e300;
-        for (const auto& pl : d.planes) m = std::max(m, dot(pl.normal, l) - pl.offset);
+        for (const auto& pl : d.planes) m = std::max(m, cyskalyr::signedDistance(pl, l));
         return m;
     }
     }
     return 1e300;
 }
 
-Aabb3d DynamicObstacleSet::bounds(const ObstacleDesc& d) {
-    double3 h = d.halfExtents;
+DAabb DynamicObstacleSet::bounds(const ObstacleDesc& d) {
+    DVec3 h = d.halfExtents;
     if (d.shape == ObstacleShape::Cylinder) h = {d.radius, d.halfHeight, d.radius};
     if (d.shape == ObstacleShape::Capsule) h = {d.radius, d.halfHeight + d.radius, d.radius};
     // Rotated local box -> world AABB.
-    Aabb3d b;
+    DAabb b;
     for (int i = 0; i < 8; ++i) {
-        const double3 c{(i & 1) ? h.x : -h.x, (i & 2) ? h.y : -h.y, (i & 4) ? h.z : -h.z};
-        b.expand(d.center + d.rotation.rotate(c));
+        const DVec3 c{(i & 1) ? h.x : -h.x, (i & 2) ? h.y : -h.y, (i & 4) ? h.z : -h.z};
+        b.expand(d.center + cyskalyr::rotate(d.rotation, c));
     }
     return b;
 }
@@ -62,7 +69,7 @@ Aabb3d DynamicObstacleSet::bounds(const ObstacleDesc& d) {
 ObstacleId DynamicObstacleSet::add(const ObstacleDesc& desc) {
     Slot s;
     s.desc = desc;
-    s.desc.rotation = desc.rotation.normalized();
+    s.desc.rotation = cyskalyr::normalizeOr(desc.rotation, cyskalyr::DQuat::identity(), 0.0);
     s.bounds = bounds(s.desc);
     s.alive = true;
     // Reuse the first free slot (ids stay small and deterministic).
@@ -99,12 +106,12 @@ bool DynamicObstacleSet::setState(ObstacleId id, ObstacleState st) {
     return true;
 }
 
-bool DynamicObstacleSet::setTransform(ObstacleId id, const WorldPos& center, const Quatd& rotation) {
+bool DynamicObstacleSet::setTransform(ObstacleId id, const DVec3& center, const DQuat& rotation) {
     if (id == kNoObstacle || id > slots_.size() || !slots_[id - 1].alive) return false;
     Slot& s = slots_[id - 1];
-    const Aabb3d old = s.bounds;
+    const DAabb old = s.bounds;
     s.desc.center = center;
-    s.desc.rotation = rotation.normalized();
+    s.desc.rotation = cyskalyr::normalizeOr(rotation, cyskalyr::DQuat::identity(), 0.0);
     s.bounds = bounds(s.desc);
     ++revision_;
     dirty_.push_back({revision_, old});
@@ -127,30 +134,30 @@ ObstacleState DynamicObstacleSet::state(ObstacleId id) const {
     return d ? d->state : ObstacleState::Open;
 }
 
-double DynamicObstacleSet::signedDistance(ObstacleId id, const WorldPos& p) const {
+double DynamicObstacleSet::signedDistance(ObstacleId id, const DVec3& p) const {
     const ObstacleDesc* d = get(id);
     return d ? signedDistance(*d, p) : 1e300;
 }
 
-Aabb3d DynamicObstacleSet::bounds(ObstacleId id) const {
-    if (id == kNoObstacle || id > slots_.size() || !slots_[id - 1].alive) return Aabb3d{};
+DAabb DynamicObstacleSet::bounds(ObstacleId id) const {
+    if (id == kNoObstacle || id > slots_.size() || !slots_[id - 1].alive) return DAabb{};
     return slots_[id - 1].bounds;
 }
 
-void DynamicObstacleSet::query(const Aabb3d& region, std::vector<ObstacleId>& out) const {
+void DynamicObstacleSet::query(const DAabb& region, std::vector<ObstacleId>& out) const {
     for (std::size_t i = 0; i < slots_.size(); ++i) {
-        if (slots_[i].alive && slots_[i].bounds.overlaps(region)) out.push_back(static_cast<ObstacleId>(i + 1));
+        if (slots_[i].alive && cyskalyr::overlaps(slots_[i].bounds, region)) out.push_back(static_cast<ObstacleId>(i + 1));
     }
 }
 
-ObstacleId DynamicObstacleSet::firstOverlapping(const Aabb3d& box, double inflate, bool onlyBlocking) const {
-    const Aabb3d q = box.inflated(inflate);
-    const double3 c = box.center();
-    const double3 h = box.extents();
+ObstacleId DynamicObstacleSet::firstOverlapping(const DAabb& box, double inflate, bool onlyBlocking) const {
+    const DAabb q = cyskalyr::inflated(box, inflate);
+    const DVec3 c = box.center();
+    const DVec3 h = box.extents();
     const double halfDiag = length(h);
     for (std::size_t i = 0; i < slots_.size(); ++i) {
         const Slot& s = slots_[i];
-        if (!s.alive || !s.bounds.overlaps(q)) continue;
+        if (!s.alive || !cyskalyr::overlaps(s.bounds, q)) continue;
         if (onlyBlocking && s.desc.state == ObstacleState::Open) continue;
         // Conservative sphere test around the box centre, refined by the box corners' closest point.
         if (signedDistance(s.desc, c) <= halfDiag + inflate) return static_cast<ObstacleId>(i + 1);
@@ -158,7 +165,7 @@ ObstacleId DynamicObstacleSet::firstOverlapping(const Aabb3d& box, double inflat
     return kNoObstacle;
 }
 
-void DynamicObstacleSet::dirtyRegionsSince(u64 sinceRevision, std::vector<Aabb3d>& out) const {
+void DynamicObstacleSet::dirtyRegionsSince(u64 sinceRevision, std::vector<DAabb>& out) const {
     for (const auto& d : dirty_) {
         if (d.revision > sinceRevision) out.push_back(d.region);
     }
@@ -186,19 +193,19 @@ bool INavDomain::buildTileNow(const TileKey& key) {
     return true;
 }
 
-u32 INavDomain::buildTilesInRegion(const Aabb3d& region, u8 level) {
+u32 INavDomain::buildTilesInRegion(const DAabb& region, u8 level) {
     std::set<TileKey> keys;
     const double step = tileSize(level) * 0.5;
-    const double3 ext = region.max - region.min;
-    const int nx = std::max(1, static_cast<int>(std::ceil(ext.x / step)) + 1);
-    const int ny = std::max(1, static_cast<int>(std::ceil(ext.y / step)) + 1);
-    const int nz = std::max(1, static_cast<int>(std::ceil(ext.z / step)) + 1);
+    const DVec3 ext = region.upper - region.lower;
+    const int nx = std::max(1, cyskalyr::ceilToInt(ext.x / step) + 1);
+    const int ny = std::max(1, cyskalyr::ceilToInt(ext.y / step) + 1);
+    const int nz = std::max(1, cyskalyr::ceilToInt(ext.z / step) + 1);
     for (int iz = 0; iz < nz; ++iz) {
         for (int iy = 0; iy < ny; ++iy) {
             for (int ix = 0; ix < nx; ++ix) {
-                const WorldPos p{std::min(region.max.x, region.min.x + ix * step),
-                                 std::min(region.max.y, region.min.y + iy * step),
-                                 std::min(region.max.z, region.min.z + iz * step)};
+                const DVec3 p{std::min(region.upper.x, region.lower.x + ix * step),
+                                 std::min(region.upper.y, region.lower.y + iy * step),
+                                 std::min(region.upper.z, region.lower.z + iz * step)};
                 const TileKey k = tileAt(p, level);
                 if (tileInWorld(k)) keys.insert(k);
             }
@@ -212,7 +219,7 @@ u32 INavDomain::buildTilesInRegion(const Aabb3d& region, u8 level) {
     return built;
 }
 
-bool INavDomain::lineOfSight(const WorldPos& a, const WorldPos& b, const INavQueryFilter* filter) const {
+bool INavDomain::lineOfSight(const DVec3& a, const DVec3& b, const INavQueryFilter* filter) const {
     const NavRaycastHit hit = raycast(a, b, filter, 1u << 20);
     return !hit.blocked && !hit.unknown;
 }

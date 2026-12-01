@@ -22,7 +22,7 @@ namespace cyvekyr {
 
 class TileStreamer;
 
-enum class PathStage : u8 {
+enum class PathStage : cysokl::u8 {
     Estimated = 0, ///< LOD 0 only (macro pending)
     Macro,         ///< LOD 1 route available, refinement pending
     Refining,      ///< LOD 2 search in progress
@@ -31,7 +31,7 @@ enum class PathStage : u8 {
     Failed,
 };
 
-enum PathFlags : u32 {
+enum PathFlags : cysokl::u32 {
     PathFlag_None = 0u,
     PathFlag_PathInvalidatedByDiscovery = 1u << 0, ///< A discovery broke the active path (replanned).
     PathFlag_UsesUnknownTerritory = 1u << 1,
@@ -40,11 +40,11 @@ enum PathFlags : u32 {
 };
 
 struct PathRequestDesc {
-    WorldPos start{};
-    WorldPos goal{};
+    cyskalyr::DVec3 start{};
+    cyskalyr::DVec3 goal{};
     AgentProfile profile{};
     const INavKnowledgeView* view = nullptr; ///< nullptr => omniscient
-    u8 priority = 128;                       ///< lower = sooner
+    cysokl::u8 priority = 128;                       ///< lower = sooner
 };
 
 struct PathState {
@@ -56,17 +56,17 @@ struct PathState {
     MacroPath macro;
     std::vector<NavWaypoint> refined; ///< From the agent position to the window end (or goal).
     bool refinedReachesGoal = false;
-    WorldPos agentPos{};
-    u32 flags = PathFlag_None;
-    u32 version = 0;      ///< Bumped whenever macro / refined data change.
-    u32 replans = 0;
-    u32 refinements = 0;
+    cyskalyr::DVec3 agentPos{};
+    cysokl::u32 flags = PathFlag_None;
+    cysokl::u32 version = 0;      ///< Bumped whenever macro / refined data change.
+    cysokl::u32 replans = 0;
+    cysokl::u32 refinements = 0;
     double computeMs = 0.0;
 };
 
 struct AnytimeConfig {
     double sliceMs = 0.35;        ///< Max slice per job before yielding to the next one.
-    u32 maxReplans = 12;
+    cysokl::u32 maxReplans = 12;
     double reRefineFraction = 0.5; ///< Re-refine when the remaining refined length < fraction * window.
     bool syncBuildWithoutStreamer = true; ///< No streamer: build missing window tiles inline.
     float tileRequestPriority = -100.0f;
@@ -91,9 +91,9 @@ public:
     void cancel(PathRequestId id);
     [[nodiscard]] const PathState* get(PathRequestId id) const;
     /// Feeds the agent position: slides the LOD-2 window and replans when needed.
-    void updateAgentPosition(PathRequestId id, const WorldPos& position);
+    void updateAgentPosition(PathRequestId id, const cyskalyr::DVec3& position);
     /// Forces a replan (e.g. PathFlag_PathInvalidatedByDiscovery).
-    void invalidate(PathRequestId id, u32 reasonFlags);
+    void invalidate(PathRequestId id, cysokl::u32 reasonFlags);
     /// Runs queued work for at most budgetMs.
     void step(double budgetMs);
     /// Current best estimate (ExactReady once complete).

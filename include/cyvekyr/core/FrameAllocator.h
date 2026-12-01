@@ -117,7 +117,7 @@ public:
     [[nodiscard]] std::size_t highWater() const noexcept { return highWater_; }
 
 private:
-    u8* base_ = nullptr;
+    cysokl::u8* base_ = nullptr;
     std::size_t capacity_ = 0;
     std::size_t offset_ = 0;
     std::size_t highWater_ = 0;
@@ -127,10 +127,10 @@ private:
 class ThreadFrameAllocators {
 public:
     ThreadFrameAllocators() = default;
-    ThreadFrameAllocators(u32 workers, std::size_t bytesPerWorker);
-    void init(u32 workers, std::size_t bytesPerWorker);
-    [[nodiscard]] FrameAllocator& forWorker(u32 worker) noexcept { return allocators_[worker]; }
-    [[nodiscard]] u32 workerCount() const noexcept { return static_cast<u32>(allocators_.size()); }
+    ThreadFrameAllocators(cysokl::u32 workers, std::size_t bytesPerWorker);
+    void init(cysokl::u32 workers, std::size_t bytesPerWorker);
+    [[nodiscard]] FrameAllocator& forWorker(cysokl::u32 worker) noexcept { return allocators_[worker]; }
+    [[nodiscard]] cysokl::u32 workerCount() const noexcept { return static_cast<cysokl::u32>(allocators_.size()); }
     void resetAll() noexcept;
 
 private:

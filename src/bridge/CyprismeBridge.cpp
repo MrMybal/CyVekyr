@@ -4,6 +4,9 @@
 
 #include <string>
 
+using cysokl::u32;
+using cyskalyr::DVec3;
+
 namespace cyvekyr::bridge {
 
 CyprismeGeometryProvider::CyprismeGeometryProvider(const CyprismeBridgeOptions& options) : options_(options) {
@@ -28,7 +31,7 @@ Status CyprismeGeometryProvider::addInstance(const cyprisme::CyprismeAsset& asse
             t < geo.triangleFlags.size() ? geo.triangleFlags[t] : cyprisme::SurfaceFlags::DefaultOpaque;
         if (options_.excludeRenderOnly && cyprisme::hasFlag(sf, cyprisme::SurfaceFlags::RenderOnly)) continue;
         if (options_.requireBlocksCollision && !cyprisme::hasFlag(sf, cyprisme::SurfaceFlags::BlocksCollision)) continue;
-        WorldPos v[3];
+        DVec3 v[3];
         bool ok = true;
         for (int k = 0; k < 3; ++k) {
             const u32 idx = geo.indices[t * 3u + static_cast<std::size_t>(k)];

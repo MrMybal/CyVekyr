@@ -22,20 +22,20 @@
 
 namespace cyvekyr {
 
-enum class SearchStatusMacro : u8 { Idle, Running, Found, Failed };
+enum class SearchStatusMacro : cysokl::u8 { Idle, Running, Found, Failed };
 
-inline constexpr u32 kUnknownComponent = 0u;  ///< Virtual component of all unbuilt territory.
-inline constexpr u32 kNoComponent = 0xFFFFFFFFu;
+inline constexpr cysokl::u32 kUnknownComponent = 0u;  ///< Virtual component of all unbuilt territory.
+inline constexpr cysokl::u32 kNoComponent = 0xFFFFFFFFu;
 
 struct MacroPath {
     bool found = false;
     std::vector<MacroNodeId> nodes;
-    std::vector<WorldPos> points; ///< start, node positions..., goal
+    std::vector<cyskalyr::DVec3> points; ///< start, node positions..., goal
     double cost = 0.0;
     bool usesUnknown = false;
     bool usesEstimated = false;
     std::vector<ObstacleId> obstacles; ///< Obstacles crossed while believed passable.
-    u32 expanded = 0;
+    cysokl::u32 expanded = 0;
     [[nodiscard]] double length() const {
         double l = 0.0;
         for (std::size_t i = 1; i < points.size(); ++i) l += distance(points[i - 1], points[i]);
@@ -44,12 +44,12 @@ struct MacroPath {
 };
 
 struct MacroSearchParams {
-    WorldPos start{};
-    WorldPos goal{};
+    cyskalyr::DVec3 start{};
+    cyskalyr::DVec3 goal{};
     const INavKnowledgeView* view = nullptr; ///< nullptr => omniscient truth.
     float unknownCostMultiplier = 1.0f;      ///< Used when view == nullptr.
     std::vector<MacroNodeId> banned;         ///< Nodes excluded (failed refinement windows).
-    u32 maxNodes = 200000;
+    cysokl::u32 maxNodes = 200000;
     bool allowUnknownJumps = true;
 };
 
@@ -62,9 +62,9 @@ public:
     /// Rebuilds connectivity components if the domain changed (amortised, call once per frame).
     /// Returns true if a rebuild happened.
     bool updateComponents();
-    [[nodiscard]] u64 componentRevision() const noexcept { return compRevision_; }
+    [[nodiscard]] cysokl::u64 componentRevision() const noexcept { return compRevision_; }
     /// Component of a macro node: kUnknownComponent for unbuilt territory, kNoComponent if unknown id.
-    [[nodiscard]] u32 componentOf(const MacroNodeId& node, bool withObstacles) const;
+    [[nodiscard]] cysokl::u32 componentOf(const MacroNodeId& node, bool withObstacles) const;
     /// True if `a` and `b` provably cannot be connected (static map or with truth obstacles).
     [[nodiscard]] bool definitelyDisconnected(const MacroNodeId& a, const MacroNodeId& b, bool withObstacles) const;
 
@@ -79,8 +79,8 @@ public:
     class Search {
     public:
         void begin(const HpaGraph& graph, const MacroSearchParams& params);
-        SearchStatusMacro step(u32 maxExpansions);
-        SearchStatusMacro stepUntil(std::chrono::steady_clock::time_point deadline, u32 checkEvery = 8);
+        SearchStatusMacro step(cysokl::u32 maxExpansions);
+        SearchStatusMacro stepUntil(std::chrono::steady_clock::time_point deadline, cysokl::u32 checkEvery = 8);
         [[nodiscard]] SearchStatusMacro status() const noexcept { return status_; }
         [[nodiscard]] const MacroPath& result() const noexcept { return path_; }
 
@@ -89,12 +89,12 @@ public:
             double g = 1e300;
             MacroNodeId parent{};
             bool closed = false;
-            u8 edgeFlags = 0;
+            cysokl::u8 edgeFlags = 0;
             ObstacleId edgeObstacle = kNoObstacle;
         };
         struct OpenEntry {
             double f;
-            u64 order;
+            cysokl::u64 order;
             MacroNodeId node;
             bool operator<(const OpenEntry& o) const {
                 if (f != o.f) return f > o.f;
@@ -102,7 +102,7 @@ public:
             }
         };
         void neighbors(const MacroNodeId& n, std::vector<MacroEdge>& out) const;
-        [[nodiscard]] WorldPos pos(const MacroNodeId& n) const;
+        [[nodiscard]] cyskalyr::DVec3 pos(const MacroNodeId& n) const;
         void finish(const MacroNodeId& end);
         [[nodiscard]] bool isUnknownForView(const MacroNodeId& n) const;
 
@@ -115,7 +115,7 @@ public:
         std::vector<MacroEdge> edges_;
         MacroPath path_;
         SearchStatusMacro status_ = SearchStatusMacro::Idle;
-        u64 order_ = 0;
+        cysokl::u64 order_ = 0;
     };
 
     /// Synchronous macro query.
@@ -123,12 +123,12 @@ public:
 
 private:
     const INavDomain& domain_;
-    std::unordered_map<MacroNodeId, u32, MacroNodeIdHash> compStatic_;
-    std::unordered_map<MacroNodeId, u32, MacroNodeIdHash> compDynamic_;
-    std::unordered_map<MacroNodeId, u32, MacroNodeIdHash> compBuilt_;
-    u64 domainRevisionSeen_ = 0;
-    u64 obstacleStateSeen_ = ~0ull;
-    u64 compRevision_ = 0;
+    std::unordered_map<MacroNodeId, cysokl::u32, MacroNodeIdHash> compStatic_;
+    std::unordered_map<MacroNodeId, cysokl::u32, MacroNodeIdHash> compDynamic_;
+    std::unordered_map<MacroNodeId, cysokl::u32, MacroNodeIdHash> compBuilt_;
+    cysokl::u64 domainRevisionSeen_ = 0;
+    cysokl::u64 obstacleStateSeen_ = ~0ull;
+    cysokl::u64 compRevision_ = 0;
 };
 
 } // namespace cyvekyr

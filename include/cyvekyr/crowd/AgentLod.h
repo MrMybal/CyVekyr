@@ -12,24 +12,24 @@
 
 namespace cyvekyr {
 
-enum class AgentLodLevel : u8 { Lod0_Near = 0, Lod1_Mid = 1, Lod2_Far = 2, Lod3_Analytical = 3 };
+enum class AgentLodLevel : cysokl::u8 { Lod0_Near = 0, Lod1_Mid = 1, Lod2_Far = 2, Lod3_Analytical = 3 };
 
 struct AgentLodConfig {
     float nearDistance = 40.0f;
     float midDistance = 120.0f;
     float farDistance = 300.0f;
-    u32 midPeriod = 2;   ///< 2..4
-    u32 farPeriod = 8;   ///< 8..16
-    u32 updatePeriod = 4;
+    cysokl::u32 midPeriod = 2;   ///< 2..4
+    cysokl::u32 farPeriod = 8;   ///< 8..16
+    cysokl::u32 updatePeriod = 4;
     float hysteresis = 0.1f;
 };
 
 [[nodiscard]] inline AgentLodLevel classifyLod(float distance, AgentLodLevel current, const AgentLodConfig& c) {
     const float th[3] = {c.nearDistance, c.midDistance, c.farDistance};
-    u32 lvl = 3;
-    for (u32 i = 0; i < 3; ++i) {
+    cysokl::u32 lvl = 3;
+    for (cysokl::u32 i = 0; i < 3; ++i) {
         // Hysteresis: an agent keeps its finer level slightly beyond the threshold.
-        const float t = static_cast<u32>(current) <= i ? th[i] * (1.0f + c.hysteresis) : th[i];
+        const float t = static_cast<cysokl::u32>(current) <= i ? th[i] * (1.0f + c.hysteresis) : th[i];
         if (distance < t) {
             lvl = i;
             break;
@@ -39,7 +39,7 @@ struct AgentLodConfig {
 }
 
 /// True if the agent runs its (avoidance) update this frame.
-[[nodiscard]] inline bool lodDue(AgentLodLevel l, u32 agentIndex, u32 frame, const AgentLodConfig& c) {
+[[nodiscard]] inline bool lodDue(AgentLodLevel l, cysokl::u32 agentIndex, cysokl::u32 frame, const AgentLodConfig& c) {
     switch (l) {
     case AgentLodLevel::Lod0_Near: return true;
     case AgentLodLevel::Lod1_Mid: return ((frame + agentIndex) % (c.midPeriod == 0 ? 1u : c.midPeriod)) == 0;

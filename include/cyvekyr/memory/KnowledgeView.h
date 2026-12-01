@@ -21,7 +21,7 @@
 
 namespace cyvekyr {
 
-enum class KnowledgeMode : u8 { Omniscient = 0, KnownMap_DynamicFog = 1, PartialMemory = 2, NaiveExplorer = 3 };
+enum class KnowledgeMode : cysokl::u8 { Omniscient = 0, KnownMap_DynamicFog = 1, PartialMemory = 2, NaiveExplorer = 3 };
 
 [[nodiscard]] constexpr const char* toString(KnowledgeMode m) {
     switch (m) {
@@ -35,7 +35,7 @@ enum class KnowledgeMode : u8 { Omniscient = 0, KnownMap_DynamicFog = 1, Partial
 
 class LayeredKnowledgeView final : public INavKnowledgeView {
 public:
-    static constexpr u32 kMaxLayers = 4;
+    static constexpr cysokl::u32 kMaxLayers = 4;
 
     explicit LayeredKnowledgeView(KnowledgeMode mode = KnowledgeMode::Omniscient, const DynamicObstacleSet* truth = nullptr);
 
@@ -45,8 +45,8 @@ public:
     /// Appends a layer (personal first). Returns false when 4 layers are already stacked.
     bool pushLayer(const NavMemoryLayer* layer);
     void clearLayers() noexcept;
-    [[nodiscard]] u32 layerCount() const noexcept { return count_; }
-    [[nodiscard]] const NavMemoryLayer* layer(u32 i) const noexcept { return i < count_ ? layers_[i] : nullptr; }
+    [[nodiscard]] cysokl::u32 layerCount() const noexcept { return count_; }
+    [[nodiscard]] const NavMemoryLayer* layer(cysokl::u32 i) const noexcept { return i < count_ ? layers_[i] : nullptr; }
     void setUnknownAreaCostMultiplier(float m) noexcept { unknownMult_ = m; ++localRevision_; }
 
     /// Freshest believed state across layers (Unknown if nobody saw it).
@@ -57,18 +57,18 @@ public:
     [[nodiscard]] bool isOmniscient() const override { return mode_ == KnowledgeMode::Omniscient; }
     [[nodiscard]] bool knowsStaticMap() const override;
     [[nodiscard]] bool isCellKnown(LocomotionDomain domain, const MemoryCellKey& cell) const override;
-    [[nodiscard]] u32 knownCellCount(LocomotionDomain domain, const TileKey& tile) const override;
+    [[nodiscard]] cysokl::u32 knownCellCount(LocomotionDomain domain, const TileKey& tile) const override;
     [[nodiscard]] float unknownCostMultiplier() const override { return unknownMult_; }
     [[nodiscard]] float cellCostMultiplier(LocomotionDomain domain, const MemoryCellKey& cell) const override;
-    [[nodiscard]] u64 revision() const override;
+    [[nodiscard]] cysokl::u64 revision() const override;
 
 private:
     KnowledgeMode mode_;
     const DynamicObstacleSet* truth_;
     std::array<const NavMemoryLayer*, kMaxLayers> layers_{};
-    u32 count_ = 0;
+    cysokl::u32 count_ = 0;
     float unknownMult_ = 1.0f;
-    u64 localRevision_ = 1;
+    cysokl::u64 localRevision_ = 1;
 };
 
 } // namespace cyvekyr

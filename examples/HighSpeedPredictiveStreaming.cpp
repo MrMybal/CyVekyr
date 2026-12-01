@@ -7,6 +7,9 @@
 
 #include <cstdio>
 
+using cysokl::u32;
+using cyskalyr::DVec3;
+
 using namespace cyvekyr;
 
 int main() {
@@ -35,7 +38,7 @@ int main() {
                 s->estimate.confidence, s->estimate.initialDirection.x, s->estimate.initialDirection.y,
                 s->estimate.initialDirection.z, s->estimate.usesUnknownTerritory);
 
-    WorldPos car = inv.position;
+    DVec3 car = inv.position;
     const double dt = 1.0 / 60.0;
     for (int frame = 0; frame < 6000 && s->stage != PathStage::Complete; ++frame) {
         car.x = std::min(car.x + 200.0 * dt, rq.goal.x);

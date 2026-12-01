@@ -14,15 +14,15 @@
 namespace cyvekyr {
 
 struct NavInvokerDesc {
-    WorldPos position{};
-    double3 velocity{};
+    cyskalyr::DVec3 position{};
+    cyskalyr::DVec3 velocity{};
     double radius = 48.0;                  ///< Near radius (always requested).
     double predictiveSpeedThreshold = 15.0; ///< m/s above which the forward cone kicks in.
     double lookAheadSeconds = 2.0;
     double maxDeceleration = 12.0;         ///< m/s^2, braking distance term.
     double coneHalfAngleDeg = 20.0;        ///< Cone aperture at the threshold speed (narrows with speed).
     double levelSpeedStep = 40.0;          ///< Speed per resolution level (L = floor(log2(v / step))).
-    u32 domainMask = 0x7u;                 ///< Bit per LocomotionDomain.
+    cysokl::u32 domainMask = 0x7u;                 ///< Bit per LocomotionDomain.
     float priorityBias = 0.0f;             ///< Added to priorities (lower = sooner).
 };
 
@@ -43,7 +43,7 @@ public:
     explicit NavInvoker(const NavInvokerDesc& desc) : desc_(desc) {}
 
     void setDesc(const NavInvokerDesc& d) { desc_ = d; }
-    void setMotion(const WorldPos& position, const double3& velocity) {
+    void setMotion(const cyskalyr::DVec3& position, const cyskalyr::DVec3& velocity) {
         desc_.position = position;
         desc_.velocity = velocity;
     }
@@ -52,7 +52,7 @@ public:
     [[nodiscard]] double speed() const { return length(desc_.velocity); }
     [[nodiscard]] bool isPredictive() const { return speed() > desc_.predictiveSpeedThreshold; }
     [[nodiscard]] double lookAheadDistance() const;
-    [[nodiscard]] u8 resolutionLevel(u8 maxLevel) const;
+    [[nodiscard]] cysokl::u8 resolutionLevel(cysokl::u8 maxLevel) const;
     [[nodiscard]] double coneHalfAngleRad() const;
 
     /// Appends deduplicated tile requests for `domain` (sorted by priority).

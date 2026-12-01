@@ -17,12 +17,21 @@
 #include "cyvekyr/pathfinding/FlowField.h"
 #include "cyvekyr/world/NavWorld.h"
 
+#include <cyskalyr/core/Math.h>
 #include <atomic>
 #include <cstdlib>
 #include <new>
-#include <random>
+#include <cysokl/types/Random.h>
+#include <cyskalyr/random/Distributions.h>
 #include <thread>
 #include <unordered_map>
+
+using cysokl::u8;
+using cysokl::u32;
+using cysokl::u64;
+using cyskalyr::Vec3;
+using cyskalyr::DVec3;
+using cyskalyr::DAabb;
 
 static std::atomic<unsigned long long> g_allocs{0};
 static std::atomic<bool> g_counting{false};
@@ -53,21 +62,25 @@ struct Scene {
         for (int i = 0; i < 8; ++i) groundGeo.addBox({170.0 + 8.0 * i, 1.5, 120.0 + 22.0 * i}, {1.5, 1.5, 1.5});
         groundGeo.build();
         nav = std::make_unique<GroundNavMesh>(groundGeo, g);
-        nav->buildTilesInRegion(Aabb3d::fromMinMax({0, -1, 0}, {399.9, 3, 399.9}));
+        nav->buildTilesInRegion(DAabb({0, -1, 0}, {399.9, 3, 399.9}));
         toEast = flows.create(*nav, {390, 0, 200});
         toWest = flows.create(*nav, {10, 0, 200});
         flows.get(toEast)->computeAllBuiltTiles();
         flows.get(toWest)->computeAllBuiltTiles();
         flows.reserveRequests(65536);
-        std::mt19937 rng(42);
-        std::uniform_real_distribution<double> U(0.0, 1.0);
-        for (int i = 0; i < 12; ++i) airGeo.addIcosphere({60 + 280 * U(rng), 80 + 30 * U(rng), 60 + 280 * U(rng)}, 4.0 + 4.0 * U(rng), 2);
-        airGeo.setWorldBounds(Aabb3d::fromMinMax({0, 64, 0}, {448, 128, 448}));
+        cysokl::Pcg32 rng(42);
+        const auto U = [](cysokl::Pcg32& g) { return cyskalyr::uniform(g, 0.0, 1.0); };
+        for (int i = 0; i < 12; ++i) {
+            const DVec3 c{60 + 280 * U(rng), 80 + 30 * U(rng), 60 + 280 * U(rng)}; // braces: drawn in order
+            const double r = 4.0 + 4.0 * U(rng);
+            airGeo.addIcosphere(c, r, 2);
+        }
+        airGeo.setWorldBounds(DAabb({0, 64, 0}, {448, 128, 448}));
         airGeo.build();
         SvoConfig sc;
         sc.agentRadius = 0.6;
         svo = std::make_unique<VolumetricSvo>(airGeo, sc);
-        svo->buildTilesInRegion(Aabb3d::fromMinMax({0, 64.5, 0}, {447.9, 127.9, 447.9}));
+        svo->buildTilesInRegion(DAabb({0, 64.5, 0}, {447.9, 127.9, 447.9}));
     }
 };
 
@@ -115,7 +128,7 @@ std::unique_ptr<CrowdSimulator> makeCrowd(IJobSystem* jobs, SimdLevel simd, u32 
         d.maxSpeed = 6.0f;
         c->addAgent(d);
     }
-    const WorldPos viewer{200, 0, 200};
+    const DVec3 viewer{200, 0, 200};
     c->setViewers(&viewer, 1);
     return c;
 }
@@ -176,11 +189,11 @@ TEST_CASE("Crowd.OrcaKernelsAndTangentPlane") {
     for (int f = 0; f < 300; ++f) {
         c.updateCrowd(1.0f / 30.0f);
         minDist = std::min(minDist, distance(c.agentPosition(ia), c.agentPosition(ib)));
-        CHECK(std::abs(c.agentPosition(ia).x) < 1e-6 && std::abs(c.agentPosition(ib).x) < 1e-6);
+        CHECK(cyskalyr::abs(c.agentPosition(ia).x) < 1e-6 && cyskalyr::abs(c.agentPosition(ib).x) < 1e-6);
     }
     CHECK_MSG(minDist > 0.55, "min distance %.3f", minDist);
-    CHECK(distance(c.agentPosition(ia), WorldPos{0, 5, 10}) < 1.2);
-    CHECK(distance(c.agentPosition(ib), WorldPos{0, 5, 0}) < 1.2);
+    CHECK(distance(c.agentPosition(ia), DVec3{0, 5, 10}) < 1.2);
+    CHECK(distance(c.agentPosition(ib), DVec3{0, 5, 0}) < 1.2);
     // 3D: solver keeps the velocity inside the speed sphere and outside the cone.
     OrcaPlane pl{{0, 0, 0.5f}, {0, 0, 1}};
     OrcaPlane scratch[4];
@@ -195,7 +208,7 @@ TEST_CASE("Crowd.FlowFieldReachesGoalAroundObstacles") {
     geo.build();
     UniformGravity g;
     GroundNavMesh nav(geo, g);
-    nav.buildTilesInRegion(Aabb3d::fromMinMax({0, -1, 0}, {95.9, 3, 95.9}));
+    nav.buildTilesInRegion(DAabb({0, -1, 0}, {95.9, 3, 95.9}));
     FlowFieldManager flows;
     const FlowFieldId id = flows.create(nav, {85, 0, 20});
     CrowdConfig cfg;
@@ -214,7 +227,7 @@ TEST_CASE("Crowd.FlowFieldReachesGoalAroundObstacles") {
     // wall and gathered in the goal area.
     auto arrived = [&] {
         u32 n = 0;
-        for (u32 k = 0; k < 200; ++k) n += distance(c.agentPosition(AgentId{k}), WorldPos{85, 0, 20}) < 12.0 ? 1u : 0u;
+        for (u32 k = 0; k < 200; ++k) n += distance(c.agentPosition(AgentId{k}), DVec3{85, 0, 20}) < 12.0 ? 1u : 0u;
         return n;
     };
     for (int f = 0; f < 3000; ++f) {
@@ -255,8 +268,8 @@ TEST_CASE("Crowd.Determinism20kThreadsSimdZeroAlloc") {
     std::unordered_map<long long, std::vector<u32>> cells;
     for (u32 i = 0; i < a.count; ++i) {
         if (!a.active(i)) continue;
-        const long long key = (static_cast<long long>(std::floor(a.px[i])) << 32) ^ static_cast<long long>(std::floor(a.pz[i])) ^
-                              (static_cast<long long>(a.domain[i]) << 60) ^ (static_cast<long long>(std::floor(a.py[i] / 2.0f)) << 48);
+        const long long key = (static_cast<long long>(cyskalyr::floor(a.px[i])) << 32) ^ static_cast<long long>(cyskalyr::floor(a.pz[i])) ^
+                              (static_cast<long long>(a.domain[i]) << 60) ^ (static_cast<long long>(cyskalyr::floor(a.py[i] / 2.0f)) << 48);
         cells[key].push_back(i);
     }
     u32 checked = 0, deep = 0;
@@ -267,14 +280,14 @@ TEST_CASE("Crowd.Determinism20kThreadsSimdZeroAlloc") {
         bool hit = false;
         for (int dx = -1; dx <= 1; ++dx) {
             for (int dz = -1; dz <= 1; ++dz) {
-                const long long key = (static_cast<long long>(std::floor(a.px[i]) + dx) << 32) ^
-                                      static_cast<long long>(std::floor(a.pz[i]) + dz) ^ (static_cast<long long>(a.domain[i]) << 60) ^
-                                      (static_cast<long long>(std::floor(a.py[i] / 2.0f)) << 48);
+                const long long key = (static_cast<long long>(cyskalyr::floor(a.px[i]) + dx) << 32) ^
+                                      static_cast<long long>(cyskalyr::floor(a.pz[i]) + dz) ^ (static_cast<long long>(a.domain[i]) << 60) ^
+                                      (static_cast<long long>(cyskalyr::floor(a.py[i] / 2.0f)) << 48);
                 auto it = cells.find(key);
                 if (it == cells.end()) continue;
                 for (u32 j : it->second) {
                     if (j == i) continue;
-                    const double d = std::sqrt(std::pow(a.px[i] - a.px[j], 2.0) + std::pow(a.py[i] - a.py[j], 2.0) + std::pow(a.pz[i] - a.pz[j], 2.0));
+                    const double d = cyskalyr::sqrt(((a.px[i] - a.px[j]) * (a.px[i] - a.px[j])) + ((a.py[i] - a.py[j]) * (a.py[i] - a.py[j])) + ((a.pz[i] - a.pz[j]) * (a.pz[i] - a.pz[j])));
                     const double pen = (a.radius[i] + a.radius[j]) - d;
                     if (pen > 0.0) sumPen += pen;
                     if (pen > 0.2 * (a.radius[i] + a.radius[j])) hit = true;

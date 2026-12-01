@@ -14,10 +14,17 @@
 #include "cyvekyr/pathfinding/PathQueue.h"
 #include "cyvekyr/streaming/TileStreamer.h"
 
+#include <cyskalyr/core/Math.h>
 #include <algorithm>
 #include <chrono>
-#include <random>
+#include <cysokl/types/Random.h>
+#include <cyskalyr/random/Distributions.h>
 #include <thread>
+
+using cysokl::u32;
+using cysokl::u64;
+using cyskalyr::DVec3;
+using cyskalyr::DAabb;
 
 using namespace cyvekyr;
 
@@ -54,7 +61,7 @@ TEST_CASE("FastEstimate.StatesAndLatency") {
     geo.build();
     UniformGravity g;
     GroundNavMesh nav(geo, g);
-    nav.buildTilesInRegion(Aabb3d::fromMinMax({0, -1, 0}, {255.9, 3, 255.9}));
+    nav.buildTilesInRegion(DAabb({0, -1, 0}, {255.9, 3, 255.9}));
     HpaGraph hpa(nav);
     CHECK(hpa.updateComponents());
     CHECK(!hpa.updateComponents()); // cached until the domain changes
@@ -63,7 +70,7 @@ TEST_CASE("FastEstimate.StatesAndLatency") {
     FastEstimateResult r = quickPassabilityProbe(nav, &hpa, {20, 0, 20}, {40, 0, 25}, prof);
     CHECK(r.state == FeasibilityState::LikelyPassable && r.reason == EstimateReason::ClearLineOfSight);
     CHECK(r.confidence > 0.9f && r.initialDirection.x > 0.9f);
-    CHECK_NEAR(r.estimatedDistance, std::sqrt(400.0 + 25.0), 1e-3);
+    CHECK_NEAR(r.estimatedDistance, cyskalyr::sqrt(400.0 + 25.0), 1e-3);
 
     r = quickPassabilityProbe(nav, &hpa, {20, 0, 20}, {200, 0, 200}, prof);
     CHECK_MSG(r.state == FeasibilityState::DefinitelyBlocked, "%s", toString(r.state));
@@ -90,12 +97,12 @@ TEST_CASE("FastEstimate.StatesAndLatency") {
     CHECK(r.state == FeasibilityState::Uncertain_NeedsRefinement && r.usesUnknownTerritory);
 
     // Latency: random tactical probes over resident data.
-    std::mt19937 rng(5);
-    std::uniform_real_distribution<double> U(5.0, 250.0);
+    cysokl::Pcg32 rng(5);
+    const auto U = [](cysokl::Pcg32& g) { return cyskalyr::uniform(g, 5.0, 250.0); };
     std::vector<double> us;
     us.reserve(4000);
     for (int i = 0; i < 4000; ++i) {
-        const WorldPos a{U(rng), 0, U(rng)}, b{U(rng), 0, U(rng)};
+        const DVec3 a{U(rng), 0, U(rng)}, b{U(rng), 0, U(rng)};
         const auto t0 = std::chrono::steady_clock::now();
         const FastEstimateResult e = quickPassabilityProbe(nav, &hpa, a, b, prof);
         us.push_back(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count());
@@ -171,7 +178,7 @@ TEST_CASE("Anytime.LodProgression20kmUnderFrameBudget") {
     int frames = 0;
     bool sawMacro = false, sawRefined = false;
     u32 lastVersion = 0;
-    WorldPos agent = rq.start;
+    DVec3 agent = rq.start;
     for (; frames < 60000 && s->stage != PathStage::Complete && s->stage != PathStage::Failed; ++frames) {
         streamer.update(1.0 / 60.0);
         const auto t0 = std::chrono::steady_clock::now();
@@ -184,7 +191,7 @@ TEST_CASE("Anytime.LodProgression20kmUnderFrameBudget") {
             sawRefined = true;
             lastVersion = s->version;
             // The agent "drives" to the end of the refined window (sliding LOD-2 window).
-            const WorldPos next = s->refined.back().position;
+            const DVec3 next = s->refined.back().position;
             travelled += distance(agent, next);
             agent = next;
             pf.updateAgentPosition(id, agent);
@@ -221,12 +228,12 @@ TEST_CASE("Anytime.LodProgression20kmUnderFrameBudget") {
 TEST_CASE("Anytime.VolumetricTurnRadiusAndQueueFairness") {
     TriangleMeshProvider geo;
     geo.addIcosphere({64, 64, 64}, 20.0, 3);
-    geo.setWorldBounds(Aabb3d::fromMinMax({0, 0, 0}, {128, 128, 128}));
+    geo.setWorldBounds(DAabb({0, 0, 0}, {128, 128, 128}));
     geo.build();
     SvoConfig cfg;
     cfg.agentRadius = 1.0;
     VolumetricSvo svo(geo, cfg);
-    svo.buildTilesInRegion(Aabb3d::fromMinMax({0, 0, 0}, {127.9, 127.9, 127.9}));
+    svo.buildTilesInRegion(DAabb({0, 0, 0}, {127.9, 127.9, 127.9}));
     AnytimePathfinder pf;
     pf.setDomain(&svo);
     PathRequestDesc rq;
@@ -247,7 +254,7 @@ TEST_CASE("Anytime.VolumetricTurnRadiusAndQueueFairness") {
     const auto& w = pf.get(a)->refined;
     CHECK(w.size() > 4); // corners replaced by arcs
     double minClear = 1e9;
-    for (const auto& p : w) minClear = std::min(minClear, distance(p.position, WorldPos{64, 64, 64}) - 20.0);
+    for (const auto& p : w) minClear = std::min(minClear, distance(p.position, DVec3{64, 64, 64}) - 20.0);
     CHECK_MSG(minClear > 0.0, "clearance %.2f", minClear);
     CYV_CHECK_LATENCY(pf.queue().stats().lastStepMs < 1.35, "last step %.3f ms", pf.queue().stats().lastStepMs);
     // PathQueue: priorities first, round-robin, budget respected.

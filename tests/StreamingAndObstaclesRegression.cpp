@@ -13,8 +13,16 @@
 #include "cyvekyr/streaming/NavInvoker.h"
 #include "cyvekyr/streaming/TileStreamer.h"
 
+#include <cyskalyr/core/Math.h>
+#include <cyskalyr/core/Angle.h>
 #include <algorithm>
 #include <cstring>
+
+using cysokl::u8;
+using cysokl::u32;
+using cyskalyr::DQuat;
+using cyskalyr::DVec3;
+using cyskalyr::DAabb;
 
 using namespace cyvekyr;
 
@@ -53,16 +61,16 @@ TEST_CASE("Invoker.PredictiveCone200mps") {
     bool sorted = std::is_sorted(req.begin(), req.end());
     for (const auto& r : req) {
         CHECK(r.key.level == level);
-        const Aabb3d b = nav.tileBounds(r.key);
-        const double3 c = b.center();
+        const DAabb b = nav.tileBounds(r.key);
+        const DVec3 c = b.center();
         maxFwd = std::max(maxFwd, c.x - d.position.x);
         minFwd = std::min(minFwd, c.x - d.position.x);
-        maxLat = std::max(maxLat, std::abs(c.z - d.position.z));
+        maxLat = std::max(maxLat, cyskalyr::abs(c.z - d.position.z));
     }
     CHECK(sorted);
     CHECK_MSG(maxFwd >= look - 64.0, "forward %.0f look %.0f", maxFwd, look);
     CHECK_MSG(minFwd >= -(d.radius + 48.0), "backward %.0f", minFwd);
-    CHECK_MSG(maxLat < look * std::tan(fast.coneHalfAngleRad()) + 100.0, "lateral %.0f", maxLat);
+    CHECK_MSG(maxLat < look * cyskalyr::tan(fast.coneHalfAngleRad()) + 100.0, "lateral %.0f", maxLat);
     // Earlier tiles first: the first request is near the invoker.
     CHECK(distance(nav.tileBounds(req.front().key).center(), d.position) < 80.0);
 
@@ -166,10 +174,10 @@ TEST_CASE("Obstacles.FastCuttingAndStateToggle") {
     UniformGravity g;
     DynamicObstacleSet obstacles;
     GroundNavMesh nav(geo, g, {}, &obstacles);
-    nav.buildTilesInRegion(Aabb3d::fromMinMax({0, -1, 0}, {63.9, 2, 63.9}));
+    nav.buildTilesInRegion(DAabb({0, -1, 0}, {63.9, 2, 63.9}));
     const TileKey k = nav.tileAt({40, 0, 20});
     const u32 polysBefore = nav.polyCount(k);
-    const WorldPos s{36, 0, 20}, e{52, 0, 20};
+    const DVec3 s{36, 0, 20}, e{52, 0, 20};
     const FinePathResult open0 = findFinePath(nav, s, e);
     REQUIRE(open0.found);
     // Barricade inside one tile.
@@ -215,10 +223,10 @@ TEST_CASE("LocalNavGrid.MovingTrainWithNestedElevator") {
     interior.build();
     LocalNavGridSystem grids;
     LocalNavGridDesc train;
-    train.frame.position = {1000, 50, -300};
-    train.frame.rotation = Quatd::fromAxisAngle({0, 1, 0}, degToRad(30.0));
+    train.frame.pose.translation = {1000, 50, -300};
+    train.frame.pose.rotation = DQuat::fromAxisAngle(DVec3{0, 1, 0}, cyskalyr::radians(30.0));
     train.frame.linearVelocity = {50, 0, 10};
-    train.localBounds = Aabb3d::fromMinMax({-20, -1, -2}, {20, 3, 2});
+    train.localBounds = DAabb({-20, -1, -2}, {20, 3, 2});
     train.localGeometry = &interior;
     train.ground.tileSize = 16.0;
     train.ground.cellSize = 0.25;
@@ -247,23 +255,23 @@ TEST_CASE("LocalNavGrid.MovingTrainWithNestedElevator") {
     for (std::size_t i = 0; i < p0.waypoints.size(); ++i) CHECK(p0.waypoints[i].position == p1.waypoints[i].position);
     std::vector<NavWaypoint> world = p1.waypoints;
     grids.waypointsToWorld(tid, world);
-    const WorldPos expectStart = WorldPos{1100, 50, -280} + train.frame.rotation.rotate(p1.waypoints[0].position);
+    const DVec3 expectStart = DVec3{1100, 50, -280} + cyskalyr::rotate(train.frame.pose.rotation, p1.waypoints[0].position);
     CHECK(distance(world[0].position, expectStart) < 1e-9);
     // Nested elevator rising inside the train.
     LocalNavGridDesc lift;
     lift.parent = tid;
-    lift.frame.position = {10, 0, 0};
+    lift.frame.pose.translation = {10, 0, 0};
     lift.frame.linearVelocity = {0, 2, 0};
-    lift.localBounds = Aabb3d::fromMinMax({-1, 0, -1}, {1, 3, 1});
+    lift.localBounds = DAabb({-1, 0, -1}, {1, 3, 1});
     const u32 lid = grids.create(lift);
-    const WorldPos inLift{0.2, 1.0, 0.1};
-    const WorldPos w = grids.localToWorld(lid, inLift);
+    const DVec3 inLift{0.2, 1.0, 0.1};
+    const DVec3 w = grids.localToWorld(lid, inLift);
     CHECK(distance(grids.worldToLocal(lid, w), inLift) < 1e-9);
     CHECK(grids.innermostGridAt(w) == lid);
     CHECK(grids.innermostGridAt(grids.localToWorld(tid, {-15, 1, 0})) == tid);
     CHECK(grids.depth(lid) == 2);
-    const double3 v = grids.pointVelocityWorld(lid, inLift);
-    const double3 expectV = double3{50, 0, 10} + train.frame.rotation.rotate(double3{0, 2, 0});
+    const DVec3 v = grids.pointVelocityWorld(lid, inLift);
+    const DVec3 expectV = DVec3{50, 0, 10} + cyskalyr::rotate(train.frame.pose.rotation, DVec3{0, 2, 0});
     CHECK(distance(v, expectV) < 1e-9);
     grids.step(1.0);
     CHECK_NEAR(grids.localToWorld(lid, inLift).y - w.y, 2.0, 1e-9);
@@ -272,7 +280,7 @@ TEST_CASE("LocalNavGrid.MovingTrainWithNestedElevator") {
 TEST_CASE("ZoneGraph.LanesRouting") {
     ZoneGraph zg;
     // Square loop A->B->C->D->A plus a two-way shortcut A<->C.
-    const WorldPos A{0, 0, 0}, B{100, 0, 0}, C{100, 0, 100}, D{0, 0, 100};
+    const DVec3 A{0, 0, 0}, B{100, 0, 0}, C{100, 0, 100}, D{0, 0, 100};
     const LaneId ab = zg.addLane({{A, B}, 3.5f, false, 13.9f, 1});
     const LaneId bc = zg.addLane({{B, C}, 3.5f, false, 13.9f, 1});
     const LaneId cd = zg.addLane({{C, D}, 3.5f, false, 13.9f, 1});
@@ -280,7 +288,7 @@ TEST_CASE("ZoneGraph.LanesRouting") {
     const LaneId ac = zg.addLane({{A, {50, 0, 50}, C}, 3.0f, true, 8.0f, 2});
     CHECK(zg.reverseOf(ac) != kInvalidLane);
     CHECK(zg.autoConnect(0.5) >= 6);
-    CHECK_NEAR(zg.laneLength(ac), std::sqrt(2.0) * 100.0, 1e-9);
+    CHECK_NEAR(zg.laneLength(ac), cyskalyr::sqrt(2.0) * 100.0, 1e-9);
     std::vector<LaneId> route;
     double len = 0;
     const LaneLocation from = zg.nearest({50, 0, 1});

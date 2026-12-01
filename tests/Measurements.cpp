@@ -18,12 +18,19 @@
 #include "cyvekyr/pathfinding/FlowField.h"
 #include "cyvekyr/pathfinding/HpaGraph.h"
 
+#include <cyskalyr/core/Math.h>
 #include <algorithm>
 #include <cstdio>
-#include <random>
+#include <cysokl/types/Random.h>
+#include <cyskalyr/random/Distributions.h>
 #include <string>
 #include <thread>
 #include <vector>
+
+using cysokl::u32;
+using cysokl::i32;
+using cyskalyr::DVec3;
+using cyskalyr::DAabb;
 
 using namespace cyvekyr;
 
@@ -83,10 +90,10 @@ TEST_CASE("Measure.TileBuildAndObstacleCut") {
     }
     report("Obstacle cutting (add, 1-2 tiles) median", median(cut), "ms");
     TriangleMeshProvider air;
-    std::mt19937 rng(1);
-    std::uniform_real_distribution<double> U(8.0, 56.0);
+    cysokl::Pcg32 rng(1);
+    const auto U = [](cysokl::Pcg32& g) { return cyskalyr::uniform(g, 8.0, 56.0); };
     for (int i = 0; i < 3; ++i) air.addIcosphere({U(rng), U(rng), U(rng)}, 6.0, 3);
-    air.setWorldBounds(Aabb3d::fromMinMax({0, 0, 0}, {64, 64, 64}));
+    air.setWorldBounds(DAabb({0, 0, 0}, {64, 64, 64}));
     air.build();
     VolumetricSvo svo(air);
     auto t = svo.buildTile(TileKey{});
@@ -101,13 +108,13 @@ TEST_CASE("Measure.QuickProbeThroughputAndHpa20km") {
     geo.build();
     UniformGravity g;
     GroundNavMesh nav(geo, g);
-    nav.buildTilesInRegion(Aabb3d::fromMinMax({0, -1, 0}, {511.9, 3, 511.9}));
+    nav.buildTilesInRegion(DAabb({0, -1, 0}, {511.9, 3, 511.9}));
     HpaGraph hpa(nav);
     hpa.updateComponents();
-    std::mt19937 rng(9);
-    std::uniform_real_distribution<double> U(2.0, 510.0);
+    cysokl::Pcg32 rng(9);
+    const auto U = [](cysokl::Pcg32& g) { return cyskalyr::uniform(g, 2.0, 510.0); };
     const u32 N = 20000;
-    std::vector<WorldPos> a(N), b(N);
+    std::vector<DVec3> a(N), b(N);
     for (u32 i = 0; i < N; ++i) {
         a[i] = {U(rng), 0, U(rng)};
         b[i] = {U(rng), 0, U(rng)};
@@ -135,7 +142,7 @@ TEST_CASE("Measure.QuickProbeThroughputAndHpa20km") {
     }
     report("HPA* LOD-1 macro route 20 km (unstreamed, freespace jump)", median(mt), "ms");
     // 20 km macro route over a fully built coarse level-3 corridor.
-    far.buildTilesInRegion(Aabb3d::fromMinMax({0, -1, 0}, {19999, 3, 63.9}), 3);
+    far.buildTilesInRegion(DAabb({0, -1, 0}, {19999, 3, 63.9}), 3);
     h2.updateComponents();
     mt.clear();
     for (int i = 0; i < 5; ++i) {
@@ -154,7 +161,7 @@ TEST_CASE("Measure.Crowd50kAnd100k") {
     geo.build();
     UniformGravity g;
     GroundNavMesh nav(geo, g);
-    nav.buildTilesInRegion(Aabb3d::fromMinMax({0, -1, 0}, {639.9, 3, 639.9}));
+    nav.buildTilesInRegion(DAabb({0, -1, 0}, {639.9, 3, 639.9}));
     FlowFieldManager flows;
     flows.reserveRequests(200000);
     const FlowFieldId fa = flows.create(nav, {620, 0, 320}), fb = flows.create(nav, {20, 0, 320});
@@ -184,7 +191,7 @@ TEST_CASE("Measure.Crowd50kAnd100k") {
                 d.flowField = grp ? fb : fa;
                 c.addAgent(d);
             }
-            const WorldPos viewer{320, 0, 320};
+            const DVec3 viewer{320, 0, 320};
             c.setViewers(&viewer, 1);
             std::vector<double> fm;
             for (int f = 0; f < 40; ++f) {
@@ -215,7 +222,7 @@ TEST_CASE("Measure.Crowd50kAnd100k") {
         d.flowField = fa;
         c.addAgent(d);
     }
-    const WorldPos viewer{-10000, 0, -10000};
+    const DVec3 viewer{-10000, 0, -10000};
     c.setViewers(&viewer, 1);
     std::vector<double> fm;
     for (int f = 0; f < 30; ++f) {

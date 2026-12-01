@@ -17,7 +17,7 @@
 
 namespace cyvekyr {
 
-enum class KnownState : u8 { Unknown = 0, Open = 1, Blocked = 2, Destroyed = 3 };
+enum class KnownState : cysokl::u8 { Unknown = 0, Open = 1, Blocked = 2, Destroyed = 3 };
 
 [[nodiscard]] constexpr KnownState toKnownState(ObstacleState s) {
     switch (s) {
@@ -48,7 +48,7 @@ struct DangerMemory {
 struct ExploredTile {
     LocomotionDomain domain = LocomotionDomain::Ground;
     TileKey tile{}; ///< level 0
-    u64 mask = 0;
+    cysokl::u64 mask = 0;
     double lastObserved = 0.0;
 };
 
@@ -62,8 +62,8 @@ public:
     /// Returns true if the cell was not explored before.
     bool markExplored(LocomotionDomain d, const MemoryCellKey& cell, double time);
     [[nodiscard]] bool isExplored(LocomotionDomain d, const MemoryCellKey& cell) const;
-    [[nodiscard]] u32 exploredCount(LocomotionDomain d, const TileKey& tile) const;
-    [[nodiscard]] u64 exploredMask(LocomotionDomain d, const TileKey& tile) const;
+    [[nodiscard]] cysokl::u32 exploredCount(LocomotionDomain d, const TileKey& tile) const;
+    [[nodiscard]] cysokl::u64 exploredMask(LocomotionDomain d, const TileKey& tile) const;
     /// Base-map layer: the whole static terrain is known.
     void setAllStaticKnown(bool v);
     [[nodiscard]] bool allStaticKnown() const noexcept { return allStatic_; }
@@ -87,14 +87,14 @@ public:
     [[nodiscard]] std::vector<DangerMemory>& dangersMutable() noexcept { return dangers_; }
 
     // ---- Bookkeeping -------------------------------------------------------------------------
-    [[nodiscard]] u64 revision() const noexcept { return revision_; }
+    [[nodiscard]] cysokl::u64 revision() const noexcept { return revision_; }
     void touch() noexcept { ++revision_; }
     /// Approximate memory footprint in bytes.
     [[nodiscard]] std::size_t memoryBytes() const noexcept;
 
 private:
     struct Key {
-        u8 domain;
+        cysokl::u8 domain;
         TileKey tile;
         bool operator==(const Key& o) const { return domain == o.domain && tile == o.tile; }
     };
@@ -106,7 +106,7 @@ private:
     std::vector<ObstacleMemory> obstacles_; ///< sorted by id
     std::vector<DangerMemory> dangers_;
     bool allStatic_ = false;
-    u64 revision_ = 1;
+    cysokl::u64 revision_ = 1;
 };
 
 } // namespace cyvekyr

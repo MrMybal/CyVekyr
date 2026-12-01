@@ -23,9 +23,9 @@ struct CyprismeBridgeOptions {
 };
 
 struct CyprismeBridgeStats {
-    u32 instances = 0;
-    u64 trianglesIn = 0;
-    u64 trianglesKept = 0;
+    cysokl::u32 instances = 0;
+    cysokl::u64 trianglesIn = 0;
+    cysokl::u64 trianglesKept = 0;
 };
 
 class CyprismeGeometryProvider final : public INavGeometryProvider {
@@ -33,18 +33,18 @@ public:
     explicit CyprismeGeometryProvider(const CyprismeBridgeOptions& options = {});
 
     /// Adds one placed asset. `navFlags` (NavTriangleFlags) are applied to all its triangles.
-    Status addInstance(const cyprisme::CyprismeAsset& asset, const cyprisme::Mat4d& worldTransform, u32 navFlags = 0);
+    Status addInstance(const cyprisme::CyprismeAsset& asset, const cyprisme::Mat4d& worldTransform, cysokl::u32 navFlags = 0);
     /// Reads a .cyprisme file and adds it.
-    Status addFile(std::string_view path, const cyprisme::Mat4d& worldTransform, u32 navFlags = 0);
+    Status addFile(std::string_view path, const cyprisme::Mat4d& worldTransform, cysokl::u32 navFlags = 0);
     /// Must be called after the last add*() (builds the BVH).
     void build();
 
-    [[nodiscard]] Aabb3d worldBounds() const override { return mesh_.worldBounds(); }
-    void collectTriangles(const Aabb3d& region, std::vector<NavTriangle>& out) const override {
+    [[nodiscard]] cyskalyr::DAabb worldBounds() const override { return mesh_.worldBounds(); }
+    void collectTriangles(const cyskalyr::DAabb& region, std::vector<NavTriangle>& out) const override {
         mesh_.collectTriangles(region, out);
     }
-    [[nodiscard]] bool hasGeometry(const Aabb3d& region) const override { return mesh_.hasGeometry(region); }
-    [[nodiscard]] u64 revision() const override { return mesh_.revision(); }
+    [[nodiscard]] bool hasGeometry(const cyskalyr::DAabb& region) const override { return mesh_.hasGeometry(region); }
+    [[nodiscard]] cysokl::u64 revision() const override { return mesh_.revision(); }
 
     [[nodiscard]] const CyprismeBridgeStats& stats() const noexcept { return stats_; }
     [[nodiscard]] std::size_t triangleCount() const noexcept { return mesh_.triangleCount(); }

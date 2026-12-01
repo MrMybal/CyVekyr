@@ -2,6 +2,10 @@
 
 #include <chrono>
 
+using cysokl::u32;
+using cysokl::u64;
+using cyskalyr::DVec3;
+
 namespace cyvekyr {
 
 struct NavWorld::Impl {
@@ -118,20 +122,20 @@ void NavWorld::update(double dt) {
 
 PathRequestId NavWorld::requestPath(const PathRequestDesc& desc) { return impl_->pathfinder->request(desc); }
 
-FastEstimateResult NavWorld::quickProbe(const WorldPos& from, const WorldPos& to, const AgentProfile& profile,
+FastEstimateResult NavWorld::quickProbe(const DVec3& from, const DVec3& to, const AgentProfile& profile,
                                         const INavKnowledgeView* view) const {
     INavDomain* d = impl_->domain(profile.domain);
     if (!d) return {};
     return quickPassabilityProbe(*d, impl_->hpa[static_cast<u32>(profile.domain)].get(), from, to, profile, view);
 }
 
-ObservationResult NavWorld::observe(NavMemoryLayer& layer, LocomotionDomain dom, const WorldPos& eye, double radius, double time) {
+ObservationResult NavWorld::observe(NavMemoryLayer& layer, LocomotionDomain dom, const DVec3& eye, double radius, double time) {
     INavDomain* d = impl_->domain(dom);
     if (!d) return {};
     return observeArea(layer, *d, eye, radius, time, &impl_->obstacles);
 }
 
-FlowFieldId NavWorld::createFlowField(LocomotionDomain dom, const WorldPos& goal, const INavKnowledgeView* view) {
+FlowFieldId NavWorld::createFlowField(LocomotionDomain dom, const DVec3& goal, const INavKnowledgeView* view) {
     INavDomain* d = impl_->domain(dom);
     if (!d) return kNoFlowField;
     return impl_->flows.create(*d, goal, view);

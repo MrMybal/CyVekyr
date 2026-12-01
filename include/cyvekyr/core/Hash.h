@@ -10,12 +10,12 @@
 
 namespace cyvekyr {
 
-inline constexpr u64 kFnvOffset64 = 14695981039346656037ull;
-inline constexpr u64 kFnvPrime64 = 1099511628211ull;
+inline constexpr cysokl::u64 kFnvOffset64 = 14695981039346656037ull;
+inline constexpr cysokl::u64 kFnvPrime64 = 1099511628211ull;
 
-[[nodiscard]] u64 fnv1a64(const void* data, std::size_t size, u64 seed = kFnvOffset64) noexcept;
+[[nodiscard]] cysokl::u64 fnv1a64(const void* data, std::size_t size, cysokl::u64 seed = kFnvOffset64) noexcept;
 
-[[nodiscard]] constexpr u64 mix64(u64 x) noexcept {
+[[nodiscard]] constexpr cysokl::u64 mix64(cysokl::u64 x) noexcept {
     x ^= x >> 30;
     x *= 0xBF58476D1CE4E5B9ull;
     x ^= x >> 27;
@@ -24,7 +24,7 @@ inline constexpr u64 kFnvPrime64 = 1099511628211ull;
     return x;
 }
 
-[[nodiscard]] constexpr u64 hashCombine(u64 a, u64 b) noexcept {
+[[nodiscard]] constexpr cysokl::u64 hashCombine(cysokl::u64 a, cysokl::u64 b) noexcept {
     return mix64(a ^ (b + 0x9E3779B97F4A7C15ull + (a << 6) + (a >> 2)));
 }
 
@@ -39,21 +39,21 @@ public:
         addBytes(&v, sizeof(T));
     }
     void addFloat(float f) noexcept {
-        u32 bits = 0;
+        cysokl::u32 bits = 0;
         std::memcpy(&bits, &f, sizeof(bits));
         add(bits);
     }
     void addDouble(double d) noexcept {
-        u64 bits = 0;
+        cysokl::u64 bits = 0;
         std::memcpy(&bits, &d, sizeof(bits));
         add(bits);
     }
     void addFloats(const float* data, std::size_t count) noexcept { addBytes(data, count * sizeof(float)); }
 
-    [[nodiscard]] u64 value() const noexcept { return mix64(h_); }
+    [[nodiscard]] cysokl::u64 value() const noexcept { return mix64(h_); }
 
 private:
-    u64 h_ = kFnvOffset64;
+    cysokl::u64 h_ = kFnvOffset64;
 };
 
 } // namespace cyvekyr

@@ -6,9 +6,12 @@
 #include <algorithm>
 #include <queue>
 
+using cysokl::u32;
+using cyskalyr::DVec3;
+
 namespace cyvekyr {
 
-FlowField::FlowField(const INavDomain& domain, const WorldPos& goal, const INavKnowledgeView* view)
+FlowField::FlowField(const INavDomain& domain, const DVec3& goal, const INavKnowledgeView* view)
     : domain_(domain), goal_(goal), view_(view) {}
 
 bool FlowField::blocks(ObstacleId id) const { return id != kNoObstacle && domain_.obstacleBlocks(id, view_); }
@@ -44,7 +47,7 @@ void FlowField::computeMacro(u32 maxNodes) {
         if (d > macroDist(u)) continue;
         const MacroNodeInfo ui = domain_.macroNodeInfo(u);
         if (!ui.exists || blocks(ui.obstacle)) continue;
-        const WorldPos upos = u == goalMacro_ ? goal_ : ui.position;
+        const DVec3 upos = u == goalMacro_ ? goal_ : ui.position;
         edges.clear();
         domain_.macroNeighbors(u, edges); // treated as symmetric
         for (const MacroEdge& e : edges) {
@@ -70,7 +73,7 @@ bool FlowField::computeTile(const TileKey& tile) {
     u32 maxIdx = 0;
     for (const auto& n : nodes) maxIdx = std::max(maxIdx, n.node);
     TileFlow tf;
-    tf.target.assign(maxIdx + 1, WorldPos{});
+    tf.target.assign(maxIdx + 1, DVec3{});
     tf.dist.assign(maxIdx + 1, 3.0e38f);
     using E = std::pair<float, u32>;
     std::priority_queue<E, std::vector<E>, std::greater<E>> open;
@@ -110,7 +113,7 @@ bool FlowField::computeTile(const TileKey& tile) {
         open.pop();
         if (d > tf.dist[u]) continue;
         const FineNodeRef uref{tile, u};
-        const WorldPos upos = (goalNode_.valid() && uref == goalNode_) ? goal_ : domain_.fineNodePosition(uref);
+        const DVec3 upos = (goalNode_.valid() && uref == goalNode_) ? goal_ : domain_.fineNodePosition(uref);
         edges.clear();
         domain_.fineNeighbors(uref, edges);
         for (const FineEdge& e : edges) {
@@ -136,24 +139,24 @@ u32 FlowField::computeAllBuiltTiles() {
     return n;
 }
 
-bool FlowField::direction(const WorldPos& p, const FineNodeRef& node, double3& dir, bool& tileMissing) const {
+bool FlowField::direction(const DVec3& p, const FineNodeRef& node, DVec3& dir, bool& tileMissing) const {
     tileMissing = false;
     if (node.valid()) {
         auto it = tiles_.find(node.tile);
         if (it != tiles_.end() && node.node < it->second.dist.size() && it->second.dist[node.node] < 3.0e38f) {
-            dir = normalizeOr(it->second.target[node.node] - p, double3{});
-            if (lengthSq(dir) == 0.0) dir = normalizeOr(goal_ - p, double3{});
+            dir = normalizeOr(it->second.target[node.node] - p, DVec3{}, 1e-300);
+            if (lengthSquared(dir) == 0.0) dir = normalizeOr(goal_ - p, DVec3{}, 1e-300);
             return true;
         }
         tileMissing = it == tiles_.end();
         const MacroNodeId mn = domain_.macroNodeOf(node);
         auto mit = macro_.find(mn);
         if (mit != macro_.end()) {
-            dir = normalizeOr((mn == goalMacro_ ? goal_ : mit->second.nextPos) - p, double3{});
+            dir = normalizeOr((mn == goalMacro_ ? goal_ : mit->second.nextPos) - p, DVec3{}, 1e-300);
             return true;
         }
     }
-    dir = normalizeOr(goal_ - p, double3{});
+    dir = normalizeOr(goal_ - p, DVec3{}, 1e-300);
     return false;
 }
 
@@ -168,7 +171,7 @@ float FlowField::distanceToGoal(const FineNodeRef& node) const {
 FlowFieldManager::FlowFieldManager() { reserveRequests(4096); }
 FlowFieldManager::~FlowFieldManager() = default;
 
-FlowFieldId FlowFieldManager::create(const INavDomain& domain, const WorldPos& goal, const INavKnowledgeView* view) {
+FlowFieldId FlowFieldManager::create(const INavDomain& domain, const DVec3& goal, const INavKnowledgeView* view) {
     auto f = std::make_unique<FlowField>(domain, goal, view);
     f->computeMacro();
     fields_.push_back(std::move(f));

@@ -7,7 +7,7 @@
 
 namespace cyvekyr {
 
-enum class StatusCode : u8 {
+enum class StatusCode : cysokl::u8 {
     Ok = 0,
     InvalidArgument,
     NotFound,

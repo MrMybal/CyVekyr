@@ -24,10 +24,10 @@ struct MergePolicy {
 };
 
 struct MergeStats {
-    u32 cellsAdded = 0;
-    u32 obstaclesUpdated = 0;
-    u32 dangersUpdated = 0;
-    [[nodiscard]] u32 total() const { return cellsAdded + obstaclesUpdated + dangersUpdated; }
+    cysokl::u32 cellsAdded = 0;
+    cysokl::u32 obstaclesUpdated = 0;
+    cysokl::u32 dangersUpdated = 0;
+    [[nodiscard]] cysokl::u32 total() const { return cellsAdded + obstaclesUpdated + dangersUpdated; }
 };
 
 MergeStats mergeMemories(NavMemoryLayer& target, const NavMemoryLayer& source, const MergePolicy& policy = {});
@@ -39,22 +39,22 @@ struct DecayPolicy {
 };
 
 struct DecayStats {
-    u32 obstaclesForgotten = 0;
-    u32 dangersForgotten = 0;
-    u32 tilesForgotten = 0;
+    cysokl::u32 obstaclesForgotten = 0;
+    cysokl::u32 dangersForgotten = 0;
+    cysokl::u32 tilesForgotten = 0;
 };
 
 DecayStats decayMemory(NavMemoryLayer& layer, double now, const DecayPolicy& policy = {});
 
 struct ObservationResult {
-    u32 cellsDiscovered = 0;
-    u32 obstaclesObserved = 0;
+    cysokl::u32 cellsDiscovered = 0;
+    cysokl::u32 obstaclesObserved = 0;
     std::vector<ObstacleId> newlyBlocking; ///< Obstacles now believed blocking that were not before.
 };
 
 /// Marks every memory cell whose centre lies within `radius` of `eye` as explored, and records
 /// the true state of every obstacle of `truth` within range.
-ObservationResult observeArea(NavMemoryLayer& layer, const INavDomain& domain, const WorldPos& eye, double radius, double time,
+ObservationResult observeArea(NavMemoryLayer& layer, const INavDomain& domain, const cyskalyr::DVec3& eye, double radius, double time,
                               const DynamicObstacleSet* truth);
 
 bool observeObstacle(NavMemoryLayer& layer, ObstacleId id, KnownState state, double time, float confidence = 1.0f);

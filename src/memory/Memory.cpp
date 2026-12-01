@@ -5,10 +5,16 @@
 
 #include "cyvekyr/core/Hash.h"
 
+#include <cyskalyr/core/Math.h>
 #include <algorithm>
 #include <bit>
-#include <cmath>
 #include <set>
+
+using cysokl::u8;
+using cysokl::u32;
+using cysokl::u64;
+using cyskalyr::DVec3;
+using cyskalyr::DAabb;
 
 namespace cyvekyr {
 
@@ -235,7 +241,7 @@ DecayStats decayMemory(NavMemoryLayer& layer, double now, const DecayPolicy& pol
     DecayStats st;
     const double hl = std::max(1e-6, policy.halfLifeSeconds);
     auto conf = [&](double observed, float c0) {
-        return static_cast<float>(c0 * std::pow(0.5, std::max(0.0, now - observed) / hl));
+        return static_cast<float>(c0 * cyskalyr::pow(0.5, std::max(0.0, now - observed) / hl));
     };
     auto& obs = layer.obstaclesMutable();
     const std::size_t before = obs.size();
@@ -268,7 +274,7 @@ DecayStats decayMemory(NavMemoryLayer& layer, double now, const DecayPolicy& pol
     return st;
 }
 
-ObservationResult observeArea(NavMemoryLayer& layer, const INavDomain& domain, const WorldPos& eye, double radius, double time,
+ObservationResult observeArea(NavMemoryLayer& layer, const INavDomain& domain, const DVec3& eye, double radius, double time,
                               const DynamicObstacleSet* truth) {
     ObservationResult r;
     const LocomotionDomain kind = domain.kind();
@@ -291,7 +297,7 @@ ObservationResult observeArea(NavMemoryLayer& layer, const INavDomain& domain, c
     }
     if (truth) {
         std::vector<ObstacleId> ids;
-        truth->query(Aabb3d::fromCenterHalf(eye, {radius, radius, radius}), ids);
+        truth->query(DAabb::fromCenterExtents(eye, {radius, radius, radius}), ids);
         for (ObstacleId id : ids) {
             if (truth->signedDistance(id, eye) > radius) continue;
             const ObstacleMemory* before = layer.obstacle(id);

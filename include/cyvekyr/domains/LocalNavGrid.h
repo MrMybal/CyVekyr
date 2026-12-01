@@ -10,33 +10,40 @@
 #include "cyvekyr/domains/VolumetricSvo.h"
 #include "cyvekyr/geometry/GravityField.h"
 
+#include <cyskalyr/linear/RigidTransform.h>
+
 #include <memory>
 #include <vector>
 
 namespace cyvekyr {
 
-/// Rigid transform of a frame relative to its parent, with velocities (parent space).
+/// Pose of a frame relative to its parent (f64 rotation and translation: moving platforms and
+/// vehicles carry agents far from their centre), with its velocities in the parent's space.
 struct FrameTransform {
-    WorldPos position{};
-    Quatd rotation{};
-    double3 linearVelocity{};
-    double3 angularVelocity{}; ///< axis * rad/s (parent space)
+    cyskalyr::DRigidTransform pose{};
+    cyskalyr::DVec3 linearVelocity{};
+    cyskalyr::DVec3 angularVelocity{}; ///< axis * rad/s (parent space)
 
-    [[nodiscard]] WorldPos toParent(const WorldPos& local) const { return position + rotation.rotate(local); }
-    [[nodiscard]] WorldPos toLocal(const WorldPos& parent) const { return rotation.conjugate().rotate(parent - position); }
-    [[nodiscard]] double3 dirToParent(const double3& d) const { return rotation.rotate(d); }
-    [[nodiscard]] double3 dirToLocal(const double3& d) const { return rotation.conjugate().rotate(d); }
+    [[nodiscard]] cyskalyr::DVec3 toParent(const cyskalyr::DVec3& local) const { return cyskalyr::transformPoint(pose, local); }
+    [[nodiscard]] cyskalyr::DVec3 toLocal(const cyskalyr::DVec3& parent) const {
+        return cyskalyr::inverseTransformPoint(pose, parent);
+    }
+    [[nodiscard]] cyskalyr::DVec3 dirToParent(const cyskalyr::DVec3& d) const { return cyskalyr::transformDirection(pose, d); }
+    [[nodiscard]] cyskalyr::DVec3 dirToLocal(const cyskalyr::DVec3& d) const {
+        return cyskalyr::inverseTransformDirection(pose, d);
+    }
+    /// Moves the pose by the velocities for `dt` (exact for constant velocities).
     void integrate(double dt);
 };
 
-inline constexpr u32 kWorldGrid = 0;
+inline constexpr cysokl::u32 kWorldGrid = 0;
 
 struct LocalNavGridDesc {
-    u32 parent = kWorldGrid;
+    cysokl::u32 parent = kWorldGrid;
     FrameTransform frame{};
-    Aabb3d localBounds{};
+    cyskalyr::DAabb localBounds{};
     const INavGeometryProvider* localGeometry = nullptr; ///< Interior geometry in local space.
-    double3 localUp{0.0, 1.0, 0.0};
+    cyskalyr::DVec3 localUp{0.0, 1.0, 0.0};
     bool buildGround = true;
     GroundNavConfig ground{};
     bool buildSurface = false;
@@ -47,25 +54,25 @@ struct LocalNavGridDesc {
 
 class LocalNavGrid {
 public:
-    [[nodiscard]] u32 id() const noexcept { return id_; }
-    [[nodiscard]] u32 parent() const noexcept { return parent_; }
+    [[nodiscard]] cysokl::u32 id() const noexcept { return id_; }
+    [[nodiscard]] cysokl::u32 parent() const noexcept { return parent_; }
     [[nodiscard]] FrameTransform& frame() noexcept { return frame_; }
     [[nodiscard]] const FrameTransform& frame() const noexcept { return frame_; }
-    [[nodiscard]] const Aabb3d& localBounds() const noexcept { return bounds_; }
+    [[nodiscard]] const cyskalyr::DAabb& localBounds() const noexcept { return bounds_; }
     [[nodiscard]] GroundNavMesh* ground() noexcept { return ground_.get(); }
     [[nodiscard]] SurfaceNavGraph* surface() noexcept { return surface_.get(); }
     [[nodiscard]] VolumetricSvo* volumetric() noexcept { return svo_.get(); }
     [[nodiscard]] INavDomain* domain(LocomotionDomain d) noexcept;
     [[nodiscard]] DynamicObstacleSet& obstacles() noexcept { return obstacles_; }
     /// Builds every tile of the enabled domains over the local bounds (synchronous).
-    u32 buildAll();
+    cysokl::u32 buildAll();
 
 private:
     friend class LocalNavGridSystem;
-    u32 id_ = 0;
-    u32 parent_ = kWorldGrid;
+    cysokl::u32 id_ = 0;
+    cysokl::u32 parent_ = kWorldGrid;
     FrameTransform frame_{};
-    Aabb3d bounds_{};
+    cyskalyr::DAabb bounds_{};
     DynamicObstacleSet obstacles_;
     std::unique_ptr<UniformGravity> gravity_;
     std::unique_ptr<GroundNavMesh> ground_;
@@ -75,27 +82,27 @@ private:
 
 class LocalNavGridSystem {
 public:
-    u32 create(const LocalNavGridDesc& desc);
-    bool destroy(u32 id);
-    [[nodiscard]] LocalNavGrid* grid(u32 id);
-    [[nodiscard]] const LocalNavGrid* grid(u32 id) const;
+    cysokl::u32 create(const LocalNavGridDesc& desc);
+    bool destroy(cysokl::u32 id);
+    [[nodiscard]] LocalNavGrid* grid(cysokl::u32 id);
+    [[nodiscard]] const LocalNavGrid* grid(cysokl::u32 id) const;
 
-    [[nodiscard]] WorldPos localToWorld(u32 id, const WorldPos& local) const;
-    [[nodiscard]] WorldPos worldToLocal(u32 id, const WorldPos& world) const;
-    [[nodiscard]] double3 directionToWorld(u32 id, const double3& d) const;
-    [[nodiscard]] double3 directionToLocal(u32 id, const double3& d) const;
-    [[nodiscard]] Quatd worldRotation(u32 id) const;
+    [[nodiscard]] cyskalyr::DVec3 localToWorld(cysokl::u32 id, const cyskalyr::DVec3& local) const;
+    [[nodiscard]] cyskalyr::DVec3 worldToLocal(cysokl::u32 id, const cyskalyr::DVec3& world) const;
+    [[nodiscard]] cyskalyr::DVec3 directionToWorld(cysokl::u32 id, const cyskalyr::DVec3& d) const;
+    [[nodiscard]] cyskalyr::DVec3 directionToLocal(cysokl::u32 id, const cyskalyr::DVec3& d) const;
+    [[nodiscard]] cyskalyr::DQuat worldRotation(cysokl::u32 id) const;
     /// Re-expresses a point of grid `from` in grid `to` (either may be kWorldGrid).
-    [[nodiscard]] WorldPos transfer(u32 from, u32 to, const WorldPos& p) const;
+    [[nodiscard]] cyskalyr::DVec3 transfer(cysokl::u32 from, cysokl::u32 to, const cyskalyr::DVec3& p) const;
     /// World velocity of a point fixed in grid `id` (composed rigid motions).
-    [[nodiscard]] double3 pointVelocityWorld(u32 id, const WorldPos& local) const;
+    [[nodiscard]] cyskalyr::DVec3 pointVelocityWorld(cysokl::u32 id, const cyskalyr::DVec3& local) const;
     /// Deepest grid whose local bounds contain the world point (kWorldGrid if none).
-    [[nodiscard]] u32 innermostGridAt(const WorldPos& world) const;
-    [[nodiscard]] u32 depth(u32 id) const;
+    [[nodiscard]] cysokl::u32 innermostGridAt(const cyskalyr::DVec3& world) const;
+    [[nodiscard]] cysokl::u32 depth(cysokl::u32 id) const;
     /// Integrates every frame (relative to its parent) by dt.
     void step(double dt);
     /// Converts waypoints expressed in grid `id` into world space (positions, normals, tangents).
-    void waypointsToWorld(u32 id, std::vector<NavWaypoint>& wps) const;
+    void waypointsToWorld(cysokl::u32 id, std::vector<NavWaypoint>& wps) const;
     [[nodiscard]] std::size_t size() const noexcept;
 
 private:

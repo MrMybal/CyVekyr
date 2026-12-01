@@ -8,6 +8,10 @@
 #include <cstdlib>
 #include <cstdio>
 
+using cysokl::u32;
+using cyskalyr::DVec3;
+using cyskalyr::DAabb;
+
 using namespace cyvekyr;
 
 int main(int argc, char** argv) {
@@ -20,7 +24,7 @@ int main(int argc, char** argv) {
     UniformGravity gravity;
     DynamicObstacleSet truth;
     GroundNavMesh nav(geo, gravity, {}, &truth);
-    nav.buildTilesInRegion(Aabb3d::fromMinMax({-4, -1, -4}, {100, 3, 68}));
+    nav.buildTilesInRegion(DAabb({-4, -1, -4}, {100, 3, 68}));
     ObstacleDesc barricade;
     barricade.center = {48, 1, 47};
     barricade.halfExtents = {0.5, 1, 4};
@@ -38,7 +42,7 @@ int main(int argc, char** argv) {
     rq.view = &scout;
     rq.profile.refineWindowTiles = static_cast<u32>(argc > 1 ? std::atoi(argv[1]) : 3);
     const PathRequestId id = pf.request(rq);
-    WorldPos pos = rq.start;
+    DVec3 pos = rq.start;
     FineNodeRef node;
     for (int tick = 0; tick < 4000; ++tick) {
         observeArea(scoutMem, nav, pos, 12.0, tick * 0.1, &truth);
@@ -51,18 +55,18 @@ int main(int argc, char** argv) {
             std::size_t seg = 0;
             double best = 1e300;
             for (std::size_t i = 0; i + 1 < path.size(); ++i) {
-                const double3 ab = path[i + 1].position - path[i].position;
-                const double t = std::clamp(dot(pos - path[i].position, ab) / std::max(1e-12, lengthSq(ab)), 0.0, 1.0);
+                const DVec3 ab = path[i + 1].position - path[i].position;
+                const double t = std::clamp(dot(pos - path[i].position, ab) / std::max(1e-12, lengthSquared(ab)), 0.0, 1.0);
                 const double d = distance(pos, path[i].position + ab * t);
                 if (d < best) {
                     best = d;
                     seg = i;
                 }
             }
-            WorldPos target = path[seg + 1].position;
+            DVec3 target = path[seg + 1].position;
             if (distance(pos, target) < 0.3 && seg + 2 < path.size()) target = path[seg + 2].position;
             const double d = distance(pos, target);
-            WorldPos next = pos;
+            DVec3 next = pos;
             if (d > 1e-9) nav.moveAlongSurface(pos, lerp(pos, target, std::min(1.0, 0.4 / d)), node, next);
             pos = next;
         }

@@ -11,7 +11,6 @@
 #include "cyvekyr/core/Types.h"
 #include "cyvekyr/core/Version.h"
 
-#include "cyvekyr/geometry/GeometryMath.h"
 #include "cyvekyr/geometry/GravityField.h"
 #include "cyvekyr/geometry/NavGeometryProvider.h"
 

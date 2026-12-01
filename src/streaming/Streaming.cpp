@@ -4,9 +4,10 @@
 
 #include "cyvekyr/geometry/GravityField.h"
 
+#include <cyskalyr/core/Math.h>
+#include <cyskalyr/core/Angle.h>
 #include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <condition_variable>
 #include <deque>
 #include <map>
@@ -14,6 +15,10 @@
 #include <optional>
 #include <set>
 #include <thread>
+
+using cysokl::u8;
+using cysokl::u32;
+using cyskalyr::DVec3;
 
 namespace cyvekyr {
 
@@ -32,13 +37,13 @@ u8 NavInvoker::resolutionLevel(u8 maxLevel) const {
     if (v <= desc_.predictiveSpeedThreshold || desc_.levelSpeedStep <= 0.0) return 0;
     const double r = v / desc_.levelSpeedStep;
     if (r < 2.0) return 0;
-    const int l = static_cast<int>(std::floor(std::log2(r)));
+    const int l = cyskalyr::floorToInt(cyskalyr::log2(r));
     return static_cast<u8>(std::clamp(l, 0, static_cast<int>(maxLevel)));
 }
 
 double NavInvoker::coneHalfAngleRad() const {
     const double v = std::max(speed(), 1e-3);
-    const double base = degToRad(desc_.coneHalfAngleDeg);
+    const double base = cyskalyr::radians(desc_.coneHalfAngleDeg);
     // Narrower cone when faster (turning ability shrinks relative to distance).
     const double ratio = std::clamp(desc_.predictiveSpeedThreshold / v, 0.25, 1.0);
     return base * ratio;
@@ -51,7 +56,7 @@ void NavInvoker::collectRequests(const INavDomain& domain, std::vector<TileReque
     const double v = speed();
     const double invSpeed = 1.0 / std::max(v, 1.0);
     std::map<TileKey, float> best;
-    auto add = [&](const WorldPos& p) {
+    auto add = [&](const DVec3& p) {
         const TileKey k = domain.tileAt(p, level);
         if (!domain.tileInWorld(k)) return;
         const float pr = static_cast<float>(distance(desc_.position, p) * invSpeed) + desc_.priorityBias;
@@ -62,7 +67,7 @@ void NavInvoker::collectRequests(const INavDomain& domain, std::vector<TileReque
     const TangentFrame tf = makeTangentFrame(domain.upAt(desc_.position), desc_.velocity);
     // Near disc (planar) or sphere.
     const double r = desc_.radius;
-    const int n = static_cast<int>(std::ceil(r / step));
+    const int n = cyskalyr::ceilToInt(r / step);
     for (int a = -n; a <= n; ++a) {
         for (int b = -n; b <= n; ++b) {
             if (planar) {
@@ -73,23 +78,23 @@ void NavInvoker::collectRequests(const INavDomain& domain, std::vector<TileReque
                 for (int c = -n; c <= n; ++c) {
                     const double x = a * step, y = b * step, z = c * step;
                     if (x * x + y * y + z * z > r * r + step * step) continue;
-                    add(desc_.position + double3{x, y, z});
+                    add(desc_.position + DVec3{x, y, z});
                 }
             }
         }
     }
     // Predictive forward cone / capsule.
     if (isPredictive()) {
-        double3 dir = planar ? projectOnPlane(desc_.velocity, tf.up) : desc_.velocity;
-        dir = normalizeOr(dir, double3{});
-        if (lengthSq(dir) > 0.5) {
-            const TangentFrame cf = makeTangentFrame(dir, planar ? tf.up : double3{0, 1, 0});
+        DVec3 dir = planar ? projectOnPlane(desc_.velocity, tf.up) : desc_.velocity;
+        dir = normalizeOr(dir, DVec3{}, 1e-300);
+        if (lengthSquared(dir) > 0.5) {
+            const TangentFrame cf = makeTangentFrame(dir, planar ? tf.up : DVec3{0, 1, 0});
             const double look = lookAheadDistance();
-            const double tanA = std::tan(coneHalfAngleRad());
+            const double tanA = cyskalyr::tan(coneHalfAngleRad());
             for (double d = 0.0; d <= look + 1e-9; d += step) {
                 const double rad = std::max(step * 0.5, r * 0.5 + d * tanA);
-                const int m = static_cast<int>(std::ceil(rad / step));
-                const WorldPos c = desc_.position + dir * d;
+                const int m = cyskalyr::ceilToInt(rad / step);
+                const DVec3 c = desc_.position + dir * d;
                 for (int a = -m; a <= m; ++a) {
                     if (planar) {
                         add(c + cross(tf.up, dir) * (a * step));
@@ -324,7 +329,7 @@ u32 TileStreamer::addInvoker(const NavInvokerDesc& desc) {
     return static_cast<u32>(impl_->invokers.size());
 }
 
-void TileStreamer::updateInvoker(u32 id, const WorldPos& position, const double3& velocity) {
+void TileStreamer::updateInvoker(u32 id, const DVec3& position, const DVec3& velocity) {
     if (id == 0 || id > impl_->invokers.size() || !impl_->invokers[id - 1]) return;
     impl_->invokers[id - 1]->setMotion(position, velocity);
 }
