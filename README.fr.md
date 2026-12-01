@@ -11,7 +11,7 @@
     </td>
     <td width="300" align="right" valign="top">
       <p><sub>Licence de la bibliothèque</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
-      <p><sub>Version des sources</sub><br><a href="VERSION.fr.md"><strong>0.2.0</strong></a><br><sub>Statut non désigné</sub></p>
+      <p><sub>Version des sources</sub><br><a href="VERSION.fr.md"><strong>0.2.1</strong></a><br><sub>Statut non désigné</sub></p>
       <p><sub>Compilation depuis les sources · Windows x64</sub></p>
     </td>
   </tr>
@@ -21,7 +21,7 @@
 
 Navigation multi-échelle, mémoire spatiale et simulation de foules pour les jeux et outils de simulation C++20. Développé pour **Cyngine**, CyVekyr fonctionne aussi comme bibliothèque autonome, sans dépendance tierce obligatoire ni téléchargement pendant la configuration CMake.
 
-> **Version des sources 0.2.0**
+> **Version des sources 0.2.1**
 >
 > Aucun statut Alpha, Beta ou Stable n’est établi. Exécuté sous Windows x64, Linux x64 et Android arm64 (Meta Quest 3), en statique et en partagé. Consultez les [notes de version et limites connues](VERSION.fr.md).
 

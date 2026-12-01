@@ -14,7 +14,7 @@ CyVekyr est sous licence MIT. Copyright © 2026 MrMybal CyberAlien. Conservez le
 
 ## Documentation {#documentation}
 
-Ce manuel utilise CyDoc **0.2.0**, sous MIT, indépendamment de la version **0.2.0** de CyVekyr. La génération emploie marked pour Markdown, Prism pour la coloration et esbuild pour l’assemblage. Leurs notices complètes sont distribuées dans `DocData/notices/`.
+Ce manuel utilise CyDoc **0.2.0**, sous MIT, indépendamment de la version **0.2.1** de CyVekyr. La génération emploie marked pour Markdown, Prism pour la coloration et esbuild pour l’assemblage. Leurs notices complètes sont distribuées dans `DocData/notices/`.
 
 Ces outils ne sont pas des dépendances du runtime C++. Aucun module média optionnel ni Three.js n’est inclus.
 

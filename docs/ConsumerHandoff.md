@@ -1,6 +1,6 @@
 # CyVekyr — consumer handoff (Cyngine, CyOrbe, Cyphys, Cyveyl, Cyprisme)
 
-CyVekyr 0.2.0 is consumed as an installed CMake package on the Cyngine base (CySokl 0.2, CySkalyr
+CyVekyr 0.2.1 is consumed as an installed CMake package on the Cyngine base (CySokl 0.2, CySkalyr
 0.9 or later). This page is the contract.
 
 ## 1. Building against the prefixes
@@ -140,7 +140,7 @@ CyVekyr's kernels as it caps CySkalyr's.
 - Map Cyprisme materials to `NavTriangleFlags` (`NavTri_NotWalkable`, `NavTri_NoSurface`,
   `NavTri_NoBlockVolume`) by splitting instances per material if needed.
 
-## 7. Known limitations (0.2.0)
+## 7. Known limitations (0.2.1)
 
 - Exercised on Windows x64 (MSVC), Linux x64 (GCC 13, Clang 18) and Android arm64-v8a (Meta Quest
   3). Not covered: macOS, Windows ARM64, Debug / ASan outside Windows, the bridge on Linux / Android.

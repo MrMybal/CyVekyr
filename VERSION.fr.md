@@ -1,8 +1,24 @@
-# CyVekyr 0.2.0
+# CyVekyr 0.2.1
 
-Version des sources : **0.2.0**. Aucun statut Alpha, Beta ou Stable n’est établi pour cette version.
+Version des sources : **0.2.1**. Aucun statut Alpha, Beta ou Stable n’est établi pour cette version.
 
-## Changements depuis la 0.1.0 (incompatibles)
+## Changements depuis la 0.2.0 (internes, compatibles)
+
+Les en-têtes et fonctions publics sont ceux de la 0.2.0 : un programme construit contre la 0.2.0 se
+construit contre la 0.2.1 sans changement (`find_package(CyVekyr 0.2 CONFIG REQUIRED)` l’accepte).
+Les chemins et les résultats de foule sont les mêmes bits.
+
+- La ligne de vue et le lancer de rayon dans les octrees de voxels préparent le segment une seule
+  fois (dalles de rayon de CySkalyr) : environ 1,9 fois plus rapides, mêmes résultats.
+- Les fonctions 2D du solveur ORCA sont celles de `Vec2` de CySkalyr ; les copies de CyVekyr sont
+  retirées.
+- Construit et vérifié contre CySkalyr **0.10** et Cyprisme **0.5** (le pont accepte toujours la 0.4).
+- La variante partagée est proposée sous Android (`build_android.py --shared`) ; les scripts
+  acceptent `--clean` pour tout reconstruire après un changement de préfixe de dépendance.
+- Les limites de temps des tests sont signalées par des lignes « LATENCY note » au lieu d’échouer sur
+  une machine chargée ; `CYVEKYR_STRICT_LATENCY=1` en refait des échecs dans les builds optimisés.
+
+## Changements de la 0.1.0 à la 0.2.0 (incompatibles)
 
 CyVekyr repose désormais sur la base Cyngine : CySokl **0.2** (types de base) et CySkalyr **0.9** ou
 plus (maths ; vérifié avec la 0.10), trouvés par `find_package(CySkalyr 0.9 CONFIG REQUIRED)`, en
