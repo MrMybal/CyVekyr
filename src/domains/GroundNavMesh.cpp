@@ -1,4 +1,6 @@
 // Ground domain implementation (see GroundNavMesh.h for the pipeline overview).
+#include <CyInsightLib/Macros.hpp>
+
 #include "cyvekyr/domains/GroundNavMesh.h"
 
 #include "cyvekyr/domains/DynamicObstacle.h"
@@ -1425,9 +1427,14 @@ void GroundNavMesh::builtTiles(std::vector<TileKey>& out) const {
 }
 u64 GroundNavMesh::revision() const { return impl_->revision; }
 
-std::unique_ptr<TileBuildData> GroundNavMesh::buildTile(const TileKey& key) const { return impl_->buildStatic(key); }
+std::unique_ptr<TileBuildData> GroundNavMesh::buildTile(const TileKey& key) const {
+    CYI_SCOPE("CyVekyr.GroundNavMesh.buildTile");
+    return impl_->buildStatic(key);
+}
 
 void GroundNavMesh::commitTile(std::unique_ptr<TileBuildData> data) {
+    CYI_SCOPE("CyVekyr.GroundNavMesh.commitTile");
+
     if (!data) return;
     std::unique_ptr<GroundTile> t(static_cast<GroundTile*>(data.release()));
     const TileKey key = t->key;
@@ -1448,6 +1455,8 @@ void GroundNavMesh::evictTile(const TileKey& key) {
 }
 
 u32 GroundNavMesh::syncObstacles() {
+    CYI_SCOPE("CyVekyr.GroundNavMesh.syncObstacles");
+
     if (!impl_->obstacles) return 0;
     const u64 rev = impl_->obstacles->revision();
     if (rev == impl_->obstacleRevisionSeen) return 0;

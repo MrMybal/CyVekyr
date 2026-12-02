@@ -1,4 +1,6 @@
 // Hierarchical flow fields.
+#include <CyInsightLib/Macros.hpp>
+
 #include "cyvekyr/pathfinding/FlowField.h"
 
 #include "cyvekyr/domains/DynamicObstacle.h"
@@ -22,6 +24,8 @@ float FlowField::macroDist(const MacroNodeId& n) const {
 }
 
 void FlowField::computeMacro(u32 maxNodes) {
+    CYI_SCOPE("CyVekyr.FlowField.computeMacro");
+
     macro_.clear();
     tiles_.clear();
     domainRevision_ = domain_.revision();
@@ -65,6 +69,8 @@ void FlowField::computeMacro(u32 maxNodes) {
 }
 
 bool FlowField::computeTile(const TileKey& tile) {
+    CYI_SCOPE("CyVekyr.FlowField.computeTile");
+
     if (!domain_.isTileBuilt(tile)) return false;
     std::vector<FineNodeRef> nodes;
     domain_.fineNodesInBox(domain_.tileBounds(tile), tile.level, nodes);
@@ -172,6 +178,8 @@ FlowFieldManager::FlowFieldManager() { reserveRequests(4096); }
 FlowFieldManager::~FlowFieldManager() = default;
 
 FlowFieldId FlowFieldManager::create(const INavDomain& domain, const DVec3& goal, const INavKnowledgeView* view) {
+    CYI_SCOPE("CyVekyr.FlowFieldManager.create");
+
     auto f = std::make_unique<FlowField>(domain, goal, view);
     f->computeMacro();
     fields_.push_back(std::move(f));
@@ -197,6 +205,8 @@ void FlowFieldManager::requestTile(FlowFieldId id, const TileKey& tile) const no
 }
 
 u32 FlowFieldManager::processRequests(u32 maxTiles) {
+    CYI_SCOPE("CyVekyr.FlowFieldManager.processRequests");
+
     const u32 n = std::min(ringCount_.load(), ringCapacity_);
     std::vector<std::pair<FlowFieldId, TileKey>> reqs;
     reqs.reserve(n);
@@ -218,6 +228,8 @@ u32 FlowFieldManager::processRequests(u32 maxTiles) {
 }
 
 u32 FlowFieldManager::refreshStale() {
+    CYI_SCOPE("CyVekyr.FlowFieldManager.refreshStale");
+
     u32 n = 0;
     for (auto& f : fields_) {
         if (f->domainRevision() != f->domain().revision()) {

@@ -1,3 +1,5 @@
+#include <CyInsightLib/Macros.hpp>
+
 #include "cyvekyr/bridge/CyprismeBridge.h"
 
 #include "cyprisme/runtime/Reader.h"
@@ -15,6 +17,8 @@ CyprismeGeometryProvider::CyprismeGeometryProvider(const CyprismeBridgeOptions& 
 
 Status CyprismeGeometryProvider::addInstance(const cyprisme::CyprismeAsset& asset, const cyskalyr::DMat4& worldTransform,
                                              u32 navFlags) {
+    CYI_SCOPE("CyVekyr.CyprismeGeometryProvider.addInstance");
+
     cyprisme::CollisionExtractOptions opt = options_.extract;
     opt.computeWorldPositions = true;
     opt.worldTransform = worldTransform;
@@ -50,11 +54,16 @@ Status CyprismeGeometryProvider::addInstance(const cyprisme::CyprismeAsset& asse
 }
 
 Status CyprismeGeometryProvider::addFile(std::string_view path, const cyskalyr::DMat4& worldTransform, u32 navFlags) {
+    CYI_SCOPE("CyVekyr.CyprismeGeometryProvider.addFile");
+
     auto asset = cyprisme::readCyprismeFromFile(path);
     if (!asset.isOk()) return Status::Error(StatusCode::NotFound, "cannot read .cyprisme file");
     return addInstance(asset.value(), worldTransform, navFlags);
 }
 
-void CyprismeGeometryProvider::build() { mesh_.build(); }
+void CyprismeGeometryProvider::build() {
+    CYI_SCOPE("CyVekyr.CyprismeGeometryProvider.build");
+    mesh_.build();
+}
 
 } // namespace cyvekyr::bridge

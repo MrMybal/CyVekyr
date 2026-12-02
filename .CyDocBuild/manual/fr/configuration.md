@@ -5,7 +5,7 @@ description: Choisir les cibles optionnelles et régler calcul numérique et bud
 section: Manuel
 parent: integration
 order: 7
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Options de compilation {#build}
@@ -18,9 +18,10 @@ sourceRevision: 1
 | `CYVEKYR_ENABLE_CYPRISME` | OFF | Pont géométrique. |
 | `CYVEKYR_CYPRISME_AUTO` | OFF | Activer le pont si un paquet local existe. |
 | `CYVEKYR_BUILD_TESTS` | OFF | Contrats et programmes de régression. |
-| `CYVEKYR_BUILD_EXAMPLES` | OFF | Quatre exemples console. |
+| `CYVEKYR_BUILD_EXAMPLES` | OFF | Cinq exemples console. |
 | `CYVEKYR_BUILD_MEASUREMENTS` | OFF | Exécutable de mesures. |
 | `CYVEKYR_SANITIZE_ADDRESS` | OFF | Builds de validation avec sanitizers. |
+| `CYVEKYR_TRACE` | OFF | Instrumentation CyInsightLib de CyVekyr uniquement. |
 | `CYVEKYR_WARNINGS_AS_ERRORS` | OFF | Transformer les avertissements en erreurs. |
 
 Les presets remplacent les défauts : `windows-x64-tests` active tests, exemples et avertissements bloquants ; les presets `-shared` (`windows-x64-tests-shared`, `portable-tests-shared`) utilisent les préfixes partagés de CySkalyr et CySokl. La configuration exige CySkalyr 0.9 ou ultérieure dans `CMAKE_PREFIX_PATH`, qui trouve lui-même CySokl 0.2 ; la variante du préfixe trouvé fixe celle du build. La configuration CMake ne télécharge aucune dépendance.
@@ -52,3 +53,5 @@ Windows x64 (MSVC 19.44), Linux x64 (GCC 13, Clang 18) et Android arm64-v8a (NDK
 `python scripts/validate.py` compile le preset de tests, exécute les tests jalon par jalon, installe dans un préfixe de staging et y compile un consommateur `find_package`. `--shared` utilise les préfixes partagés ; `--config Debug` et `--asan` utilisent les dépendances compilées par `python scripts/build_deps.py --variant debug` ou `--variant asan` ; `--with-cyprisme` ajoute le pont ; `--clean` recompile tout après un changement de préfixe de dépendance ; `--publish` copie le paquet validé dans `build/install[-shared]` une fois tout réussi. `python scripts/verify_simd.py` compare les builds SIMD et scalaire.
 
 Les limites de temps (latence de la sonde, budget de frame) sont signalées par des lignes `LATENCY note` et comptées dans le bilan, sans échec, car une machine chargée peut les dépasser. Définissez `CYVEKYR_STRICT_LATENCY=1` pour qu’elles échouent sur les builds optimisés.
+
+Le [guide de suivi](doc:tracing) explique les captures, la session applicative et le runtime partagé commun.

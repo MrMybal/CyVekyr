@@ -1,4 +1,6 @@
 // AnytimePathfinder: LOD 0 estimate -> LOD 1 macro HPA* -> LOD 2 sliding fine refinement.
+#include <CyInsightLib/Macros.hpp>
+
 #include "cyvekyr/pathfinding/AnytimePathfinder.h"
 
 #include "cyvekyr/pathfinding/FineSearch.h"
@@ -431,6 +433,8 @@ void AnytimePathfinder::setStreamer(TileStreamer* streamer) { impl_->streamer = 
 HpaGraph* AnytimePathfinder::hpa(LocomotionDomain d) { return impl_->hpas[static_cast<u32>(d)]; }
 
 PathRequestId AnytimePathfinder::request(const PathRequestDesc& desc) {
+    CYI_SCOPE("CyVekyr.AnytimePathfinder.request");
+
     auto r = std::make_unique<Req>();
     r->s.id = impl_->nextId++;
     r->s.desc = desc;
@@ -445,13 +449,18 @@ PathRequestId AnytimePathfinder::request(const PathRequestDesc& desc) {
     }
     const PathRequestId id = r->s.id;
     const bool failed = r->s.estimate.state == FeasibilityState::DefinitelyBlocked && r->s.estimate.confidence >= 0.99f;
-    if (failed || !d) r->s.stage = PathStage::Failed;
+    if (failed || !d) {
+        r->s.stage = PathStage::Failed;
+        CYI_LOG(Debug, "CyVekyr.Path", "Request rejected: destination blocked or navigation domain unavailable");
+    }
     impl_->reqs[id] = std::move(r);
     if (!failed && d) impl_->requeue(*impl_->reqs[id]);
     return id;
 }
 
 void AnytimePathfinder::cancel(PathRequestId id) {
+    CYI_SCOPE("CyVekyr.AnytimePathfinder.cancel");
+
     impl_->queue.remove(id);
     impl_->reqs.erase(id);
 }
@@ -476,9 +485,12 @@ void AnytimePathfinder::updateAgentPosition(PathRequestId id, const DVec3& posit
 }
 
 void AnytimePathfinder::invalidate(PathRequestId id, u32 reasonFlags) {
+    CYI_SCOPE("CyVekyr.AnytimePathfinder.invalidate");
+
     auto it = impl_->reqs.find(id);
     if (it == impl_->reqs.end()) return;
     Req& r = *it->second;
+    CYI_EVENT("CyVekyr.Path.invalidated");
     r.s.flags |= reasonFlags | PathFlag_Replanned;
     ++r.s.replans;
     r.banned.clear();
@@ -490,6 +502,8 @@ void AnytimePathfinder::invalidate(PathRequestId id, u32 reasonFlags) {
 }
 
 void AnytimePathfinder::step(double budgetMs) {
+    CYI_SCOPE("CyVekyr.AnytimePathfinder.step");
+
     // Note: connectivity components are NOT rebuilt here (unbounded cost); the host calls
     // updateComponents() (NavWorld does it after streaming bursts). Stale components only make
     // FastEstimate more cautious, never wrong.

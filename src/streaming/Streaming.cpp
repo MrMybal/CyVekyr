@@ -1,4 +1,6 @@
 // NavInvoker (predictive cone) and TileStreamer (async / deterministic).
+#include <CyInsightLib/Macros.hpp>
+
 #include "cyvekyr/streaming/NavInvoker.h"
 #include "cyvekyr/streaming/TileStreamer.h"
 
@@ -21,6 +23,12 @@ using cysokl::u32;
 using cyskalyr::DVec3;
 
 namespace cyvekyr {
+
+namespace {
+CYI_COUNTER_DEFINE(pendingTiles, "CyVekyr.Streaming.pending", "tiles");
+CYI_COUNTER_DEFINE(inFlightTiles, "CyVekyr.Streaming.in_flight", "tiles");
+CYI_COUNTER_DEFINE(committedTiles, "CyVekyr.Streaming.committed", "tiles");
+}
 
 // ---------------------------------------------------------------------------------------------
 // NavInvoker
@@ -163,6 +171,7 @@ struct TileStreamer::Impl {
     }
 
     void workerMain() {
+        CYI_THREAD_NAME("CyVekyr.TileBuilder");
         for (;;) {
             Job job{};
             {
@@ -195,6 +204,7 @@ struct TileStreamer::Impl {
     }
 
     void collectWanted() {
+        CYI_SCOPE("CyVekyr.Streaming.collectWanted");
         wanted.clear();
         std::map<SlotKey, float> best;
         std::vector<TileRequest> tmp;
@@ -226,6 +236,7 @@ struct TileStreamer::Impl {
     }
 
     void commitDone() {
+        CYI_SCOPE("CyVekyr.Streaming.commitDone");
         std::vector<Done> ready;
         {
             std::lock_guard<std::mutex> lock(m);
@@ -258,6 +269,7 @@ struct TileStreamer::Impl {
     }
 
     void schedule() {
+        CYI_SCOPE("CyVekyr.Streaming.schedule");
         stats.pending = 0;
         std::vector<Job> toBuild;
         for (const auto& r : wanted) {
@@ -294,6 +306,7 @@ struct TileStreamer::Impl {
     }
 
     void evict() {
+        CYI_SCOPE("CyVekyr.Streaming.evict");
         u32 evicted = 0;
         std::vector<TileKey> keys;
         for (INavDomain* d : domains) {
@@ -365,6 +378,8 @@ void TileStreamer::requestTiles(LocomotionDomain domain, const std::vector<TileK
 }
 
 void TileStreamer::update(double dt) {
+    CYI_SCOPE("CyVekyr.TileStreamer.update");
+
     Impl& s = *impl_;
     s.now += dt;
     s.startWorkers();
@@ -372,9 +387,14 @@ void TileStreamer::update(double dt) {
     s.commitDone();
     s.schedule();
     s.evict();
+    CYI_COUNTER_SET(pendingTiles, s.stats.pending);
+    CYI_COUNTER_SET(inFlightTiles, s.stats.inFlight);
+    CYI_COUNTER_SET(committedTiles, s.stats.committed);
 }
 
 void TileStreamer::flush(double maxSeconds) {
+    CYI_SCOPE("CyVekyr.TileStreamer.flush");
+
     const auto t0 = std::chrono::steady_clock::now();
     for (;;) {
         update(0.0);

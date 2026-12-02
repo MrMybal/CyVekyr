@@ -1,3 +1,5 @@
+#include <CyInsightLib/Macros.hpp>
+
 #include "cyvekyr/pathfinding/FineSearch.h"
 
 #include <cyskalyr/core/Math.h>
@@ -242,6 +244,8 @@ void FineSearch::finish(const FineNodeRef& end, bool found) {
 }
 
 SearchStatus FineSearch::step(u32 maxExpansions) {
+    CYI_SCOPE("CyVekyr.FineSearch.step");
+
     if (status_ != SearchStatus::Running) return status_;
     const bool anyAngle = p_.graph->anyAngle();
     for (u32 it = 0; it < maxExpansions; ++it) {
@@ -324,6 +328,8 @@ SearchStatus FineSearch::step(u32 maxExpansions) {
 }
 
 SearchStatus FineSearch::stepUntil(std::chrono::steady_clock::time_point deadline, u32 checkEvery) {
+    CYI_SCOPE("CyVekyr.FineSearch.stepUntil");
+
     while (status_ == SearchStatus::Running) {
         step(checkEvery);
         if (std::chrono::steady_clock::now() >= deadline) break;
@@ -339,6 +345,8 @@ double waypointsLength(const std::vector<NavWaypoint>& wps) {
 
 FinePathResult findFinePath(const INavDomain& domain, const DVec3& start, const DVec3& goal,
                             const INavQueryFilter* filter, double locateRadius) {
+    CYI_SCOPE("CyVekyr.findFinePath");
+
     FinePathResult r;
     NavLocation ls, lg;
     if (!domain.locate(start, locateRadius, ls) || !domain.locate(goal, locateRadius, lg)) return r;

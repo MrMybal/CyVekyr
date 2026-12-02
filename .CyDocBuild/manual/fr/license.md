@@ -5,12 +5,14 @@ description: Conditions MIT et périmètre distinct des dépendances documentair
 section: Manuel
 parent: overview
 order: 9
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## CyVekyr {#cyvekyr}
 
 CyVekyr est sous licence MIT. Copyright © 2026 MrMybal CyberAlien. Conservez le texte fourni avec sources et paquets installés. Le cœur utilise la bibliothèque standard, les threads système et la base Cyngine, CySokl et CySkalyr, toutes deux sous MIT et installées séparément ; le pont Cyprisme optionnel utilise son runtime MIT installé séparément.
+
+Le suivi optionnel utilise CyInsightLib 0.1.0 sous MIT. Sa notice est fournie dans `share/CyVekyr/licenses/`. Conservez aussi la notice du runtime partagé distribué avec votre application.
 
 ## Documentation {#documentation}
 

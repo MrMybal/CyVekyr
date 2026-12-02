@@ -5,7 +5,7 @@ description: Select optional targets and set numerical and frame budgets.
 section: Manual
 parent: integration
 order: 7
-revision: 1
+revision: 2
 ---
 
 ## Build options {#build}
@@ -18,12 +18,13 @@ revision: 1
 | `CYVEKYR_ENABLE_CYPRISME` | OFF | Geometry bridge. |
 | `CYVEKYR_CYPRISME_AUTO` | OFF | Enable bridge if a local package exists. |
 | `CYVEKYR_BUILD_TESTS` | OFF | Contracts and regression programs. |
-| `CYVEKYR_BUILD_EXAMPLES` | OFF | Four console examples. |
+| `CYVEKYR_BUILD_EXAMPLES` | OFF | Five console examples. |
 | `CYVEKYR_BUILD_MEASUREMENTS` | OFF | Measurement executable. |
 | `CYVEKYR_SANITIZE_ADDRESS` | OFF | Sanitized validation builds. |
+| `CYVEKYR_TRACE` | OFF | CyInsightLib instrumentation of CyVekyr only. |
 | `CYVEKYR_WARNINGS_AS_ERRORS` | OFF | Promote warnings to errors. |
 
-Presets override defaults: `windows-x64-tests` enables tests, examples and warnings as errors; the `-shared` presets (`windows-x64-tests-shared`, `portable-tests-shared`) use the shared CySkalyr and CySokl prefixes. Configuration requires CySkalyr 0.9 or later on `CMAKE_PREFIX_PATH`, which finds CySokl 0.2 itself; the flavour of the prefix found decides the flavour of the build. CMake configuration downloads no dependencies.
+Presets override defaults: `windows-x64-tests` enables tests, examples and warnings as errors; the `-shared` presets (`windows-x64-tests-shared`, `portable-tests-shared`) use the shared CySkalyr and CySokl prefixes. Configuration requires CySkalyr 0.9 or later on `CMAKE_PREFIX_PATH`, which finds CySokl 0.2 itself; the flavour of the prefix found decides the flavour of the build. CyInsightLib headers are reused from the application or an installed package, otherwise fetched from the pinned GitHub revision.
 
 ## Optional bridge {#bridge}
 
@@ -52,3 +53,5 @@ Windows x64 (MSVC 19.44), Linux x64 (GCC 13, Clang 18) and Android arm64-v8a (ND
 `python scripts/validate.py` builds the test preset, runs the tests milestone by milestone, installs to a staging prefix and builds a `find_package` consumer against it. `--shared` uses the shared prefixes; `--config Debug` and `--asan` use dependencies built by `python scripts/build_deps.py --variant debug` or `--variant asan`; `--with-cyprisme` adds the bridge; `--clean` rebuilds everything after a dependency prefix changed; `--publish` copies the staged package to `build/install[-shared]` once everything passed. `python scripts/verify_simd.py` compares the SIMD and scalar-only builds.
 
 Time limits (probe latency, frame budget) are reported as `LATENCY note` lines and counted in the summary, not as failures, because a loaded host can exceed them. Set `CYVEKYR_STRICT_LATENCY=1` to make them fail on optimised builds.
+
+The [tracing guide](doc:tracing) explains captures, application-owned sessions and the common shared runtime.

@@ -1,4 +1,6 @@
 // Mass-crowd simulator (see CrowdSimulator.h).
+#include <CyInsightLib/Macros.hpp>
+
 #include "cyvekyr/crowd/CrowdSimulator.h"
 
 #include "cyvekyr/core/Hash.h"
@@ -23,6 +25,8 @@ using cyskalyr::DVec3;
 namespace cyvekyr {
 
 namespace {
+CYI_COUNTER_DEFINE(activeAgents, "CyVekyr.Crowd.active", "agents");
+CYI_COUNTER_DEFINE(reachedAgents, "CyVekyr.Crowd.reached", "agents");
 
 struct Scratch {
     AlignedArray<float> buf[13];
@@ -384,6 +388,8 @@ void CrowdSimulator::setViewers(const DVec3* v, u32 count) {
 }
 
 void CrowdSimulator::prepare() {
+    CYI_SCOPE("CyVekyr.CrowdSimulator.prepare");
+
     Impl& s = *impl_;
     if (s.flows) {
         s.flows->refreshStale();
@@ -406,6 +412,8 @@ void CrowdSimulator::prepare() {
 }
 
 void CrowdSimulator::updateCrowd(float dt) {
+    CYI_SCOPE("CyVekyr.CrowdSimulator.updateCrowd");
+
     Impl& s = *impl_;
     const auto t0 = std::chrono::steady_clock::now();
     AgentStorage& a = s.a;
@@ -416,10 +424,12 @@ void CrowdSimulator::updateCrowd(float dt) {
         return a.active(i) && a.lod[i] != static_cast<u8>(AgentLodLevel::Lod3_Analytical);
     });
     js.parallelFor(n, s.cfg.grain, [&](u32 b, u32 e, u32 w) {
+        CYI_SCOPE("CyVekyr.Crowd.velocity_batch");
         Scratch& sc = *s.scratch[w];
         for (u32 i = b; i < e; ++i) s.computeVelocity(i, dt, sc);
     });
     js.parallelFor(n, s.cfg.grain, [&](u32 b, u32 e, u32) {
+        CYI_SCOPE("CyVekyr.Crowd.integration_batch");
         for (u32 i = b; i < e; ++i) s.integrate(i, dt);
     });
     if (s.cfg.lod.updatePeriod == 0 || s.frame % s.cfg.lod.updatePeriod == 0) {
@@ -441,6 +451,8 @@ void CrowdSimulator::updateCrowd(float dt) {
     }
     st.frame = s.frame;
     st.lastUpdateMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    CYI_COUNTER_SET(activeAgents, st.active);
+    CYI_COUNTER_SET(reachedAgents, st.reached);
 }
 
 u64 CrowdSimulator::stateHash64() const {

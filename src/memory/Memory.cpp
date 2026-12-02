@@ -1,4 +1,6 @@
 // NavMemoryLayer, LayeredKnowledgeView, perception, merging and decay.
+#include <CyInsightLib/Macros.hpp>
+
 #include "cyvekyr/memory/KnowledgeView.h"
 #include "cyvekyr/memory/MemorySync.h"
 #include "cyvekyr/memory/NavMemory.h"
@@ -207,6 +209,8 @@ u64 LayeredKnowledgeView::revision() const {
 // Sync / perception
 // =============================================================================================
 MergeStats mergeMemories(NavMemoryLayer& target, const NavMemoryLayer& source, const MergePolicy& policy) {
+    CYI_SCOPE("CyVekyr.mergeMemories");
+
     MergeStats st;
     if (policy.mergeExplored) {
         source.forEachExplored([&](const ExploredTile& e) {
@@ -238,6 +242,8 @@ MergeStats mergeMemories(NavMemoryLayer& target, const NavMemoryLayer& source, c
 }
 
 DecayStats decayMemory(NavMemoryLayer& layer, double now, const DecayPolicy& policy) {
+    CYI_SCOPE("CyVekyr.decayMemory");
+
     DecayStats st;
     const double hl = std::max(1e-6, policy.halfLifeSeconds);
     auto conf = [&](double observed, float c0) {
@@ -276,6 +282,8 @@ DecayStats decayMemory(NavMemoryLayer& layer, double now, const DecayPolicy& pol
 
 ObservationResult observeArea(NavMemoryLayer& layer, const INavDomain& domain, const DVec3& eye, double radius, double time,
                               const DynamicObstacleSet* truth) {
+    CYI_SCOPE("CyVekyr.observeArea");
+
     ObservationResult r;
     const LocomotionDomain kind = domain.kind();
     std::set<MemoryCellKey> visited;

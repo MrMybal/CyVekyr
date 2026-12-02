@@ -1,3 +1,5 @@
+#include <CyInsightLib/Macros.hpp>
+
 #include "cyvekyr/world/NavWorld.h"
 
 #include <chrono>
@@ -7,6 +9,12 @@ using cysokl::u64;
 using cyskalyr::DVec3;
 
 namespace cyvekyr {
+
+namespace {
+CYI_COUNTER_DEFINE(tilesCut, "CyVekyr.World.tiles_cut", "tiles");
+CYI_VALUE_DEFINE(pathTime, "CyVekyr.World.path_ms", "ms", Double);
+CYI_VALUE_DEFINE(streamingTime, "CyVekyr.World.streaming_ms", "ms", Double);
+}
 
 struct NavWorld::Impl {
     NavWorldDesc desc;
@@ -88,9 +96,14 @@ ZoneGraph& NavWorld::zones() noexcept { return impl_->zones; }
 const NavWorldFrameStats& NavWorld::frameStats() const noexcept { return impl_->stats; }
 
 void NavWorld::update(double dt) {
+    CYI_SCOPE("CyVekyr.NavWorld.update");
+
     Impl& s = *impl_;
     auto t = Clock::now();
-    s.streamer->update(dt);
+    {
+        CYI_SCOPE("CyVekyr.NavWorld.streaming");
+        s.streamer->update(dt);
+    }
     s.stats.streamingMs = msSince(t);
     t = Clock::now();
     s.stats.tilesCut = 0;
@@ -118,24 +131,36 @@ void NavWorld::update(double dt) {
         s.crowd->updateCrowd(static_cast<float>(dt));
     }
     s.stats.crowdMs = msSince(t);
+    CYI_COUNTER_SET(tilesCut, s.stats.tilesCut);
+    CYI_VALUE_SET(pathTime, s.stats.pathMs);
+    CYI_VALUE_SET(streamingTime, s.stats.streamingMs);
 }
 
-PathRequestId NavWorld::requestPath(const PathRequestDesc& desc) { return impl_->pathfinder->request(desc); }
+PathRequestId NavWorld::requestPath(const PathRequestDesc& desc) {
+    CYI_SCOPE("CyVekyr.NavWorld.requestPath");
+    return impl_->pathfinder->request(desc);
+}
 
 FastEstimateResult NavWorld::quickProbe(const DVec3& from, const DVec3& to, const AgentProfile& profile,
                                         const INavKnowledgeView* view) const {
+    CYI_SCOPE("CyVekyr.NavWorld.quickProbe");
+
     INavDomain* d = impl_->domain(profile.domain);
     if (!d) return {};
     return quickPassabilityProbe(*d, impl_->hpa[static_cast<u32>(profile.domain)].get(), from, to, profile, view);
 }
 
 ObservationResult NavWorld::observe(NavMemoryLayer& layer, LocomotionDomain dom, const DVec3& eye, double radius, double time) {
+    CYI_SCOPE("CyVekyr.NavWorld.observe");
+
     INavDomain* d = impl_->domain(dom);
     if (!d) return {};
     return observeArea(layer, *d, eye, radius, time, &impl_->obstacles);
 }
 
 FlowFieldId NavWorld::createFlowField(LocomotionDomain dom, const DVec3& goal, const INavKnowledgeView* view) {
+    CYI_SCOPE("CyVekyr.NavWorld.createFlowField");
+
     INavDomain* d = impl_->domain(dom);
     if (!d) return kNoFlowField;
     return impl_->flows.create(*d, goal, view);

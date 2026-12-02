@@ -1,4 +1,6 @@
 // HPA* macro search, connectivity components, FastEstimate probe and the time-sliced PathQueue.
+#include <CyInsightLib/Macros.hpp>
+
 #include "cyvekyr/pathfinding/FastEstimate.h"
 #include "cyvekyr/pathfinding/HpaGraph.h"
 #include "cyvekyr/pathfinding/PathQueue.h"
@@ -52,6 +54,8 @@ struct Dsu {
 } // namespace
 
 bool HpaGraph::updateComponents() {
+    CYI_SCOPE("CyVekyr.HpaGraph.updateComponents");
+
     const DynamicObstacleSet* obs = domain_.obstacles();
     const u64 stateRev = obs ? obs->stateRevision() : 0;
     if (domainRevisionSeen_ == domain_.revision() && obstacleStateSeen_ == stateRev) return false;
@@ -229,6 +233,8 @@ void HpaGraph::Search::finish(const MacroNodeId& end) {
 }
 
 SearchStatusMacro HpaGraph::Search::step(u32 maxExpansions) {
+    CYI_SCOPE("CyVekyr.HpaGraph.Search.step");
+
     if (status_ != SearchStatusMacro::Running) return status_;
     for (u32 it = 0; it < maxExpansions; ++it) {
         if (open_.empty() || nodes_.size() > p_.maxNodes) {
@@ -273,6 +279,8 @@ SearchStatusMacro HpaGraph::Search::stepUntil(std::chrono::steady_clock::time_po
 }
 
 MacroPath HpaGraph::findPath(const MacroSearchParams& params) const {
+    CYI_SCOPE("CyVekyr.HpaGraph.findPath");
+
     Search s;
     s.begin(*this, params);
     s.step(0xFFFFFFFFu);
@@ -287,6 +295,8 @@ MacroPath HpaGraph::findPath(const MacroSearchParams& params) const {
 FastEstimateResult quickPassabilityProbe(const INavDomain& domain, const HpaGraph* hpa, const DVec3& from,
                                          const DVec3& to, const AgentProfile& profile, const INavKnowledgeView* view,
                                          const ProbeOptions& opt) {
+    CYI_SCOPE("CyVekyr.quickPassabilityProbe");
+
     const auto t0 = std::chrono::steady_clock::now();
     FastEstimateResult r;
     auto done = [&](FeasibilityState s, float conf, EstimateReason why, double dist) {
@@ -379,6 +389,8 @@ std::size_t PathQueue::size() const noexcept {
 }
 
 void PathQueue::step(double budgetMs, double sliceMs, JobFn job) {
+    CYI_SCOPE("CyVekyr.PathQueue.step");
+
     const auto t0 = Clock::now();
     const auto frameDeadline = t0 + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(budgetMs));
     std::vector<std::pair<u8, PathRequestId>> waiting;

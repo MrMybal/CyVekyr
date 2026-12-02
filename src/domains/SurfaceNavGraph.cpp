@@ -1,4 +1,6 @@
 // Surface domain implementation.
+#include <CyInsightLib/Macros.hpp>
+
 #include "cyvekyr/domains/SurfaceNavGraph.h"
 
 #include "cyvekyr/domains/DynamicObstacle.h"
@@ -411,9 +413,14 @@ void SurfaceNavGraph::builtTiles(std::vector<TileKey>& out) const {
 }
 u64 SurfaceNavGraph::revision() const { return impl_->revision; }
 
-std::unique_ptr<TileBuildData> SurfaceNavGraph::buildTile(const TileKey& key) const { return impl_->buildStatic(key); }
+std::unique_ptr<TileBuildData> SurfaceNavGraph::buildTile(const TileKey& key) const {
+    CYI_SCOPE("CyVekyr.SurfaceNavGraph.buildTile");
+    return impl_->buildStatic(key);
+}
 
 void SurfaceNavGraph::commitTile(std::unique_ptr<TileBuildData> data) {
+    CYI_SCOPE("CyVekyr.SurfaceNavGraph.commitTile");
+
     if (!data) return;
     std::unique_ptr<SurfaceChunk> ch(static_cast<SurfaceChunk*>(data.release()));
     const TileKey key = ch->key;
@@ -435,6 +442,8 @@ void SurfaceNavGraph::evictTile(const TileKey& key) {
 }
 
 u32 SurfaceNavGraph::syncObstacles() {
+    CYI_SCOPE("CyVekyr.SurfaceNavGraph.syncObstacles");
+
     if (!impl_->obstacles || impl_->obstacles->revision() == impl_->obstacleRevisionSeen) return 0;
     std::vector<DAabb> regions;
     impl_->obstacles->dirtyRegionsSince(impl_->obstacleRevisionSeen, regions);

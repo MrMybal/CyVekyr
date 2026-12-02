@@ -5,12 +5,14 @@ description: MIT terms and the separate scope of documentation dependencies.
 section: Manual
 parent: overview
 order: 9
-revision: 1
+revision: 2
 ---
 
 ## CyVekyr {#cyvekyr}
 
 CyVekyr is MIT licensed. Copyright © 2026 MrMybal CyberAlien. Preserve the license text accompanying sources and installed packages. The core uses the standard library, system threads and the Cyngine base, CySokl and CySkalyr, both MIT and installed separately; the optional Cyprisme bridge uses its separately installed MIT runtime.
+
+Optional tracing uses MIT-licensed CyInsightLib 0.1.0. Its notice is installed under `share/CyVekyr/licenses/`. Also preserve the notice of the shared runtime distributed with your application.
 
 ## Documentation {#documentation}
 

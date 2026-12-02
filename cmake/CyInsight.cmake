@@ -1,0 +1,45 @@
+# Reuse the application's SDK or an installed package before fetching the pinned integration revision.
+# No dependency receives CyVekyr's instrumentation policy.
+if(NOT TARGET CyInsightLib::Headers)
+    find_package(CyInsightLib 0.1.0 CONFIG QUIET)
+endif()
+if(NOT TARGET CyInsightLib::Headers)
+    include(FetchContent)
+    FetchContent_Declare(CyInsightLib
+        GIT_REPOSITORY https://github.com/MrMybal/CyInsightLib.git
+        GIT_TAG fc67532b4e4d4a848820e537b594ccb003ef3895
+        GIT_SUBMODULES "")
+    function(cyvekyr_provide_cyinsightlib)
+        set(BUILD_SHARED_LIBS ON)
+        set(CYINSIGHTLIB_ENABLED ON)
+        set(CYINSIGHTLIB_BUILD_TESTS OFF)
+        set(CYINSIGHTLIB_BUILD_EXAMPLE OFF)
+        set(CYINSIGHTLIB_BUILD_BENCHMARK OFF)
+        set(CYINSIGHTLIB_INSTALL OFF)
+        FetchContent_MakeAvailable(CyInsightLib)
+    endfunction()
+    cyvekyr_provide_cyinsightlib()
+endif()
+
+add_library(CyVekyr::Trace INTERFACE IMPORTED GLOBAL)
+target_link_libraries(CyVekyr::Trace INTERFACE CyInsightLib::Headers)
+if(CYVEKYR_TRACE)
+    if(NOT TARGET CyInsightLib::CyInsightLib)
+        message(FATAL_ERROR "CYVEKYR_TRACE requires the common CyInsightLib runtime target")
+    endif()
+    get_target_property(cyv_insight_type CyInsightLib::CyInsightLib TYPE)
+    if(NOT cyv_insight_type STREQUAL "SHARED_LIBRARY")
+        message(FATAL_ERROR "CYVEKYR_TRACE requires one shared CyInsightLib runtime for the application and its modules")
+    endif()
+    target_link_libraries(CyVekyr::Trace INTERFACE CyInsightLib::CyInsightLib)
+else()
+    target_compile_definitions(CyVekyr::Trace INTERFACE CYINSIGHTLIB_ENABLED=0)
+endif()
+
+function(cyvekyr_instrument target_name)
+    # Instrumentation is implementation-only: public headers and dependencies keep their own mode.
+    target_link_libraries(${target_name} PRIVATE "$<BUILD_INTERFACE:CyVekyr::Trace>")
+    if(CYVEKYR_TRACE)
+        target_link_libraries(${target_name} PRIVATE "$<INSTALL_INTERFACE:CyVekyr::Trace>")
+    endif()
+endfunction()

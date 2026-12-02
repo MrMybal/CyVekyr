@@ -1,7 +1,18 @@
 {
   "project": "CyVekyr",
-  "description": "CyVekyr::Core has zero external dependencies (C++20 STL only). Optional bridges are resolved with find_package from locally installed Cyngine packages; nothing is downloaded at configure time.",
-  "dependencies": [],
+  "description": "CyVekyr uses the CySkalyr/CySokl base. CyInsightLib headers are configured from an existing target, installed package or pinned GitHub revision; tracing optionally links one shared runtime.",
+  "dependencies": [
+    {
+      "name": "CySkalyr",
+      "version": ">=0.9",
+      "target": "CySkalyr::CySkalyr"
+    },
+    {
+      "name": "CySokl",
+      "version": ">=0.2",
+      "via": "CySkalyr"
+    }
+  ],
   "optional": [
     {
       "name": "Cyprisme",
@@ -10,6 +21,16 @@
       "cmake_option": "CYVEKYR_ENABLE_CYPRISME",
       "default": "OFF",
       "source": "local install prefix supplied by CYPRISME_PREFIX or CYVEKYR_CYPRISME_PREFIX"
+    },
+    {
+      "name": "CyInsightLib",
+      "version": "0.1.0",
+      "revision": "fc67532b4e4d4a848820e537b594ccb003ef3895",
+      "target": "CyInsightLib::CyInsightLib",
+      "cmake_option": "CYVEKYR_TRACE",
+      "default": "OFF",
+      "source": "https://github.com/MrMybal/CyInsightLib.git",
+      "scope": "Shared runtime for CyVekyr instrumentation only; SDK headers are used in both modes."
     }
   ]
 }

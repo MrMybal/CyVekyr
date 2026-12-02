@@ -20,6 +20,8 @@ option(CYVEKYR_BUILD_MEASUREMENTS "Build CyVekyr benchmark measurements" OFF)
 option(CYVEKYR_BUILD_EXAMPLES "Build CyVekyr example executables" OFF)
 option(CYVEKYR_SANITIZE_ADDRESS "Enable AddressSanitizer (validation builds only)" OFF)
 option(CYVEKYR_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
+option(CYVEKYR_TRACE "Instrument CyVekyr with the application's shared CyInsightLib runtime" OFF)
+include(cmake/CyInsight.cmake)
 
 # ---------------------------------------------------------------------------
 # Cyngine base: CySkalyr (maths) and, through it, CySokl (base types). Static or shared, one
@@ -55,10 +57,10 @@ function(cyvekyr_apply_compiler_flags target_name)
     endif()
 endfunction()
 
-# Windows has no run path: copy the DLLs of shared CySkalyr / CySokl next to an executable.
+# Windows has no run path: copy shared dependency runtimes next to an executable.
 # One copy step per output directory: executables built in parallel never write the same file.
 function(cyvekyr_copy_runtime_dlls target_name)
-    if(WIN32 AND CYVEKYR_DEPENDENCIES_SHARED)
+    if(WIN32 AND (CYVEKYR_DEPENDENCIES_SHARED OR CYVEKYR_TRACE))
         string(MD5 cyv_dir_key "${CMAKE_CURRENT_BINARY_DIR}")
         set(cyv_copy_target "cyvekyr_runtime_dlls_${cyv_dir_key}")
         if(NOT TARGET ${cyv_copy_target})
@@ -66,7 +68,10 @@ function(cyvekyr_copy_runtime_dlls target_name)
                 COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:${target_name}>
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:${target_name}> $<TARGET_FILE_DIR:${target_name}>
                 COMMAND_EXPAND_LISTS
-                COMMENT "Copying the CySkalyr / CySokl DLLs next to the executables")
+                COMMENT "Copying shared runtime DLLs next to the executables")
+            if(CYVEKYR_TRACE)
+                add_dependencies(${cyv_copy_target} CyInsightLib::CyInsightLib)
+            endif()
         endif()
         add_dependencies(${target_name} ${cyv_copy_target})
     endif()
@@ -136,6 +141,7 @@ target_link_libraries(CyVekyrCore PUBLIC Threads::Threads CySkalyr::CySkalyr)
 cyvekyr_configure_simd(CyVekyrCore)
 cyvekyr_apply_compiler_flags(CyVekyrCore)
 cyvekyr_apply_sanitizer(CyVekyrCore)
+cyvekyr_instrument(CyVekyrCore)
 if(CYVEKYR_DETERMINISTIC)
     target_compile_definitions(CyVekyrCore PUBLIC CYVEKYR_DETERMINISTIC=1)
 else()
@@ -181,6 +187,7 @@ if(CYVEKYR_ENABLE_CYPRISME)
     target_link_libraries(CyVekyrCyprismeBridge PUBLIC CyVekyr::Core Cyprisme::Runtime)
     cyvekyr_apply_compiler_flags(CyVekyrCyprismeBridge)
     cyvekyr_apply_sanitizer(CyVekyrCyprismeBridge)
+    cyvekyr_instrument(CyVekyrCyprismeBridge)
     list(APPEND CYVEKYR_EXPORT_TARGETS CyVekyrCyprismeBridge)
 endif()
 
@@ -225,8 +232,9 @@ install(FILES
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/CyVekyr
 )
 install(FILES LICENSE README.md README.fr.md VERSION.md VERSION.fr.md DESTINATION ${CMAKE_INSTALL_DATADIR}/CyVekyr)
+install(FILES third_party/CyInsightLib.LICENSE.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/CyVekyr/licenses)
 install(DIRECTORY Documentation DESTINATION ${CMAKE_INSTALL_DATADIR}/CyVekyr)
 
 message(STATUS "CyVekyr ${PROJECT_VERSION}: SIMD sse2=${CYVEKYR_COMPILED_SSE2} avx2=${CYVEKYR_COMPILED_AVX2} "
                "avx512=${CYVEKYR_COMPILED_AVX512} neon=${CYVEKYR_COMPILED_NEON} deterministic=${CYVEKYR_DETERMINISTIC} "
-               "cyprisme=${CYVEKYR_ENABLE_CYPRISME} CySkalyr=${CySkalyr_VERSION} (${CYVEKYR_CYSKALYR_TYPE})")
+               "cyprisme=${CYVEKYR_ENABLE_CYPRISME} trace=${CYVEKYR_TRACE} CySkalyr=${CySkalyr_VERSION} (${CYVEKYR_CYSKALYR_TYPE})")

@@ -19,7 +19,7 @@
 
 <h1 align="center">CyVekyr</h1>
 
-Navigation multi-échelle, mémoire spatiale et simulation de foules pour les jeux et outils de simulation C++20. Développé pour **Cyngine**, CyVekyr fonctionne aussi comme bibliothèque autonome, sans dépendance tierce obligatoire ni téléchargement pendant la configuration CMake.
+Navigation multi-échelle, mémoire spatiale et simulation de foules pour les jeux et outils de simulation C++20. Développé pour **Cyngine**, CyVekyr fonctionne aussi comme bibliothèque autonome, sur le socle CySkalyr/CySokl, avec un suivi CyInsightLib optionnel.
 
 > **Version des sources 0.2.1**
 >
@@ -81,8 +81,9 @@ python scripts/validate.py --scalar
 python scripts/verify_simd.py
 ```
 
-Le preset de tests Windows par défaut compile quatre exemples console dans `build/windows-x64-tests/examples/Release/` :
+Le preset de tests Windows par défaut compile cinq exemples console dans `build/windows-x64-tests/examples/Release/` :
 
+- `CyInsightNavigation` : session applicative et capture de navigation/foule.
 - `ThreeDomainsGroundSurfaceFlight` : trajets au sol, sur murs/plafonds et en vol.
 - `HighSpeedPredictiveStreaming` : demandes prédictives de tuiles.
 - `NaiveVsSharedMemoryExploration` : découverte et partage de mémoire.
@@ -96,6 +97,12 @@ Linux/macOS disposent des presets Ninja `portable` et `portable-tests` (Linux es
 
 </details>
 
+## Débogage avec CyInsightLib
+
+Activez `-DCYVEKYR_TRACE=ON` lors de la configuration pour enregistrer les portées, workers et compteurs de CyVekyr. L’exemple `CyInsightNavigation` possède la session et écrit une capture `.cytrace`. Le mode OFF, par défaut, retire les macros et la dépendance au runtime des binaires CyVekyr.
+
+CMake réutilise le SDK de l’application ou un paquet installé, sinon récupère la révision GitHub figée du guide. Une première configuration peut donc demander un accès au dépôt privé, même en mode OFF ; un paquet installé ou `FETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB` permet de travailler hors ligne. Voir le [guide complet](Documentation/Documentation.html#/fr/tracing).
+
 ---
 
 ## Licence
@@ -104,13 +111,14 @@ CyVekyr utilise la [licence MIT](LICENSE). Copyright © 2026 MrMybal CyberAlien.
 
 | Bibliothèque · sources | Licence · texte | Utilisation / périmètre |
 | --- | --- | --- |
+| [CyInsightLib 0.1.0](https://github.com/MrMybal/CyInsightLib) | [MIT](third_party/CyInsightLib.LICENSE.txt) | En-têtes de génération ; runtime partagé optionnel pour le suivi de CyVekyr. |
 | [Cyprisme](https://github.com/MrMybal/Cyprism) | [MIT](https://github.com/MrMybal/Cyprism/blob/main/LICENSE) | Pont géométrique optionnel, désactivé par défaut. |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc) | [Notice MIT](Documentation/DocData/notices/CyDoc.LICENSE.txt) | Génération de documentation et lecteur HTML distribué ; aucune dépendance du runtime C++. |
 | [marked](https://github.com/markedjs/marked) | [Notice MIT](Documentation/DocData/notices/marked.LICENSE.txt) | Génération Markdown de CyDoc. |
 | [Prism](https://github.com/PrismJS/prism) | [Notice MIT](Documentation/DocData/notices/prismjs.LICENSE.txt) | Coloration du code pendant la génération. |
 | [esbuild](https://github.com/evanw/esbuild) | [Notice MIT](Documentation/DocData/notices/esbuild.LICENSE.txt) | Assemblage du lecteur CyDoc. |
 
-Le cœur n’embarque aucune bibliothèque externe. Conservez les notices complètes fournies avec le manuel et les éventuels paquets optionnels distribués.
+Le cœur consomme CySkalyr et CySokl ; le suivi utilise un runtime partagé commun à l’application. Conservez les notices complètes fournies avec le manuel et les éventuels paquets optionnels distribués.
 
 ## Références et liens
 

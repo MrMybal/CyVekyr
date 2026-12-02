@@ -1,4 +1,6 @@
 // Volumetric3D (SVO) implementation.
+#include <CyInsightLib/Macros.hpp>
+
 #include "cyvekyr/domains/VolumetricSvo.h"
 
 #include "cyvekyr/domains/DynamicObstacle.h"
@@ -459,9 +461,14 @@ void VolumetricSvo::builtTiles(std::vector<TileKey>& out) const {
 }
 u64 VolumetricSvo::revision() const { return impl_->revision; }
 
-std::unique_ptr<TileBuildData> VolumetricSvo::buildTile(const TileKey& key) const { return impl_->buildStatic(key); }
+std::unique_ptr<TileBuildData> VolumetricSvo::buildTile(const TileKey& key) const {
+    CYI_SCOPE("CyVekyr.VolumetricSvo.buildTile");
+    return impl_->buildStatic(key);
+}
 
 void VolumetricSvo::commitTile(std::unique_ptr<TileBuildData> data) {
+    CYI_SCOPE("CyVekyr.VolumetricSvo.commitTile");
+
     if (!data) return;
     std::unique_ptr<SvoTile> t(static_cast<SvoTile*>(data.release()));
     const TileKey key = t->key;
@@ -481,6 +488,8 @@ void VolumetricSvo::evictTile(const TileKey& key) {
 }
 
 u32 VolumetricSvo::syncObstacles() {
+    CYI_SCOPE("CyVekyr.VolumetricSvo.syncObstacles");
+
     // Obstacles are an overlay evaluated at query time: nothing to re-cut, only revision bump.
     if (!impl_->obstacles || impl_->obstacles->revision() == impl_->obstacleRevisionSeen) return 0;
     impl_->obstacleRevisionSeen = impl_->obstacles->revision();

@@ -1,4 +1,6 @@
 // Hash, aligned allocation, frame allocators and job systems.
+#include <CyInsightLib/Macros.hpp>
+
 #include "cyvekyr/core/FrameAllocator.h"
 #include "cyvekyr/core/Hash.h"
 #include "cyvekyr/core/JobSystem.h"
@@ -153,6 +155,7 @@ struct WorkStealingJobSystem::Impl {
     u32 grain = 1;
 
     void runWorker(u32 w) {
+        CYI_SCOPE("CyVekyr.Jobs.worker");
         auto drain = [&](u32 victim) {
             Range& r = ranges[victim];
             for (;;) {
@@ -167,6 +170,7 @@ struct WorkStealingJobSystem::Impl {
     }
 
     void threadMain(u32 w) {
+        CYI_THREAD_NAME("CyVekyr.JobWorker");
         u64 seen = 0;
         for (;;) {
             {
@@ -207,6 +211,8 @@ WorkStealingJobSystem::~WorkStealingJobSystem() {
 u32 WorkStealingJobSystem::workerCount() const noexcept { return impl_->workers; }
 
 void WorkStealingJobSystem::parallelFor(u32 count, u32 grain, ParallelForFn fn) {
+    CYI_SCOPE("CyVekyr.WorkStealingJobSystem.parallelFor");
+
     if (count == 0) return;
     const u32 g = grain == 0 ? 1u : grain;
     Impl& s = *impl_;
