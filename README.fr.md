@@ -11,7 +11,7 @@
     </td>
     <td width="300" align="right" valign="top">
       <p><sub>Licence de la bibliothèque</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
-      <p><sub>Version des sources</sub><br><a href="VERSION.fr.md"><strong>0.2.1</strong></a><br><sub>Statut non désigné</sub></p>
+      <p><sub>Version des sources</sub><br><a href="VERSION.fr.md"><strong>0.2.2</strong></a><br><sub>Statut non désigné</sub></p>
       <p><sub>Compilation depuis les sources · Windows x64</sub></p>
     </td>
   </tr>
@@ -21,7 +21,7 @@
 
 Navigation multi-échelle, mémoire spatiale et simulation de foules pour les jeux et outils de simulation C++20. Développé pour **Cyngine**, CyVekyr fonctionne aussi comme bibliothèque autonome, sur le socle CySkalyr/CySokl, avec un suivi CyInsightLib optionnel.
 
-> **Version des sources 0.2.1**
+> **Version des sources 0.2.2**
 >
 > Aucun statut Alpha, Beta ou Stable n’est établi. Exécuté sous Windows x64, Linux x64 et Android arm64 (Meta Quest 3), en statique et en partagé. Consultez les [notes de version et limites connues](VERSION.fr.md).
 
@@ -66,7 +66,7 @@ find_package(CyVekyr 0.2 CONFIG REQUIRED)
 target_link_libraries(game PRIVATE CyVekyr::CyVekyr)
 ```
 
-Configurez le consommateur avec `CMAKE_PREFIX_PATH` listant les chemins absolus de `build/install` et des préfixes CySkalyr 0.9 et CySokl 0.2 avec lesquels il a été construit (même variante, statique ou partagée). Incluez `<cyvekyr/CyVekyr.h>`. Le [contrat d’intégration](docs/ConsumerHandoff.md) précise la propriété des objets et les règles de threading.
+Configurez le consommateur avec `CMAKE_PREFIX_PATH` listant les chemins absolus de `build/install` et des préfixes CySkalyr 0.11.1 et CySokl 0.3.1 avec lesquels il a été construit (même variante, statique ou partagée). Incluez `<cyvekyr/CyVekyr.h>`. Le [contrat d’intégration](docs/ConsumerHandoff.md) précise la propriété des objets et les règles de threading.
 
 Ouvrez [Documentation/Documentation.html](Documentation/Documentation.html#/fr/overview) depuis votre copie locale ou une archive des sources extraite. Conservez tout son dossier `DocData/` à côté. La lecture ne demande ni serveur ni Node.js. Le navigateur de fichiers GitHub affiche le code HTML ; ouvrez le fichier téléchargé dans un navigateur pour utiliser le lecteur.
 
@@ -101,7 +101,7 @@ Linux/macOS disposent des presets Ninja `portable` et `portable-tests` (Linux es
 
 Activez `-DCYVEKYR_TRACE=ON` lors de la configuration pour enregistrer les portées, workers et compteurs de CyVekyr. L’exemple `CyInsightNavigation` possède la session et écrit une capture `.cytrace`. Le mode OFF, par défaut, retire les macros et la dépendance au runtime des binaires CyVekyr.
 
-CMake réutilise le SDK de l’application ou un paquet installé, sinon récupère la révision GitHub figée du guide. Une première configuration peut donc demander un accès au dépôt privé, même en mode OFF ; un paquet installé ou `FETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB` permet de travailler hors ligne. Voir le [guide complet](Documentation/Documentation.html#/fr/tracing).
+CMake réutilise le SDK de l’application ou un paquet installé, sinon récupère la révision GitHub figée du guide. Une première configuration peut donc demander un accès à GitHub, même en mode OFF ; un paquet installé ou `FETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB` permet de travailler hors ligne. Voir le [guide complet](Documentation/Documentation.html#/fr/tracing).
 
 ---
 
@@ -111,7 +111,7 @@ CyVekyr utilise la [licence MIT](LICENSE). Copyright © 2026 MrMybal CyberAlien.
 
 | Bibliothèque · sources | Licence · texte | Utilisation / périmètre |
 | --- | --- | --- |
-| [CyInsightLib 0.1.0](https://github.com/MrMybal/CyInsightLib) | [MIT](third_party/CyInsightLib.LICENSE.txt) | En-têtes de génération ; runtime partagé optionnel pour le suivi de CyVekyr. |
+| [CyInsightLib 0.1.1](https://github.com/MrMybal/CyInsightLib) | [MIT](third_party/CyInsightLib.LICENSE.txt) | En-têtes de génération ; runtime partagé optionnel pour le suivi de CyVekyr. |
 | [Cyprisme](https://github.com/MrMybal/Cyprism) | [MIT](https://github.com/MrMybal/Cyprism/blob/main/LICENSE) | Pont géométrique optionnel, désactivé par défaut. |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc) | [Notice MIT](Documentation/DocData/notices/CyDoc.LICENSE.txt) | Génération de documentation et lecteur HTML distribué ; aucune dépendance du runtime C++. |
 | [marked](https://github.com/markedjs/marked) | [Notice MIT](Documentation/DocData/notices/marked.LICENSE.txt) | Génération Markdown de CyDoc. |

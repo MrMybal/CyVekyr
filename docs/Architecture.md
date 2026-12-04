@@ -4,7 +4,7 @@
 
 | Target | Content | Dependencies |
 | --- | --- | --- |
-| `CyVekyr::Core` (static library) | Everything below | C++20 STL, `Threads::Threads`, `CySkalyr::CySkalyr` 0.9+ (which brings CySokl 0.2) |
+| `CyVekyr::Core` (static library) | Everything below | C++20 STL, `Threads::Threads`, `CySkalyr::CySkalyr` 0.11.1+ (which brings CySokl 0.3.1) |
 | `CyVekyr::CyVekyr` | Umbrella interface (Core) | — |
 | `CyVekyr::CyprismeBridge` (opt-in) | `INavGeometryProvider` over `cyprisme::extractCollisionSource` | Core, `Cyprisme::Runtime` |
 

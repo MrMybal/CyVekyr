@@ -1,8 +1,22 @@
-# CyVekyr 0.2.1
+# CyVekyr 0.2.2
 
-Source version: **0.2.1**. No Alpha, Beta or Stable designation is established for this version.
+Source version: **0.2.2**. No Alpha, Beta or Stable designation is established for this version.
 
-## Changes since 0.2.0 (internal, compatible)
+## Changes since 0.2.1 (dependency update, optional tracing)
+
+The public headers and functions are those of 0.2.1 (`find_package(CyVekyr 0.2 CONFIG REQUIRED)`
+accepts 0.2.2). Paths and crowd results are the same bits.
+
+- Requires CySkalyr **0.11.1** or later (`find_package(CySkalyr 0.11.1 CONFIG REQUIRED)`, also in
+  the installed package), which brings CySokl **0.3.1**. CySkalyr 0.11 changes no result of 0.10;
+  its shared library's SOVERSION is 0.11, so the shared prefixes are rebuilt against it.
+- Optional CyInsightLib tracing (`CYVEKYR_TRACE`, default OFF): CyVekyr's scopes, workers and
+  counters in the application's session, with the `CyInsightNavigation` example. It pins
+  CyInsightLib **0.1.1** (tag `v0.1.1`, commit `bc84472`, now a public repository) and an installed
+  package must be 0.1.1 or later, like CySkalyr and CySokl.
+- Checked with Cyprisme **0.6.1** (the bridge still accepts 0.4).
+
+## Changes from 0.2.0 to 0.2.1 (internal, compatible)
 
 The public headers and functions are those of 0.2.0: a program built against 0.2.0 builds against
 0.2.1 unchanged (`find_package(CyVekyr 0.2 CONFIG REQUIRED)` accepts it). Paths and crowd results

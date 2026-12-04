@@ -5,7 +5,7 @@ description: Capturer les portées, workers, compteurs et frames de navigation d
 section: Manuel
 parent: integration
 order: 10
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Compiler une bibliothèque instrumentée {#build}
@@ -22,7 +22,7 @@ L’exemple possède une session, simule un monde de navigation et une foule, af
 
 ## Utiliser un runtime commun {#runtime}
 
-CMake réutilise une cible `CyInsightLib::Headers` existante, puis cherche un paquet CyInsightLib 0.1.0 installé. Sinon, il récupère la révision d’intégration `fc67532b4e4d4a848820e537b594ccb003ef3895` depuis le [dépôt privé CyInsightLib](https://github.com/MrMybal/CyInsightLib). Utilisez votre gestionnaire d’identifiants Git habituel. Aucun identifiant ne doit figurer dans les fichiers du projet ou les URL.
+CMake réutilise une cible `CyInsightLib::Headers` existante, puis cherche un paquet CyInsightLib 0.1.1 installé. Sinon, il récupère la version 0.1.1 (tag `v0.1.1`, révision `bc844721f2c1be0d037cc506be4f7d0d921329a4`) depuis le [dépôt public CyInsightLib](https://github.com/MrMybal/CyInsightLib).
 
 Le runtime récupéré est partagé. Ses réglages sont limités à sa configuration ; ils ne changent ni la variante de liaison ni le suivi des autres bibliothèques. Tous les modules instrumentés d’une application doivent résoudre le même fichier runtime. Les exécutables Windows construits ici reçoivent sa DLL à côté d’eux. Les applications Linux et Android doivent distribuer le runtime partagé avec leurs chemins de chargement habituels.
 

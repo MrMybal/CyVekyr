@@ -4,12 +4,12 @@
   "dependencies": [
     {
       "name": "CySkalyr",
-      "version": ">=0.9",
+      "version": ">=0.11.1",
       "target": "CySkalyr::CySkalyr"
     },
     {
       "name": "CySokl",
-      "version": ">=0.2",
+      "version": ">=0.3.1",
       "via": "CySkalyr"
     }
   ],
@@ -24,8 +24,8 @@
     },
     {
       "name": "CyInsightLib",
-      "version": "0.1.0",
-      "revision": "fc67532b4e4d4a848820e537b594ccb003ef3895",
+      "version": "0.1.1",
+      "revision": "bc844721f2c1be0d037cc506be4f7d0d921329a4",
       "target": "CyInsightLib::CyInsightLib",
       "cmake_option": "CYVEKYR_TRACE",
       "default": "OFF",

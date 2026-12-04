@@ -7,7 +7,7 @@ order: 0
 sourceRevision: 1
 ---
 
-CyVekyr 0.2.1 est une bibliothèque C++20 de navigation et de foules pour les jeux et simulations. Conçue pour Cyngine, elle repose sur la base Cyngine : CySokl 0.2 pour les types de base et CySkalyr 0.9 ou ultérieure pour les mathématiques (vérifiée avec la 0.10.0). Elle ne demande aucune autre bibliothèque.
+CyVekyr 0.2.2 est une bibliothèque C++20 de navigation et de foules pour les jeux et simulations. Conçue pour Cyngine, elle repose sur la base Cyngine : CySokl 0.3.1 pour les types de base et CySkalyr 0.11.1 ou ultérieure pour les mathématiques. Elle ne demande aucune autre bibliothèque.
 
 ## Commencer {#start}
 

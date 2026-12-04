@@ -11,7 +11,7 @@
     </td>
     <td width="300" align="right" valign="top">
       <p><sub>Library license</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
-      <p><sub>Source version</sub><br><a href="VERSION.md"><strong>0.2.1</strong></a><br><sub>Stage not designated</sub></p>
+      <p><sub>Source version</sub><br><a href="VERSION.md"><strong>0.2.2</strong></a><br><sub>Stage not designated</sub></p>
       <p><sub>Build from source · Windows x64</sub></p>
     </td>
   </tr>
@@ -21,7 +21,7 @@
 
 Multi-scale navigation, spatial memory and crowd simulation for C++20 games and simulation tools. Developed for **Cyngine**, CyVekyr also works as a standalone library on the CySkalyr/CySokl base, with optional CyInsightLib tracing.
 
-> **Source version 0.2.1**
+> **Source version 0.2.2**
 >
 > No Alpha, Beta or Stable designation is established. Exercised on Windows x64, Linux x64 and Android arm64 (Meta Quest 3), static and shared. Read the [version notes and known limitations](VERSION.md).
 
@@ -66,7 +66,7 @@ find_package(CyVekyr 0.2 CONFIG REQUIRED)
 target_link_libraries(game PRIVATE CyVekyr::CyVekyr)
 ```
 
-Configure the consumer with `CMAKE_PREFIX_PATH` listing the absolute paths of `build/install` and of the CySkalyr 0.9 and CySokl 0.2 prefixes it was built with (same flavour, static or shared). Include `<cyvekyr/CyVekyr.h>`. See the [integration contract](docs/ConsumerHandoff.md) for ownership and threading rules.
+Configure the consumer with `CMAKE_PREFIX_PATH` listing the absolute paths of `build/install` and of the CySkalyr 0.11.1 and CySokl 0.3.1 prefixes it was built with (same flavour, static or shared). Include `<cyvekyr/CyVekyr.h>`. See the [integration contract](docs/ConsumerHandoff.md) for ownership and threading rules.
 
 Open [Documentation/Documentation.html](Documentation/Documentation.html#/en/overview) from your local checkout or an extracted source archive. Keep its complete `DocData/` directory beside it. Reading requires no server or Node.js. GitHub's file browser shows HTML source; open the downloaded file in a browser to use the reader.
 
@@ -101,7 +101,7 @@ Linux/macOS have Ninja `portable` and `portable-tests` presets (Linux is exercis
 
 Configure with `-DCYVEKYR_TRACE=ON` to record CyVekyr scopes, workers and counters. The `CyInsightNavigation` example owns the session and writes a `.cytrace` capture. The default OFF mode removes the macros and runtime dependency from CyVekyr binaries.
 
-CMake reuses the application's SDK or an installed package, otherwise fetching the guide's pinned GitHub revision. Initial configuration can therefore need access to the private repository even in OFF mode; an installed package or `FETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB` supports offline builds. See the [complete guide](Documentation/Documentation.html#/en/tracing).
+CMake reuses the application's SDK or an installed package, otherwise fetching the guide's pinned GitHub revision. Initial configuration can therefore need access to GitHub even in OFF mode; an installed package or `FETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB` supports offline builds. See the [complete guide](Documentation/Documentation.html#/en/tracing).
 
 ---
 
@@ -111,7 +111,7 @@ CyVekyr uses the [MIT license](LICENSE). Copyright © 2026 MrMybal CyberAlien.
 
 | Library · source | License · terms | Use / scope |
 | --- | --- | --- |
-| [CyInsightLib 0.1.0](https://github.com/MrMybal/CyInsightLib) | [MIT](third_party/CyInsightLib.LICENSE.txt) | Build headers; optional shared runtime for CyVekyr tracing. |
+| [CyInsightLib 0.1.1](https://github.com/MrMybal/CyInsightLib) | [MIT](third_party/CyInsightLib.LICENSE.txt) | Build headers; optional shared runtime for CyVekyr tracing. |
 | [Cyprisme](https://github.com/MrMybal/Cyprism) | [MIT](https://github.com/MrMybal/Cyprism/blob/main/LICENSE) | Optional geometry bridge; disabled by default. |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc) | [MIT notice](Documentation/DocData/notices/CyDoc.LICENSE.txt) | Documentation generation and distributed HTML reader; no C++ runtime dependency. |
 | [marked](https://github.com/markedjs/marked) | [MIT notice](Documentation/DocData/notices/marked.LICENSE.txt) | CyDoc Markdown generation. |

@@ -10,7 +10,7 @@ revision: 1
 
 ## CMake package {#cmake}
 
-`CyVekyr::Core` is the static core, `CyVekyr::CyVekyr` its umbrella interface and `CyVekyr::CyprismeBridge` the optional bridge. The package resolves `Threads::Threads` and CySkalyr 0.9 or later, which brings CySokl 0.2. List the CyVekyr, CySkalyr and CySokl prefixes in `CMAKE_PREFIX_PATH`, all of the same flavour (static or shared): one flavour per process.
+`CyVekyr::Core` is the static core, `CyVekyr::CyVekyr` its umbrella interface and `CyVekyr::CyprismeBridge` the optional bridge. The package resolves `Threads::Threads` and CySkalyr 0.11.1 or later, which brings CySokl 0.3.1. List the CyVekyr, CySkalyr and CySokl prefixes in `CMAKE_PREFIX_PATH`, all of the same flavour (static or shared): one flavour per process.
 
 ```cmake
 find_package(CyVekyr 0.2 CONFIG REQUIRED)

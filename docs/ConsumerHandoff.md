@@ -1,7 +1,7 @@
 # CyVekyr — consumer handoff (Cyngine, CyOrbe, Cyphys, Cyveyl, Cyprisme)
 
-CyVekyr 0.2.1 is consumed as an installed CMake package on the Cyngine base (CySokl 0.2, CySkalyr
-0.9 or later). This page is the contract.
+CyVekyr 0.2.2 is consumed as an installed CMake package on the Cyngine base (CySokl 0.3.1, CySkalyr
+0.11.1 or later). This page is the contract.
 
 ## 1. Building against the prefixes
 
@@ -16,7 +16,7 @@ flavour (static or shared; one flavour per process):
 
 ```cmake
 # CMAKE_PREFIX_PATH = <CyVekyr prefix>;<CySkalyr prefix>;<CySokl prefix>  (same flavour)
-find_package(CyVekyr 0.2 CONFIG REQUIRED)   # runs find_package(CySkalyr 0.9 CONFIG REQUIRED) itself
+find_package(CyVekyr 0.2 CONFIG REQUIRED)   # runs find_package(CySkalyr 0.11.1 CONFIG REQUIRED) itself
 target_link_libraries(app PRIVATE CyVekyr::CyVekyr)
 # optional, only if CyVekyr_HAS_CYPRISME_BRIDGE:
 target_link_libraries(app PRIVATE CyVekyr::CyprismeBridge)
@@ -131,7 +131,7 @@ CyVekyr's kernels as it caps CySkalyr's.
 - `CountingDebugDraw` is available for headless tools.
 
 ### Cyprisme (assets)
-- Requires Cyprisme 0.4 or later (verified with 0.5.0): same frame, unit and front faces, positions
+- Requires Cyprisme 0.4 or later (verified with 0.6.1): same frame, unit and front faces, positions
   are copied with no conversion.
 - `bridge::CyprismeGeometryProvider::addInstance(asset, cyskalyr::DMat4 worldTransform, navFlags)` (or
   `addFile`), then `build()`. Uses `extractCollisionSource` with `computeWorldPositions` (double
@@ -140,7 +140,7 @@ CyVekyr's kernels as it caps CySkalyr's.
 - Map Cyprisme materials to `NavTriangleFlags` (`NavTri_NotWalkable`, `NavTri_NoSurface`,
   `NavTri_NoBlockVolume`) by splitting instances per material if needed.
 
-## 7. Known limitations (0.2.1)
+## 7. Known limitations (0.2.2)
 
 - Exercised on Windows x64 (MSVC), Linux x64 (GCC 13, Clang 18) and Android arm64-v8a (Meta Quest
   3). Not covered: macOS, Windows ARM64, Debug / ASan outside Windows, the bridge on Linux / Android.

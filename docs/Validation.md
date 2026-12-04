@@ -16,7 +16,7 @@ reference observations rather than performance guarantees. All lengths are in cm
 | `jalon2` | `FastEstimateAndLodRegression` | probe states (clear line, sealed room, hollow pillar, outside world, same component, unstreamed), probe latency (one run: mean 23.6 µs, p90 32.9 µs, p99 46.0 µs), 20 km LOD 1 macro in 0.038 ms, 20 km LOD 0 → 1 → 2 with 209 sliding refinements to `ExactReady`, frame budget 1 ms (mean 0.056 ms, worst 0.55 ms), Lazy Theta* + turn radius, PathQueue priority/round-robin |
 | `jalon3` | `NavigationMemoryRegression` | layers / views basics, ~56 B per explored tile, naive explorer and dynamic-fog agent discover a hidden barricade → `PathInvalidatedByDiscovery` → reach the goal (windows 3, 4, 5), squad / faction sharing of a destroyed bridge, newer-wins, decay, knowledge-aware FastEstimate |
 | `jalon4` | `MassCrowdDeterminismRegression` | tangent-plane ORCA on a wall, flow field around a wall (195/200 in the goal area), **22 000 agents: `stateHash64` identical for 1 / 16 threads and Scalar / every SIMD level of the host, 0 allocation in `updateCrowd()`, 0 deep overlap**, NavWorld façade |
-| `jalon5` | `CyprismeBridgeRegression` (bridge preset) | cooked `.cyprisme` asset placed 10 000 km away → Ground path around a wall, render-only decal excluded, SVO from the same asset (Cyprisme 0.4 or later; run with 0.5.0) |
+| `jalon5` | `CyprismeBridgeRegression` (bridge preset) | cooked `.cyprisme` asset placed 10 000 km away → Ground path around a wall, render-only decal excluded, SVO from the same asset (Cyprisme 0.4 or later; run with 0.6.1) |
 | `jalon5` | `Measurements` (measurements preset) | see below |
 
 Time limits (probe latency, frame budget, cut time) are not failures: a test that exceeds one prints

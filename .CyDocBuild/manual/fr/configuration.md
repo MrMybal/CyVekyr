@@ -24,11 +24,11 @@ sourceRevision: 2
 | `CYVEKYR_TRACE` | OFF | Instrumentation CyInsightLib de CyVekyr uniquement. |
 | `CYVEKYR_WARNINGS_AS_ERRORS` | OFF | Transformer les avertissements en erreurs. |
 
-Les presets remplacent les défauts : `windows-x64-tests` active tests, exemples et avertissements bloquants ; les presets `-shared` (`windows-x64-tests-shared`, `portable-tests-shared`) utilisent les préfixes partagés de CySkalyr et CySokl. La configuration exige CySkalyr 0.9 ou ultérieure dans `CMAKE_PREFIX_PATH`, qui trouve lui-même CySokl 0.2 ; la variante du préfixe trouvé fixe celle du build. La configuration CMake ne télécharge aucune dépendance.
+Les presets remplacent les défauts : `windows-x64-tests` active tests, exemples et avertissements bloquants ; les presets `-shared` (`windows-x64-tests-shared`, `portable-tests-shared`) utilisent les préfixes partagés de CySkalyr et CySokl. La configuration exige CySkalyr 0.11.1 ou ultérieure dans `CMAKE_PREFIX_PATH`, qui trouve lui-même CySokl 0.3.1 ; la variante du préfixe trouvé fixe celle du build. Les en-têtes CyInsightLib sont repris de l’application ou d’un paquet installé, sinon récupérés depuis la révision GitHub figée.
 
 ## Pont optionnel {#bridge}
 
-Installez Cyprisme 0.4 ou ultérieure (vérifié avec la 0.5.0) et exposez son préfixe par `CYPRISME_PREFIX`, `CYVEKYR_CYPRISME_PREFIX` ou `CMAKE_PREFIX_PATH`. Cyprisme partage le repère et l’unité de Cyngine : les positions sont copiées telles quelles, sans conversion.
+Installez Cyprisme 0.4 ou ultérieure (vérifié avec la 0.6.1) et exposez son préfixe par `CYPRISME_PREFIX`, `CYVEKYR_CYPRISME_PREFIX` ou `CMAKE_PREFIX_PATH`. Cyprisme partage le repère et l’unité de Cyngine : les positions sont copiées telles quelles, sans conversion.
 
 ```powershell
 python scripts/build.py --with-cyprisme --install-prefix build/install

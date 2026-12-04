@@ -5,7 +5,7 @@ description: Capture CyVekyr scopes, workers, counters and navigation frames in 
 section: Manual
 parent: integration
 order: 10
-revision: 1
+revision: 2
 ---
 
 ## Build a traced library {#build}
@@ -22,7 +22,7 @@ The example owns one session, simulates a navigation world and a crowd, prints t
 
 ## Use one common runtime {#runtime}
 
-CMake reuses an existing `CyInsightLib::Headers` target, then looks for an installed CyInsightLib 0.1.0 package. Otherwise it fetches the integration revision `fc67532b4e4d4a848820e537b594ccb003ef3895` from the private [CyInsightLib repository](https://github.com/MrMybal/CyInsightLib). Use your normal Git credential manager. No credentials belong in project files or URLs.
+CMake reuses an existing `CyInsightLib::Headers` target, then looks for an installed CyInsightLib 0.1.1 package. Otherwise it fetches release 0.1.1 (tag `v0.1.1`, revision `bc844721f2c1be0d037cc506be4f7d0d921329a4`) from the public [CyInsightLib repository](https://github.com/MrMybal/CyInsightLib).
 
 The fetched runtime is shared. Its settings are scoped to its configuration; they do not change the linkage flavour or tracing mode of other libraries. Every instrumented module in an application must resolve to the same runtime file. Windows executables built here receive the runtime DLL next to them. Linux and Android applications must deploy the corresponding shared runtime with their normal loader paths.
 

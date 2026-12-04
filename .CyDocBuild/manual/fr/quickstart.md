@@ -10,7 +10,7 @@ sourceRevision: 1
 
 ## Compiler la bibliothèque {#build}
 
-Installez CMake 3.24+, Python 3 et un compilateur C++20. Les presets Windows exigent Visual Studio 2022 avec Développement Desktop en C++. CyVekyr se compile contre les paquets installés de CySkalyr (0.9 ou ultérieure) et de CySokl (0.2) : les presets les cherchent à côté du dépôt, dans `../CySkalyr/build/install` et `../CySokl/build/install` (`install-linux` sous Linux, avec le suffixe `-shared` pour la variante partagée).
+Installez CMake 3.24+, Python 3 et un compilateur C++20. Les presets Windows exigent Visual Studio 2022 avec Développement Desktop en C++. CyVekyr se compile contre les paquets installés de CySkalyr (0.11.1 ou ultérieure) et de CySokl (0.3.1) : les presets les cherchent à côté du dépôt, dans `../CySkalyr/build/install` et `../CySokl/build/install` (`install-linux` sous Linux, avec le suffixe `-shared` pour la variante partagée).
 
 ```powershell
 git clone https://github.com/MrMybal/CyVekyr.git
