@@ -1,8 +1,17 @@
-# CyVekyr 0.2.2
+# CyVekyr 0.2.3
 
-Source version: **0.2.2**. No Alpha, Beta or Stable designation is established for this version.
+Source version: **0.2.3**. No Alpha, Beta or Stable designation is established for this version.
 
-## Changes since 0.2.1 (dependency update, optional tracing)
+## Changes since 0.2.2 (dependency update)
+
+The public headers and functions are those of 0.2.2 (`find_package(CyVekyr 0.2 CONFIG REQUIRED)`
+accepts 0.2.3). Paths and crowd results are the same bits.
+
+- Requires CySkalyr **0.12.0** or later (`find_package(CySkalyr 0.12.0 CONFIG REQUIRED)`, also in
+  the installed package), still with CySokl **0.3.1**. CySkalyr 0.12 changes no result of 0.11;
+  its shared library's SOVERSION is 0.12, so every prefix is rebuilt against it.
+
+## Changes from 0.2.1 to 0.2.2 (dependency update, optional tracing)
 
 The public headers and functions are those of 0.2.1 (`find_package(CyVekyr 0.2 CONFIG REQUIRED)`
 accepts 0.2.2). Paths and crowd results are the same bits.

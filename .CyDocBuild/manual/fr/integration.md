@@ -10,7 +10,7 @@ sourceRevision: 1
 
 ## Paquet CMake {#cmake}
 
-`CyVekyr::Core` est le cœur statique, `CyVekyr::CyVekyr` son interface d’ensemble et `CyVekyr::CyprismeBridge` le pont optionnel. Le paquet résout `Threads::Threads` et CySkalyr 0.11.1 ou ultérieure, qui apporte CySokl 0.3.1. Listez les préfixes de CyVekyr, CySkalyr et CySokl dans `CMAKE_PREFIX_PATH`, tous de la même variante (statique ou partagée) : une seule variante par processus.
+`CyVekyr::Core` est le cœur statique, `CyVekyr::CyVekyr` son interface d’ensemble et `CyVekyr::CyprismeBridge` le pont optionnel. Le paquet résout `Threads::Threads` et CySkalyr 0.12.0 ou ultérieure, qui apporte CySokl 0.3.1. Listez les préfixes de CyVekyr, CySkalyr et CySokl dans `CMAKE_PREFIX_PATH`, tous de la même variante (statique ou partagée) : une seule variante par processus.
 
 ```cmake
 find_package(CyVekyr 0.2 CONFIG REQUIRED)

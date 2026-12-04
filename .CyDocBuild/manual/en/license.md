@@ -16,7 +16,7 @@ Optional tracing uses MIT-licensed CyInsightLib 0.1.1. Its notice is installed u
 
 ## Documentation {#documentation}
 
-This manual uses CyDoc **0.2.0**, under MIT, independently of the CyVekyr **0.2.2** library version. Generation uses marked for Markdown, Prism for highlighting and esbuild for bundling. Their full notices are distributed in `DocData/notices/`.
+This manual uses CyDoc **0.2.0**, under MIT, independently of the CyVekyr **0.2.3** library version. Generation uses marked for Markdown, Prism for highlighting and esbuild for bundling. Their full notices are distributed in `DocData/notices/`.
 
 These tools are not C++ runtime dependencies. No optional media module or Three.js is included.
 

@@ -11,7 +11,7 @@
     </td>
     <td width="300" align="right" valign="top">
       <p><sub>Library license</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
-      <p><sub>Source version</sub><br><a href="VERSION.md"><strong>0.2.2</strong></a><br><sub>Stage not designated</sub></p>
+      <p><sub>Source version</sub><br><a href="VERSION.md"><strong>0.2.3</strong></a><br><sub>Stage not designated</sub></p>
       <p><sub>Build from source · Windows x64</sub></p>
     </td>
   </tr>
@@ -21,7 +21,7 @@
 
 Multi-scale navigation, spatial memory and crowd simulation for C++20 games and simulation tools. Developed for **Cyngine**, CyVekyr also works as a standalone library on the CySkalyr/CySokl base, with optional CyInsightLib tracing.
 
-> **Source version 0.2.2**
+> **Source version 0.2.3**
 >
 > No Alpha, Beta or Stable designation is established. Exercised on Windows x64, Linux x64 and Android arm64 (Meta Quest 3), static and shared. Read the [version notes and known limitations](VERSION.md).
 
@@ -66,7 +66,7 @@ find_package(CyVekyr 0.2 CONFIG REQUIRED)
 target_link_libraries(game PRIVATE CyVekyr::CyVekyr)
 ```
 
-Configure the consumer with `CMAKE_PREFIX_PATH` listing the absolute paths of `build/install` and of the CySkalyr 0.11.1 and CySokl 0.3.1 prefixes it was built with (same flavour, static or shared). Include `<cyvekyr/CyVekyr.h>`. See the [integration contract](docs/ConsumerHandoff.md) for ownership and threading rules.
+Configure the consumer with `CMAKE_PREFIX_PATH` listing the absolute paths of `build/install` and of the CySkalyr 0.12.0 and CySokl 0.3.1 prefixes it was built with (same flavour, static or shared). Include `<cyvekyr/CyVekyr.h>`. See the [integration contract](docs/ConsumerHandoff.md) for ownership and threading rules.
 
 Open [Documentation/Documentation.html](Documentation/Documentation.html#/en/overview) from your local checkout or an extracted source archive. Keep its complete `DocData/` directory beside it. Reading requires no server or Node.js. GitHub's file browser shows HTML source; open the downloaded file in a browser to use the reader.
 

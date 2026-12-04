@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CyVekyr VERSION 0.2.2 LANGUAGES CXX)
+project(CyVekyr VERSION 0.2.3 LANGUAGES CXX)
 
 if(CMAKE_GENERATOR_PLATFORM STREQUAL "ARM64EC" OR CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "ARM64EC")
     message(FATAL_ERROR "ARM64EC requires a dedicated CyVekyr ABI/dispatch implementation")
@@ -27,7 +27,7 @@ include(cmake/CyInsight.cmake)
 # Cyngine base: CySkalyr (maths) and, through it, CySokl (base types). Static or shared, one
 # flavour per process: the flavour is the one of the prefix found on CMAKE_PREFIX_PATH.
 # ---------------------------------------------------------------------------
-find_package(CySkalyr 0.11.1 CONFIG REQUIRED)
+find_package(CySkalyr 0.12.0 CONFIG REQUIRED)
 get_target_property(CYVEKYR_CYSKALYR_TYPE CySkalyr::CySkalyr TYPE)
 if(CYVEKYR_CYSKALYR_TYPE STREQUAL "SHARED_LIBRARY")
     set(CYVEKYR_DEPENDENCIES_SHARED ON)

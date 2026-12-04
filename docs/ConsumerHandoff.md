@@ -1,7 +1,7 @@
 # CyVekyr — consumer handoff (Cyngine, CyOrbe, Cyphys, Cyveyl, Cyprisme)
 
-CyVekyr 0.2.2 is consumed as an installed CMake package on the Cyngine base (CySokl 0.3.1, CySkalyr
-0.11.1 or later). This page is the contract.
+CyVekyr 0.2.3 is consumed as an installed CMake package on the Cyngine base (CySokl 0.3.1, CySkalyr
+0.12.0 or later). This page is the contract.
 
 ## 1. Building against the prefixes
 
@@ -16,7 +16,7 @@ flavour (static or shared; one flavour per process):
 
 ```cmake
 # CMAKE_PREFIX_PATH = <CyVekyr prefix>;<CySkalyr prefix>;<CySokl prefix>  (same flavour)
-find_package(CyVekyr 0.2 CONFIG REQUIRED)   # runs find_package(CySkalyr 0.11.1 CONFIG REQUIRED) itself
+find_package(CyVekyr 0.2 CONFIG REQUIRED)   # runs find_package(CySkalyr 0.12.0 CONFIG REQUIRED) itself
 target_link_libraries(app PRIVATE CyVekyr::CyVekyr)
 # optional, only if CyVekyr_HAS_CYPRISME_BRIDGE:
 target_link_libraries(app PRIVATE CyVekyr::CyprismeBridge)
@@ -140,7 +140,7 @@ CyVekyr's kernels as it caps CySkalyr's.
 - Map Cyprisme materials to `NavTriangleFlags` (`NavTri_NotWalkable`, `NavTri_NoSurface`,
   `NavTri_NoBlockVolume`) by splitting instances per material if needed.
 
-## 7. Known limitations (0.2.2)
+## 7. Known limitations (0.2.3)
 
 - Exercised on Windows x64 (MSVC), Linux x64 (GCC 13, Clang 18) and Android arm64-v8a (Meta Quest
   3). Not covered: macOS, Windows ARM64, Debug / ASan outside Windows, the bridge on Linux / Android.

@@ -1,8 +1,18 @@
-# CyVekyr 0.2.2
+# CyVekyr 0.2.3
 
-Version des sources : **0.2.2**. Aucun statut Alpha, Beta ou Stable n’est établi pour cette version.
+Version des sources : **0.2.3**. Aucun statut Alpha, Beta ou Stable n’est établi pour cette version.
 
-## Changements depuis la 0.2.1 (mise à jour des dépendances, suivi optionnel)
+## Changements depuis la 0.2.2 (mise à jour des dépendances)
+
+Les en-têtes et fonctions publics sont ceux de la 0.2.2 (`find_package(CyVekyr 0.2 CONFIG REQUIRED)`
+accepte la 0.2.3). Les chemins et les résultats de foule sont les mêmes bits.
+
+- Exige CySkalyr **0.12.0** ou ultérieure (`find_package(CySkalyr 0.12.0 CONFIG REQUIRED)`, aussi
+  dans le paquet installé), toujours avec CySokl **0.3.1**. CySkalyr 0.12 ne change aucun résultat
+  de la 0.11 ; le SOVERSION de sa bibliothèque partagée est 0.12, chaque préfixe est donc
+  reconstruit contre elle.
+
+## Changements de la 0.2.1 à la 0.2.2 (mise à jour des dépendances, suivi optionnel)
 
 Les en-têtes et fonctions publics sont ceux de la 0.2.1 (`find_package(CyVekyr 0.2 CONFIG REQUIRED)`
 accepte la 0.2.2). Les chemins et les résultats de foule sont les mêmes bits.

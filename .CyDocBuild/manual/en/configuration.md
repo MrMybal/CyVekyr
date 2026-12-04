@@ -24,7 +24,7 @@ revision: 2
 | `CYVEKYR_TRACE` | OFF | CyInsightLib instrumentation of CyVekyr only. |
 | `CYVEKYR_WARNINGS_AS_ERRORS` | OFF | Promote warnings to errors. |
 
-Presets override defaults: `windows-x64-tests` enables tests, examples and warnings as errors; the `-shared` presets (`windows-x64-tests-shared`, `portable-tests-shared`) use the shared CySkalyr and CySokl prefixes. Configuration requires CySkalyr 0.11.1 or later on `CMAKE_PREFIX_PATH`, which finds CySokl 0.3.1 itself; the flavour of the prefix found decides the flavour of the build. CyInsightLib headers are reused from the application or an installed package, otherwise fetched from the pinned GitHub revision.
+Presets override defaults: `windows-x64-tests` enables tests, examples and warnings as errors; the `-shared` presets (`windows-x64-tests-shared`, `portable-tests-shared`) use the shared CySkalyr and CySokl prefixes. Configuration requires CySkalyr 0.12.0 or later on `CMAKE_PREFIX_PATH`, which finds CySokl 0.3.1 itself; the flavour of the prefix found decides the flavour of the build. CyInsightLib headers are reused from the application or an installed package, otherwise fetched from the pinned GitHub revision.
 
 ## Optional bridge {#bridge}
 
