@@ -9,12 +9,36 @@
 #include <algorithm>
 #include <deque>
 #include <unordered_map>
+#include <vector>
 
 namespace cyvekyr {
 
+inline void sortUnique(std::vector<TileKey>& keys) {
+    std::sort(keys.begin(), keys.end());
+    keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+}
+
 class TileRevisions {
 public:
-    void changed(const TileKey& key, cysokl::u64 revision) { map_[key.withLevel(0)] = revision; }
+    void changed(const TileKey& key, cysokl::u64 revision) {
+        map_[key.withLevel(0)] = revision;
+        touched(key, revision);
+    }
+
+    /// The edges of a place changed, not its nodes (an off-mesh link was added).
+    void touched(const TileKey& key, cysokl::u64 revision) {
+        log_.push_back({key.withLevel(0), revision});
+        if (log_.size() <= kMaxLog) return;
+        logStart_ = std::max(logStart_, log_.front().revision);
+        log_.pop_front();
+    }
+
+    /// Appends the places changed or touched after `revision`, maybe several times. False when that is too long ago.
+    [[nodiscard]] bool since(cysokl::u64 revision, std::vector<TileKey>& out) const {
+        if (revision < logStart_) return false;
+        for (auto it = log_.rbegin(); it != log_.rend() && it->revision > revision; ++it) out.push_back(it->place);
+        return true;
+    }
 
     /// An evicted place is remembered for a while: the map must not grow with the world already visited.
     void evicted(const TileKey& key, cysokl::u64 revision) {
@@ -41,8 +65,11 @@ private:
         cysokl::u64 revision;
     };
     static constexpr std::size_t kMaxEvicted = 4096;
+    static constexpr std::size_t kMaxLog = 4096;
     std::unordered_map<TileKey, cysokl::u64, TileKeyHash> map_;
     std::deque<Gone> gone_;
+    std::deque<Gone> log_;            ///< latest changes, oldest first
+    cysokl::u64 logStart_ = 0;        ///< the log is complete after this revision
     cysokl::u64 forgotten_ = 0;
 };
 

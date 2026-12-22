@@ -309,6 +309,7 @@ struct GroundNavMesh::Impl {
     CellSpace space;
     std::unordered_map<TileKey, std::unique_ptr<GroundTile>, TileKeyHash> tiles;
     std::vector<std::optional<OffMeshLinkDesc>> links;
+    std::vector<std::array<std::vector<TileKey>, 2>> linkPlaces; ///< places within the radius of the start and end of a link
     u64 revision = 1;
     TileRevisions tileRevisions;
     u64 obstacleRevisionSeen = 0;
@@ -1442,13 +1443,24 @@ const DynamicObstacleSet* GroundNavMesh::obstacles() const { return impl_->obsta
 u32 GroundNavMesh::addOffMeshLink(const OffMeshLinkDesc& link) {
     impl_->links.push_back(link);
     const u32 id = static_cast<u32>(impl_->links.size());
+    ++impl_->revision;
+    std::array<std::vector<TileKey>, 2>& places = impl_->linkPlaces.emplace_back();
+    for (const int end : {0, 1}) {
+        const DVec3& p = end == 0 ? link.start : link.end;
+        const TangentFrame tf = makeTangentFrame(impl_->space.upAtWorld(p), impl_->space.F);
+        const int n = std::max(1, static_cast<int>(cyskalyr::ceil(link.radius / tileSize(0)))); // no place is wider than a step
+        for (int i = -n; i <= n; ++i) {
+            for (int j = -n; j <= n; ++j) places[end].push_back(tileAt(p + tf.right * (i * link.radius / n) + tf.forward * (j * link.radius / n), 0));
+        }
+        sortUnique(places[end]);
+        for (const TileKey& k : places[end]) impl_->tileRevisions.touched(k, impl_->revision);
+    }
     // Re-attach in tiles touching either end.
     for (auto& [k, t] : impl_->tiles) {
         if (cyskalyr::contains(cyskalyr::inflated(t->bounds, link.radius), link.start) || cyskalyr::contains(cyskalyr::inflated(t->bounds, link.radius), link.end)) {
             impl_->attachOffMesh(*t);
         }
     }
-    ++impl_->revision;
     return id;
 }
 
@@ -1461,6 +1473,9 @@ bool GroundNavMesh::removeOffMeshLink(u32 id) {
         impl_->tileRevisions.changed(k, impl_->revision + 1);
     }
     ++impl_->revision;
+    for (const std::vector<TileKey>& places : impl_->linkPlaces[id - 1]) {
+        for (const TileKey& k : places) impl_->tileRevisions.touched(k, impl_->revision);
+    }
     return true;
 }
 
@@ -1516,6 +1531,39 @@ void GroundNavMesh::builtTiles(std::vector<TileKey>& out) const {
 }
 u64 GroundNavMesh::revision() const { return impl_->revision; }
 u64 GroundNavMesh::tileRevision(const TileKey& key) const { return impl_->tileRevisions.last(key); }
+bool GroundNavMesh::changedPlacesSince(u64 sinceRevision, std::vector<TileKey>& out) const {
+    std::vector<TileKey> places;
+    if (!impl_->tileRevisions.since(sinceRevision, places)) return false;
+    sortUnique(places);
+    const std::size_t n = places.size();
+    const auto changed = [&](const TileKey& k) {
+        return std::binary_search(places.begin(), places.begin() + static_cast<std::ptrdiff_t>(n), k);
+    };
+    // A link end leads to the closest ground, which may belong to a neighbour of its place.
+    const auto near = [&](const std::vector<TileKey>& ends) {
+        for (const TileKey& k : ends) {
+            if (changed(k)) return true;
+            for (const TileKey& nk : impl_->neighborKeys(k)) {
+                if (changed(nk)) return true;
+            }
+        }
+        return false;
+    };
+    std::vector<TileKey> joined;
+    for (std::size_t i = 0; i < impl_->links.size() && n > 0; ++i) {
+        if (!impl_->links[i]) continue;
+        const auto& ends = impl_->linkPlaces[i];
+        if (near(ends[0])) joined.insert(joined.end(), ends[1].begin(), ends[1].end());
+        if (near(ends[1])) joined.insert(joined.end(), ends[0].begin(), ends[0].end());
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        for (const TileKey& nk : impl_->neighborKeys(places[i])) joined.push_back(nk);
+    }
+    places.insert(places.end(), joined.begin(), joined.end());
+    sortUnique(places);
+    out.insert(out.end(), places.begin(), places.end());
+    return true;
+}
 
 std::unique_ptr<TileBuildData> GroundNavMesh::buildTile(const TileKey& key) const {
     CYI_SCOPE("CyVekyr.GroundNavMesh.buildTile");

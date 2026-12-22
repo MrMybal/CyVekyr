@@ -56,6 +56,7 @@ public:
     void builtTiles(std::vector<TileKey>& out) const override;
     [[nodiscard]] cysokl::u64 revision() const override;
     [[nodiscard]] cysokl::u64 tileRevision(const TileKey& key) const override;
+    [[nodiscard]] bool changedPlacesSince(cysokl::u64 sinceRevision, std::vector<TileKey>& out) const override;
     [[nodiscard]] std::unique_ptr<TileBuildData> buildTile(const TileKey& key) const override;
     void commitTile(std::unique_ptr<TileBuildData> data) override;
     void evictTile(const TileKey& key) override;

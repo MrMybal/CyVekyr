@@ -7,6 +7,7 @@
 
 #include "cyvekyr/domains/DynamicObstacle.h"
 #include "cyvekyr/geometry/GravityField.h"
+#include "pathfinding/MacroEdgeCache.h"
 
 #include <cyskalyr/core/Math.h>
 #include <algorithm>
@@ -22,7 +23,9 @@ namespace cyvekyr {
 // =============================================================================================
 // HpaGraph
 // =============================================================================================
-HpaGraph::HpaGraph(const INavDomain& domain) : domain_(domain) {}
+HpaGraph::HpaGraph(const INavDomain& domain)
+    : domain_(domain), edges_(std::make_unique<MacroEdgeCache>(domain, true)) {}
+HpaGraph::~HpaGraph() = default;
 
 bool HpaGraph::tileKnown(const TileKey& tile, const INavKnowledgeView* view) const {
     if (!view || view->knowsStaticMap()) return true;
@@ -67,57 +70,61 @@ bool HpaGraph::updateComponents() {
     const DynamicObstacleSet* obs = domain_.obstacles();
     const u64 stateRev = obs ? obs->stateRevision() : 0;
     if (domainRevisionSeen_ == domain_.revision() && obstacleStateSeen_ == stateRev) return false;
+    const bool stateChanged = obstacleStateSeen_ != stateRev;
     domainRevisionSeen_ = domain_.revision();
     obstacleStateSeen_ = stateRev;
-    compStatic_.clear();
-    compDynamic_.clear();
-    compBuilt_.clear();
-    std::vector<TileKey> tiles;
-    domain_.builtTiles(tiles);
-    std::vector<MacroNodeId> nodes;
-    for (const TileKey& k : tiles) {
-        if (domain_.bestBuiltLevel(k) != k.level) continue;
-        const u32 n = domain_.macroIslandCount(k);
-        for (u32 i = 0; i < n; ++i) nodes.push_back(MacroNodeId{k, i});
-    }
-    std::unordered_map<MacroNodeId, u32, MacroNodeIdHash> index;
-    index.reserve(nodes.size() * 2);
-    for (u32 i = 0; i < nodes.size(); ++i) index.emplace(nodes[i], i + 1); // 0 = virtual unknown
-    Dsu dsS(nodes.size() + 1), dsD(nodes.size() + 1), dsB(nodes.size() + 1);
-    std::vector<MacroEdge> edges;
-    for (u32 i = 0; i < nodes.size(); ++i) {
-        const MacroNodeInfo self = domain_.macroNodeInfo(nodes[i]);
-        const bool selfBlocks = domain_.obstacleBlocks(self.obstacle, nullptr);
-        edges.clear();
-        domain_.macroNeighbors(nodes[i], edges);
-        for (const MacroEdge& e : edges) {
-            u32 j = 0;
-            if (!e.to.isUnknown()) {
-                auto it = index.find(e.to);
-                if (it == index.end()) continue;
-                j = it->second;
-            }
-            dsS.unite(i + 1, j);
-            if (j != 0) dsB.unite(i + 1, j);
-            if (selfBlocks || domain_.obstacleBlocks(e.obstacle, nullptr)) continue;
-            if (j != 0 && domain_.obstacleBlocks(domain_.macroNodeInfo(e.to).obstacle, nullptr)) continue;
-            dsD.unite(i + 1, j);
+    edges_->sync();
+    if (!stateChanged && structureSeen_ == edges_->structure()) return false;
+    structureSeen_ = edges_->structure();
+    const u32 count = edges_->nodeCount(); // 0 = virtual unknown
+    Dsu dsS(count), dsD(count), dsB(count);
+    const std::size_t places = edges_->places().size();
+    for (std::size_t p = 0; p < places; ++p) {
+        const MacroEdgeCache::Place place = edges_->places()[p];
+        if (!place.built) continue;
+        for (u32 i = place.first; i < place.first + place.count; ++i) {
+            const MacroEdgeCache::Node node = edges_->node(i);
+            const bool selfBlocks = domain_.obstacleBlocks(node.obstacle, nullptr);
+            const auto joins = [&](u32 begin, u32 end, u32 backBegin, u32 backEnd) {
+                for (u32 k = begin; k < end; ++k) {
+                    const MacroEdgeCache::Edge& e = edges_->edge(k);
+                    const u32 j = edges_->places()[edges_->placeOfNode(e.to)].built ? e.to : 0u;
+                    dsS.unite(i, j);
+                    bool bothWays = (e.flags & MacroEdge_OffMesh) == 0;
+                    for (u32 b = backBegin; b < backEnd && !bothWays; ++b) bothWays = edges_->edge(b).to == e.to;
+                    if (j != 0 && bothWays) dsB.unite(i, j);
+                    if (selfBlocks || domain_.obstacleBlocks(e.obstacle, nullptr)) continue;
+                    if (j != 0 && domain_.obstacleBlocks(edges_->node(j).obstacle, nullptr)) continue;
+                    dsD.unite(i, j);
+                }
+            };
+            joins(node.middle, node.end, node.begin, node.middle);
+            joins(node.begin, node.middle, node.middle, node.end); // a one-way link from unbuilt territory
         }
     }
-    for (u32 i = 0; i < nodes.size(); ++i) {
-        compStatic_.emplace(nodes[i], dsS.find(i + 1)); // root 0 == kUnknownComponent
-        compDynamic_.emplace(nodes[i], dsD.find(i + 1));
-        compBuilt_.emplace(nodes[i], dsB.find(i + 1));
+    compStatic_.resize(count);
+    compDynamic_.resize(count);
+    compBuilt_.resize(count);
+    for (u32 i = 0; i < count; ++i) {
+        compStatic_[i] = dsS.find(i); // root 0 == kUnknownComponent
+        compDynamic_[i] = dsD.find(i);
+        compBuilt_[i] = dsB.find(i);
     }
     ++compRevision_;
     return true;
 }
 
+u32 HpaGraph::indexOf(const MacroNodeId& node) const {
+    if (node.isUnknown()) return 0;
+    const u32 i = edges_->index(node);
+    return i == MacroEdgeCache::kNone ? 0u : i;
+}
+
 u32 HpaGraph::componentOf(const MacroNodeId& node, bool withObstacles) const {
     if (node.isUnknown()) return kUnknownComponent;
-    const auto& m = withObstacles ? compDynamic_ : compStatic_;
-    auto it = m.find(node);
-    return it == m.end() ? kNoComponent : it->second;
+    const u32 i = indexOf(node);
+    if (i == 0 || i >= compStatic_.size()) return kNoComponent;
+    return withObstacles ? compDynamic_[i] : compStatic_[i];
 }
 
 bool HpaGraph::definitelyDisconnected(const MacroNodeId& a, const MacroNodeId& b, bool withObstacles) const {
@@ -131,8 +138,8 @@ bool HpaGraph::definitelyDisconnected(const MacroNodeId& a, const MacroNodeId& b
 
 bool HpaGraph::knownConnected(const MacroNodeId& a, const MacroNodeId& b) const {
     if (domainRevisionSeen_ != domain_.revision() || a.isUnknown() || b.isUnknown()) return false;
-    auto ia = compBuilt_.find(a), ib = compBuilt_.find(b);
-    return ia != compBuilt_.end() && ib != compBuilt_.end() && ia->second == ib->second;
+    const u32 ia = indexOf(a), ib = indexOf(b);
+    return ia != 0 && ib != 0 && std::max(ia, ib) < compBuilt_.size() && compBuilt_[ia] == compBuilt_[ib];
 }
 
 // ---------------------------------------------------------------------------------------------

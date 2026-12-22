@@ -53,14 +53,17 @@ struct MacroSearchParams {
     bool allowUnknownJumps = true;
 };
 
+class MacroEdgeCache;
+
 class HpaGraph {
 public:
     explicit HpaGraph(const INavDomain& domain);
+    ~HpaGraph();
 
     [[nodiscard]] const INavDomain& domain() const noexcept { return domain_; }
 
-    /// Rebuilds connectivity components if the domain changed (amortised, call once per frame).
-    /// Returns true if a rebuild happened.
+    /// Brings the connectivity components up to date (call once per frame). Reads again only the tiles that changed
+    /// and those around them. Returns true if the components were computed again: the graph or a door changed.
     bool updateComponents();
     [[nodiscard]] cysokl::u64 componentRevision() const noexcept { return compRevision_; }
     /// Component of a macro node: kUnknownComponent for unbuilt territory, kNoComponent if unknown id.
@@ -68,7 +71,8 @@ public:
     /// True if `a` and `b` provably cannot be connected (static map or with truth obstacles).
     [[nodiscard]] bool definitelyDisconnected(const MacroNodeId& a, const MacroNodeId& b, bool withObstacles) const;
 
-    /// True if both islands are connected through BUILT tiles only (static map, certain route).
+    /// True if both islands are connected through BUILT tiles only (static map, certain route), both ways: one-way
+    /// links do not count.
     [[nodiscard]] bool knownConnected(const MacroNodeId& a, const MacroNodeId& b) const;
 
     /// Maps a macro node to what `view` believes: islands of unexplored tiles become the unknown node.
@@ -132,9 +136,10 @@ public:
 
 private:
     const INavDomain& domain_;
-    std::unordered_map<MacroNodeId, cysokl::u32, MacroNodeIdHash> compStatic_;
-    std::unordered_map<MacroNodeId, cysokl::u32, MacroNodeIdHash> compDynamic_;
-    std::unordered_map<MacroNodeId, cysokl::u32, MacroNodeIdHash> compBuilt_;
+    [[nodiscard]] cysokl::u32 indexOf(const MacroNodeId& node) const; ///< in the vectors below, 0 if none
+    std::unique_ptr<MacroEdgeCache> edges_;
+    std::vector<cysokl::u32> compStatic_, compDynamic_, compBuilt_;
+    cysokl::u64 structureSeen_ = ~0ull;
     cysokl::u64 domainRevisionSeen_ = 0;
     cysokl::u64 obstacleStateSeen_ = ~0ull;
     cysokl::u64 compRevision_ = 0;

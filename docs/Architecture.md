@@ -59,11 +59,13 @@ query's `INavQueryFilter` / `INavKnowledgeView` decides whether they block (trut
 1. `TileStreamer::update` — collect invoker + explicit requests, commit finished builds (budgeted),
    schedule new builds, evict stale tiles.
 2. `INavDomain::syncObstacles` — re-cut tiles touched by obstacle geometry changes.
-3. `HpaGraph::updateComponents` — only when a domain revision changed.
+3. `HpaGraph::updateComponents` — only when tiles or the state of an obstacle changed. The macro nodes
+   and edges are kept (`MacroEdgeCache`): only the places given by `INavDomain::changedPlacesSince` are
+   read again.
 4. `LocalNavGridSystem::step` — integrate moving frames.
 5. `AnytimePathfinder::step(budget)` — knowledge checks, then time-sliced LOD 1 / LOD 2 work.
-6. `CrowdSimulator::prepare` + `updateCrowd` — flow tiles requested last frame, then the
-   allocation-free deterministic crowd step.
+6. `CrowdSimulator::prepare` + `updateCrowd` — flow fields that follow what changed, flow tiles
+   requested last frame, then the allocation-free deterministic crowd step.
 
 ## Determinism rules
 

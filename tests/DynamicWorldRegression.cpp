@@ -5,6 +5,7 @@
 
 #include "cyvekyr/domains/DynamicObstacle.h"
 #include "cyvekyr/domains/GroundNavMesh.h"
+#include "cyvekyr/domains/SurfaceNavGraph.h"
 #include "cyvekyr/domains/VolumetricSvo.h"
 #include "cyvekyr/geometry/GravityField.h"
 #include "cyvekyr/geometry/NavGeometryProvider.h"
@@ -15,6 +16,7 @@
 #include <cyskalyr/core/Math.h>
 
 #include <algorithm>
+#include <unordered_map>
 
 using cyskalyr::DAabb;
 using cyskalyr::DVec3;
@@ -84,6 +86,118 @@ const PathState* runRequest(NavWorld& world, PathRequestId id, int maxFrames = 2
         if (s->stage == PathStage::Complete || s->stage == PathStage::Refined || s->stage == PathStage::Failed) break;
     }
     return world.pathfinder().get(id);
+}
+
+/// Counts the reads of the macro graph.
+class CountingDomain final : public INavDomain {
+public:
+    explicit CountingDomain(INavDomain& d) : d_(d) {}
+    mutable cysokl::u32 reads = 0;
+
+    void macroNeighbors(const MacroNodeId& n, std::vector<MacroEdge>& out) const override { ++reads, d_.macroNeighbors(n, out); }
+    void macroIncoming(const MacroNodeId& n, std::vector<MacroEdge>& out) const override { ++reads, d_.macroIncoming(n, out); }
+    [[nodiscard]] bool changedPlacesSince(cysokl::u64 r, std::vector<TileKey>& out) const override { return d_.changedPlacesSince(r, out); }
+
+    [[nodiscard]] LocomotionDomain kind() const noexcept override { return d_.kind(); }
+    [[nodiscard]] TileKey tileAt(const DVec3& p, cysokl::u8 level) const override { return d_.tileAt(p, level); }
+    [[nodiscard]] DAabb tileBounds(const TileKey& k) const override { return d_.tileBounds(k); }
+    [[nodiscard]] bool tileInWorld(const TileKey& k) const override { return d_.tileInWorld(k); }
+    void neighborTiles(const TileKey& k, std::vector<TileKey>& out) const override { d_.neighborTiles(k, out); }
+    [[nodiscard]] double tileSize(cysokl::u8 level) const override { return d_.tileSize(level); }
+    [[nodiscard]] cysokl::u8 maxLevel() const override { return d_.maxLevel(); }
+    [[nodiscard]] bool isTileBuilt(const TileKey& k) const override { return d_.isTileBuilt(k); }
+    [[nodiscard]] cysokl::u8 bestBuiltLevel(const TileKey& k) const override { return d_.bestBuiltLevel(k); }
+    [[nodiscard]] std::size_t builtTileCount() const override { return d_.builtTileCount(); }
+    void builtTiles(std::vector<TileKey>& out) const override { d_.builtTiles(out); }
+    [[nodiscard]] cysokl::u64 revision() const override { return d_.revision(); }
+    [[nodiscard]] cysokl::u64 tileRevision(const TileKey& k) const override { return d_.tileRevision(k); }
+    [[nodiscard]] std::unique_ptr<TileBuildData> buildTile(const TileKey& k) const override { return d_.buildTile(k); }
+    void commitTile(std::unique_ptr<TileBuildData> data) override { d_.commitTile(std::move(data)); }
+    void evictTile(const TileKey& k) override { d_.evictTile(k); }
+    cysokl::u32 syncObstacles() override { return d_.syncObstacles(); }
+    [[nodiscard]] bool locate(const DVec3& p, double maxDistance, NavLocation& out, cysokl::u8 level) const override {
+        return d_.locate(p, maxDistance, out, level);
+    }
+    void fineNeighbors(const FineNodeRef& n, std::vector<FineEdge>& out) const override { d_.fineNeighbors(n, out); }
+    void fineIncoming(const FineNodeRef& n, std::vector<FineEdge>& out) const override { d_.fineIncoming(n, out); }
+    [[nodiscard]] DVec3 fineNodePosition(const FineNodeRef& n) const override { return d_.fineNodePosition(n); }
+    [[nodiscard]] DVec3 fineNodeNormal(const FineNodeRef& n) const override { return d_.fineNodeNormal(n); }
+    [[nodiscard]] ObstacleId fineNodeObstacle(const FineNodeRef& n) const override { return d_.fineNodeObstacle(n); }
+    void fineNodesInBox(const DAabb& box, cysokl::u8 level, std::vector<FineNodeRef>& out) const override { d_.fineNodesInBox(box, level, out); }
+    [[nodiscard]] bool smoothPath(const std::vector<FineNodeRef>& corridor, const DVec3& start, const DVec3& goal, std::vector<NavWaypoint>& out,
+                                  const INavQueryFilter* filter) const override {
+        return d_.smoothPath(corridor, start, goal, out, filter);
+    }
+    [[nodiscard]] NavRaycastHit raycast(const DVec3& a, const DVec3& b, const INavQueryFilter* filter, cysokl::u32 maxSteps) const override {
+        return d_.raycast(a, b, filter, maxSteps);
+    }
+    [[nodiscard]] bool locateMacro(const DVec3& p, MacroNodeId& out) const override { return d_.locateMacro(p, out); }
+    [[nodiscard]] MacroNodeId macroNodeOf(const FineNodeRef& n) const override { return d_.macroNodeOf(n); }
+    [[nodiscard]] MacroNodeInfo macroNodeInfo(const MacroNodeId& n) const override { return d_.macroNodeInfo(n); }
+    [[nodiscard]] cysokl::u32 macroIslandCount(const TileKey& k) const override { return d_.macroIslandCount(k); }
+    [[nodiscard]] bool islandTouches(const TileKey& k, cysokl::u32 i, const TileKey& n) const override { return d_.islandTouches(k, i, n); }
+    [[nodiscard]] cysokl::u32 memoryCellsPerTile() const override { return d_.memoryCellsPerTile(); }
+    [[nodiscard]] MemoryCellKey memoryCellAt(const DVec3& p) const override { return d_.memoryCellAt(p); }
+    [[nodiscard]] DAabb memoryCellBounds(const MemoryCellKey& c) const override { return d_.memoryCellBounds(c); }
+    [[nodiscard]] DVec3 memoryCellCenter(const MemoryCellKey& c, const DVec3& hint) const override { return d_.memoryCellCenter(c, hint); }
+    void memoryCellNeighbors(const MemoryCellKey& c, std::vector<MemoryCellKey>& out) const override { d_.memoryCellNeighbors(c, out); }
+    [[nodiscard]] const DynamicObstacleSet* obstacles() const override { return d_.obstacles(); }
+    void debugDraw(IDebugDraw& draw, cysokl::u32 flags) const override { d_.debugDraw(draw, flags); }
+
+private:
+    INavDomain& d_;
+};
+
+/// The macro nodes of the finest tile built at each place.
+std::vector<MacroNodeId> macroNodes(const INavDomain& domain) {
+    std::vector<TileKey> tiles;
+    domain.builtTiles(tiles);
+    std::vector<MacroNodeId> nodes;
+    for (const TileKey& k : tiles) {
+        for (cysokl::u32 i = 0; domain.bestBuiltLevel(k) == k.level && i < domain.macroIslandCount(k); ++i) nodes.push_back({k, i});
+    }
+    return nodes;
+}
+
+/// Number of nodes whose components do not match those of a graph that has just been made.
+int wrongComponents(const HpaGraph& graph) {
+    HpaGraph fresh(graph.domain());
+    (void)fresh.updateComponents();
+    int wrong = 0;
+    const std::vector<MacroNodeId> nodes = macroNodes(graph.domain());
+    for (const bool withObstacles : {false, true}) {
+        std::unordered_map<cysokl::u32, cysokl::u32> there, back;
+        for (const MacroNodeId& n : nodes) {
+            const cysokl::u32 a = graph.componentOf(n, withObstacles), b = fresh.componentOf(n, withObstacles);
+            wrong += there.emplace(a, b).first->second == b && back.emplace(b, a).first->second == a ? 0 : 1;
+            wrong += (a == kUnknownComponent) == (b == kUnknownComponent) && a != kNoComponent ? 0 : 1;
+        }
+    }
+    for (std::size_t i = 1; i < nodes.size(); ++i) {
+        wrong += graph.knownConnected(nodes[0], nodes[i]) == fresh.knownConnected(nodes[0], nodes[i]) ? 0 : 1;
+    }
+    return wrong;
+}
+
+/// Largest difference between the distances of a field and of one that has just been made, over all the nodes.
+float wrongDistance(const INavDomain& domain, const FlowField& field, bool fine) {
+    FlowField fresh(domain, field.goal());
+    fresh.computeMacro();
+    if (fine) (void)fresh.computeAllBuiltTiles();
+    std::vector<TileKey> tiles;
+    domain.builtTiles(tiles);
+    std::vector<FineNodeRef> nodes;
+    for (const TileKey& k : tiles) {
+        if (domain.bestBuiltLevel(k) == k.level) domain.fineNodesInBox(domain.tileBounds(k), k.level, nodes);
+    }
+    float worst = 0.0f;
+    std::size_t reached = 0;
+    for (const FineNodeRef& n : nodes) {
+        reached += fresh.distanceToGoal(n) >= 0.0f ? 1u : 0u;
+        worst = std::max(worst, cyskalyr::abs(field.distanceToGoal(n) - fresh.distanceToGoal(n)));
+    }
+    CHECK_MSG(reached * 2 > nodes.size(), "%zu of %zu nodes reached", reached, nodes.size());
+    return worst;
 }
 
 } // namespace
@@ -574,3 +688,243 @@ TEST_CASE("DynamicWorld.CrateOnlyClosesTheAirAroundIt") {
 }
 
 CYV_TEST_MAIN()
+
+namespace {
+
+/// Follows a field without fine tiles and one with all of them, plus the components, against new ones.
+struct FollowedFields {
+    const INavDomain& domain;
+    HpaGraph graph;
+    FlowFieldManager fields;
+    FlowFieldId macro, fine;
+
+    FollowedFields(const INavDomain& d, const DVec3& goal) : domain(d), graph(d) {
+        macro = fields.create(d, goal);
+        fine = fields.create(d, goal);
+        (void)fields.get(fine)->computeAllBuiltTiles();
+        (void)graph.updateComponents();
+    }
+    /// `budget`: macro nodes per call of refreshStale(), which is then called until everything is up to date.
+    void check(const char* what, int step, cysokl::u32 budget) {
+        (void)graph.updateComponents();
+        CHECK_MSG(wrongComponents(graph) == 0, "%s, step %d: %d nodes with wrong components", what, step, wrongComponents(graph));
+        int calls = 0;
+        while ((fields.get(macro)->stale() || fields.get(fine)->stale()) && calls < 10) {
+            (void)fields.refreshStale(budget);
+            ++calls;
+        }
+        CHECK_MSG(calls <= 2, "%s, step %d: %d calls to refresh two fields", what, step, calls);
+        while (fields.processRequests() > 0) {}
+        std::vector<TileKey> tiles;
+        domain.builtTiles(tiles);
+        for (const TileKey& k : tiles) { // agents ask for those that did not lead anywhere
+            if (!fields.get(fine)->hasTile(k)) (void)fields.get(fine)->computeTile(k);
+        }
+        const float wrongMacro = wrongDistance(domain, *fields.get(macro), false), wrongFine = wrongDistance(domain, *fields.get(fine), true);
+        CHECK_MSG(wrongMacro == 0.0f, "%s, step %d: macro distances wrong by %.2f cm", what, step, wrongMacro);
+        CHECK_MSG(wrongFine < 0.5f, "%s, step %d: fine distances wrong by %.2f cm", what, step, wrongFine);
+    }
+};
+
+} // namespace
+
+// O1: one crate that moves made every frame read the whole macro graph again, once for the components and once more
+// per flow field.
+TEST_CASE("DynamicWorld.OneMovingCrateReadsOnlyWhatIsAroundIt") {
+    TriangleMeshProvider geo;
+    addFloor(geo, 38390);
+    geo.build();
+    DynamicObstacleSet obstacles;
+    const UniformGravity gravity({0, 0, 1});
+    GroundNavMesh mesh(geo, gravity, {}, &obstacles);
+    mesh.buildTilesInRegion(geo.worldBounds());
+    CHECK(mesh.builtTileCount() >= 144);
+    ObstacleDesc crate;
+    crate.center = {17000, 17000, 60};
+    const ObstacleId id = obstacles.add(crate);
+    (void)mesh.syncObstacles();
+    CountingDomain domain(mesh);
+    HpaGraph graph(domain);
+    (void)graph.updateComponents();
+    FlowFieldManager fields;
+    for (int i = 0; i < 4; ++i) CHECK(fields.create(domain, {1000.0 + 9000.0 * i, 3000, 0}) != kNoFlowField);
+    cysokl::u32 worst = 0;
+    for (int i = 0; i < 20; ++i) {
+        REQUIRE(obstacles.setTransform(id, {17000.0 + 50.0 * i, 17000, 60}, {}));
+        CHECK(mesh.syncObstacles() > 0);
+        domain.reads = 0;
+        (void)graph.updateComponents();
+        (void)fields.refreshStale();
+        worst = std::max(worst, domain.reads);
+    }
+    CHECK_MSG(worst < 80, "%u reads of the macro graph in one frame, for %zu tiles", worst, mesh.builtTileCount());
+}
+
+// O1: what is computed again in part is what a whole computation gives, after any change.
+TEST_CASE("DynamicWorld.FieldsAndComponentsFollowTheGround") {
+    TriangleMeshProvider geo;
+    addFloor(geo, 38390);
+    for (int i = 0; i < 240; ++i) geo.addBox({(i * 7919) % 37000 + 600.0, (i * 104729) % 37000 + 600.0, 150}, {300.0 + (i * 37) % 500, 200, 150});
+    geo.addBox({19000, 14000, 150}, {50, 14000, 150}); // a wall, open beyond y = 28000
+    geo.addBox({43000, 4000, 0}, {2000, 2000, 20}); // an island that only links reach
+    geo.build();
+    DynamicObstacleSet obstacles;
+    const UniformGravity gravity({0, 0, 1});
+    GroundNavMesh mesh(geo, gravity, {}, &obstacles);
+    mesh.buildTilesInRegion(geo.worldBounds());
+    ObstacleDesc desc;
+    desc.halfExtents = {150, 150, 60};
+    desc.center = {4000, 4000, 60};
+    const ObstacleId crate = obstacles.add(desc);
+    desc.center = {19000, 30000, 60};
+    desc.halfExtents = {150, 1500, 60};
+    const ObstacleId second = obstacles.add(desc);
+    (void)mesh.syncObstacles();
+    for (const cysokl::u32 budget : {8192u, 1u}) {
+        FollowedFields followed(mesh, {30000, 3000, 0});
+        cysokl::u32 link = 0;
+        for (int step = 0; step < 24; ++step) {
+            const char* what = "crates";
+            REQUIRE(obstacles.setTransform(crate, {3000.0 + (step * 997) % 30000, 3000.0 + (step * 2311) % 30000, 60}, {}));
+            if (step % 5 == 1) {
+                what = "state of a crate";
+                obstacles.setState(second, step % 2 == 0 ? ObstacleState::Blocked : ObstacleState::Open);
+            } else if (step % 5 == 2) {
+                what = "tile that comes or goes";
+                const TileKey k = mesh.tileAt({20000.0, 30000.0 + (step / 10) * 3200.0, 0}, 0);
+                if (step % 2 == 0) {
+                    mesh.evictTile(k);
+                } else {
+                    mesh.commitTile(mesh.buildTile(k));
+                }
+            } else if (step % 5 == 3) {
+                what = "link that comes or goes";
+                if (link != 0) {
+                    CHECK(mesh.removeOffMeshLink(link));
+                    link = 0;
+                } else {
+                    OffMeshLinkDesc l;
+                    l.start = step < 10 ? DVec3{1000, 37000, 0} : DVec3{37000, 1000, 0};
+                    l.end = {43000, 4000, 20};
+                    l.bidirectional = step < 10;
+                    link = mesh.addOffMeshLink(l);
+                }
+            } else if (step % 5 == 4) {
+                what = "crate on the start of the link";
+                REQUIRE(obstacles.setTransform(crate, step < 10 ? DVec3{1000, 37000, 60} : DVec3{37000, 1000, 60}, {}));
+            }
+            (void)mesh.syncObstacles();
+            followed.check(what, step, budget);
+        }
+        if (link != 0) CHECK(mesh.removeOffMeshLink(link));
+    }
+}
+
+TEST_CASE("DynamicWorld.FieldsFollowCratesOnSurfacesAndInTheAir") {
+    TriangleMeshProvider geo;
+    geo.setWorldBounds(DAabb({0, 0, 0}, {12799, 6399, 6399}));
+    geo.addBox({6400, 3200, 1500}, {200, 3199, 1500});
+    geo.addBox({3000, 3000, 100}, {1500, 1500, 100});
+    geo.build();
+    DynamicObstacleSet obstacles;
+    VolumetricSvo svo(geo, {}, &obstacles);
+    svo.buildTilesInRegion(geo.worldBounds());
+    SurfaceNavConfig surfaceConfig;
+    SurfaceNavGraph surface(geo, surfaceConfig, &obstacles);
+    surface.buildTilesInRegion(geo.worldBounds());
+    ObstacleDesc desc;
+    desc.center = {5000, 3000, 2500};
+    desc.halfExtents = {200, 200, 200};
+    const ObstacleId crate = obstacles.add(desc);
+    (void)svo.syncObstacles();
+    (void)surface.syncObstacles();
+    FollowedFields air(svo, {10000, 3000, 1000}), walls(surface, {6600, 500, 1000});
+    for (int step = 0; step < 8; ++step) {
+        REQUIRE(obstacles.setTransform(crate, {5400.0 + step * 150, 3000, step % 2 == 0 ? 3000.0 : 2500.0}, {}));
+        (void)svo.syncObstacles();
+        (void)surface.syncObstacles();
+        air.check("air", step, 8192);
+        walls.check("surface", step, 8192);
+    }
+}
+
+// O1: a field that waits for its turn still leads over the ground that changed.
+TEST_CASE("DynamicWorld.WaitingFieldsKnowTheChangedGround") {
+    TriangleMeshProvider geo;
+    addFloor(geo, 25590);
+    geo.build();
+    DynamicObstacleSet obstacles;
+    const UniformGravity gravity({0, 0, 1});
+    GroundNavMesh mesh(geo, gravity, {}, &obstacles);
+    mesh.buildTilesInRegion(geo.worldBounds());
+    ObstacleDesc desc;
+    desc.center = {11000, 11000, 60};
+    const ObstacleId crate = obstacles.add(desc);
+    (void)mesh.syncObstacles();
+    FlowFieldManager fields;
+    for (int i = 0; i < 4; ++i) CHECK(fields.create(mesh, {1000.0 + 7000.0 * i, 1000, 0}) != kNoFlowField);
+    obstacles.setState(crate, ObstacleState::Open); // everything has to be computed again
+    REQUIRE(obstacles.setTransform(crate, {14000, 11000, 60}, {}));
+    (void)mesh.syncObstacles();
+    CHECK(fields.refreshStale(1) == 1);
+    std::vector<FineNodeRef> nodes;
+    mesh.fineNodesInBox(mesh.tileBounds(mesh.tileAt({11000, 11000, 0}, 0)), 0, nodes);
+    mesh.fineNodesInBox(mesh.tileBounds(mesh.tileAt({14000, 11000, 0}, 0)), 0, nodes);
+    REQUIRE(!nodes.empty());
+    for (int i = 1; i <= 4; ++i) {
+        FlowField fresh(mesh, fields.get(static_cast<FlowFieldId>(i))->goal());
+        fresh.computeMacro();
+        for (const FineNodeRef& n : nodes) CHECK_NEAR(fields.get(static_cast<FlowFieldId>(i))->distanceToGoal(n), fresh.distanceToGoal(n), 1.0);
+    }
+    int calls = 1;
+    while (fields.refreshStale(1) != 0) ++calls;
+    CHECK(calls == 4);
+    for (int i = 1; i <= 4; ++i) CHECK(!fields.get(static_cast<FlowFieldId>(i))->stale());
+}
+
+// O1, B11: a one-way link does not make a known route both ways.
+TEST_CASE("DynamicWorld.OneWayLinkIsNoKnownWayBack") {
+    TriangleMeshProvider geo;
+    addFloor(geo, 3000);
+    geo.addBox({5000, 1500, 0}, {1000, 1000, 20});
+    geo.build();
+    const UniformGravity gravity({0, 0, 1});
+    GroundNavMesh mesh(geo, gravity, {});
+    mesh.buildTilesInRegion(geo.worldBounds());
+    HpaGraph graph(mesh);
+    (void)graph.updateComponents();
+    MacroNodeId a, b;
+    REQUIRE(mesh.locateMacro({1500, 1500, 0}, a));
+    REQUIRE(mesh.locateMacro({5000, 1500, 20}, b));
+    CHECK(!graph.knownConnected(a, b));
+    OffMeshLinkDesc link;
+    link.start = {2500, 1500, 0};
+    link.end = {4500, 1500, 20};
+    link.bidirectional = false;
+    const cysokl::u32 oneWay = mesh.addOffMeshLink(link);
+    (void)graph.updateComponents();
+    CHECK(!graph.knownConnected(b, a));
+    CHECK(!graph.definitelyDisconnected(a, b, true));
+    REQUIRE(mesh.removeOffMeshLink(oneWay));
+    link.bidirectional = true;
+    CHECK(mesh.addOffMeshLink(link) != 0);
+    (void)graph.updateComponents();
+    CHECK(graph.knownConnected(a, b));
+    CHECK(graph.knownConnected(b, a));
+}
+
+// O1: the tiles asked for beyond the budget of a call were forgotten.
+TEST_CASE("DynamicWorld.TileRequestsWaitForTheirTurn") {
+    TriangleMeshProvider geo;
+    addFloor(geo, 12790);
+    geo.build();
+    const UniformGravity gravity({0, 0, 1});
+    GroundNavMesh mesh(geo, gravity, {});
+    mesh.buildTilesInRegion(geo.worldBounds());
+    FlowFieldManager fields;
+    const FlowFieldId id = fields.create(mesh, {1000, 1000, 0});
+    for (int i = 0; i < 16; ++i) fields.requestTile(id, mesh.tileAt({1000.0 + 3200.0 * (i % 4), 1000.0 + 3200.0 * (i / 4), 0}, 0));
+    CHECK(fields.processRequests(10) == 10);
+    CHECK(fields.processRequests(10) == 6);
+    CHECK(fields.get(id)->tileCount() == 16);
+}

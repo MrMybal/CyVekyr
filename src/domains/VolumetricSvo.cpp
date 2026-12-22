@@ -564,6 +564,15 @@ void VolumetricSvo::builtTiles(std::vector<TileKey>& out) const {
 }
 u64 VolumetricSvo::revision() const { return impl_->revision; }
 u64 VolumetricSvo::tileRevision(const TileKey& key) const { return impl_->tileRevisions.last(key); }
+bool VolumetricSvo::changedPlacesSince(u64 sinceRevision, std::vector<TileKey>& out) const {
+    std::vector<TileKey> places;
+    if (!impl_->tileRevisions.since(sinceRevision, places)) return false;
+    sortUnique(places);
+    for (std::size_t i = 0, n = places.size(); i < n; ++i) neighborTiles(TileKey(places[i]), places);
+    sortUnique(places);
+    out.insert(out.end(), places.begin(), places.end());
+    return true;
+}
 
 std::unique_ptr<TileBuildData> VolumetricSvo::buildTile(const TileKey& key) const {
     CYI_SCOPE("CyVekyr.VolumetricSvo.buildTile");

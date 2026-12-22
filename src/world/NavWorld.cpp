@@ -31,7 +31,6 @@ struct NavWorld::Impl {
     LocalNavGridSystem grids;
     ZoneGraph zones;
     NavWorldFrameStats stats;
-    u64 lastRevision[kLocomotionDomainCount] = {0, 0, 0};
 
     INavDomain* domain(LocomotionDomain d) {
         switch (d) {
@@ -111,13 +110,9 @@ void NavWorld::update(double dt) {
         INavDomain* d = s.domain(static_cast<LocomotionDomain>(i));
         if (d) s.stats.tilesCut += d->syncObstacles();
     }
-    // Connectivity components: rebuilt only after the domain changed (amortised).
+    // Connectivity components: does nothing unless tiles or the state of an obstacle changed.
     for (u32 i = 0; i < kLocomotionDomainCount; ++i) {
-        INavDomain* d = s.domain(static_cast<LocomotionDomain>(i));
-        if (d && d->revision() != s.lastRevision[i]) {
-            s.hpa[i]->updateComponents();
-            s.lastRevision[i] = d->revision();
-        }
+        if (s.hpa[i]) s.hpa[i]->updateComponents();
     }
     s.grids.step(dt);
     s.stats.obstacleMs = msSince(t);

@@ -77,7 +77,11 @@ call back into CyVekyr from inside a `parallelFor` callback.
 
 - `NavWorldDesc::pathBudgetMs` (default 1 ms) bounds the pathfinding work per frame.
 - `TileStreamerConfig::commitBudgetMs` bounds tile commits per frame; builds run on worker threads.
-- `HpaGraph::updateComponents` runs only after a domain revision change.
+- `HpaGraph::updateComponents` runs only after a change of tiles or obstacle states, and reads again only the
+  tiles around it. A domain of your own must override `INavDomain::changedPlacesSince` for that: the default
+  reads everything again.
+- `FlowFieldManager::refreshStale(maxMacroNodes)` and `processRequests(maxTiles)` bound the work on flow fields.
+  They count nodes and tiles, not time: the result does not depend on the machine.
 - `quickPassabilityProbe` / `NavWorld::quickProbe`: tens of microseconds, safe for AI evaluation loops.
 
 ## 5. Determinism

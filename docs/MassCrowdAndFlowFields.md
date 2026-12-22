@@ -11,8 +11,15 @@
   off-mesh link only attracts the agents it can carry. `linkAt()` gives the link to take next.
 - `direction()` is const, thread-safe and allocation-free; a missing fine tile falls back to the
   macro layer and is pushed into a lock-free ring processed by `processRequests()` (called by
-  `CrowdSimulator::prepare`). `refreshStale()` recomputes the fields whose tiles,
-  obstacle states or beliefs changed (`FlowField::stale()`), then the fine tiles they had.
+  `CrowdSimulator::prepare`). Requests beyond its budget wait for the next call.
+- `refreshStale()` follows the tiles, obstacle states and beliefs that changed (`FlowField::stale()`).
+  A crate that moves only recomputes the macro nodes around it and those whose way led through it, with
+  the same result as a whole computation. A fine tile is kept as long as the distances it was computed
+  from move together; the others stay in use until `processRequests()` computes them again. Fields
+  beyond the node budget only correct the ground that changed, and go first next time.
+
+One moving crate, 8 fields, 2 000 agents (one core, 2026): 6 724 tiles, 420 → 12–17 ms for the whole
+update; 324 tiles, 11 → 5–8 ms, mostly the crowd.
 
 ## Crowd (`CrowdSimulator`)
 

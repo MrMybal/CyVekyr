@@ -155,6 +155,14 @@ public:
         (void)key;
         return revision();
     }
+    /// Appends once every place (level 0 keys, sorted) whose nodes or edges may have changed after `sinceRevision`:
+    /// the tiles that changed, their neighbours, and the places that off-mesh links join to them. Returns false when
+    /// it cannot tell (too long ago, or a domain that does not follow its changes): any place may have changed.
+    [[nodiscard]] virtual bool changedPlacesSince(cysokl::u64 sinceRevision, std::vector<TileKey>& out) const {
+        (void)sinceRevision;
+        (void)out;
+        return false;
+    }
 
     // ---- Streaming (buildTile is thread-safe and pure; commit/evict on the owning thread) -----
     [[nodiscard]] virtual std::unique_ptr<TileBuildData> buildTile(const TileKey& key) const = 0;
