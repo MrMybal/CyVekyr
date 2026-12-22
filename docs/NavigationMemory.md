@@ -48,7 +48,8 @@ or a segment through newly revealed cells is blocked on the real geometry, the r
 ## Sharing and forgetting
 
 - `mergeMemories(target, source, policy)` — explored cells, obstacles, dangers;
-  `newerTimestampWins`, `confidenceScale` (hearsay), `minConfidence`.
+  `newerTimestampWins`, `confidenceScale` (hearsay), `minConfidence`. Of two reports of the same time
+  the more certain one is kept: memories exchanged back and forth do not wear out.
 - `decayMemory(layer, now, {halfLifeSeconds, forgetBelow, forgetExploredAfter})` (defaults 120 s,
   0.1, never).
 

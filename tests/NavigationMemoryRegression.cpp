@@ -190,6 +190,45 @@ TEST_CASE("Memory.LayerViewBasics") {
     CHECK(big.memoryBytes() / 1000 < 96);
 }
 
+// B18: what came back from an ally, less certain, replaced the observation it came from.
+TEST_CASE("Memory.EchoesDoNotWearMemoriesOut") {
+    NavMemoryLayer a("a"), b("b");
+    MemoryCellKey cell;
+    cell.tile.x = 3;
+    a.setObstacle(1, KnownState::Blocked, 10.0);
+    a.setDanger(LocomotionDomain::Ground, cell, 8.0f, 10.0);
+    MergePolicy hearsay;
+    hearsay.confidenceScale = 0.9f;
+    mergeMemories(b, a, hearsay);
+    CHECK_NEAR(b.obstacle(1)->confidence, 0.9f, 1e-6);
+    const u64 ra = a.revision(), rb = b.revision(), da = a.dangerRevision();
+    for (int i = 0; i < 30; ++i) {
+        const MergeStats back = mergeMemories(a, b, hearsay), again = mergeMemories(b, a, hearsay);
+        CHECK(back.obstaclesUpdated + back.dangersUpdated + again.obstaclesUpdated + again.dangersUpdated == 0);
+    }
+    CHECK_MSG(a.obstacle(1)->confidence == 1.0f && a.dangers()[0].confidence == 1.0f, "confidence %.3f and %.3f after 30 exchanges",
+              a.obstacle(1)->confidence, a.dangers()[0].confidence);
+    CHECK_NEAR(b.obstacle(1)->confidence, 0.9f, 1e-6);
+    CHECK(a.revision() == ra && b.revision() == rb && a.dangerRevision() == da); // nobody learned anything
+    CHECK(decayMemory(a, 11.0, {}).obstaclesForgotten == 0);
+    // At the same time, the more certain of two reports is kept, whichever comes first.
+    NavMemoryLayer c;
+    c.setObstacle(1, KnownState::Open, 10.0, 0.5f);
+    c.setDanger(LocomotionDomain::Ground, cell, 2.0f, 10.0, 0.5f);
+    mergeMemories(c, a, {});
+    CHECK(c.obstacle(1)->state == KnownState::Blocked && c.obstacle(1)->confidence == 1.0f);
+    CHECK(c.danger(LocomotionDomain::Ground, cell) == 8.0f);
+    CHECK(!c.setObstacle(1, KnownState::Open, 10.0, 0.5f));
+    CHECK(!c.setDanger(LocomotionDomain::Ground, cell, 2.0f, 10.0, 0.5f));
+    CHECK(c.obstacle(1)->state == KnownState::Blocked && c.danger(LocomotionDomain::Ground, cell) == 8.0f);
+    // As certain, at the same time: the last word counts, as within one frame. Newer: always.
+    CHECK(c.setObstacle(1, KnownState::Open, 10.0));
+    CHECK(c.setObstacle(1, KnownState::Blocked, 11.0, 0.5f));
+    CHECK(c.obstacle(1)->state == KnownState::Blocked && c.obstacle(1)->confidence == 0.5f);
+    CHECK(c.setDanger(LocomotionDomain::Ground, cell, 3.0f, 11.0, 0.5f));
+    CHECK(c.danger(LocomotionDomain::Ground, cell) == 3.0f);
+}
+
 TEST_CASE("Memory.NaiveExplorerDiscoversHiddenBarricade") {
     CorridorMap m;
     // Reference: omniscient agent goes straight to the south corridor.

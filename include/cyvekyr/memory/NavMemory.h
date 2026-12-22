@@ -72,7 +72,8 @@ public:
     void forgetExploration();
 
     // ---- Obstacles ---------------------------------------------------------------------------
-    /// Records an observation; with `newerWins`, an older observation never overrides a newer one.
+    /// Records an observation; with `newerWins`, an older observation never overrides a newer one, nor a less certain
+    /// one another of the same time. Returns true if the memory changed (not when only its time did).
     bool setObstacle(ObstacleId id, KnownState state, double time, float confidence = 1.0f, bool newerWins = true);
     [[nodiscard]] const ObstacleMemory* obstacle(ObstacleId id) const;
     bool forgetObstacle(ObstacleId id);
@@ -80,6 +81,7 @@ public:
     [[nodiscard]] std::vector<ObstacleMemory>& obstaclesMutable() noexcept { return obstacles_; }
 
     // ---- Danger / learned costs --------------------------------------------------------------
+    /// The same rules as setObstacle().
     bool setDanger(LocomotionDomain d, const MemoryCellKey& cell, float costMultiplier, double time, float confidence = 1.0f,
                    bool newerWins = true);
     [[nodiscard]] float danger(LocomotionDomain d, const MemoryCellKey& cell) const;

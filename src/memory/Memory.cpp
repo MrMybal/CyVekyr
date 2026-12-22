@@ -68,11 +68,18 @@ void NavMemoryLayer::forgetExploration() {
     ++revision_;
 }
 
+namespace {
+/// An older report, or one of the same time but less certain: often what an ally was told, coming back.
+template <class Memory> bool knownBetter(const Memory& known, double time, float confidence) {
+    return time < known.observedTime || (time == known.observedTime && confidence < known.confidence);
+}
+} // namespace
+
 bool NavMemoryLayer::setObstacle(ObstacleId id, KnownState state, double time, float confidence, bool newerWins) {
     auto it = std::lower_bound(obstacles_.begin(), obstacles_.end(), id,
                                [](const ObstacleMemory& m, ObstacleId v) { return m.id < v; });
     if (it != obstacles_.end() && it->id == id) {
-        if (newerWins && time < it->observedTime) return false;
+        if (newerWins && knownBetter(*it, time, confidence)) return false;
         if (it->state == state && it->confidence == confidence) {
             it->observedTime = std::max(it->observedTime, time); // refresh only: no revision bump
             return false;
@@ -106,7 +113,11 @@ bool NavMemoryLayer::setDanger(LocomotionDomain d, const MemoryCellKey& cell, fl
                                bool newerWins) {
     for (auto& x : dangers_) {
         if (x.domain == d && x.cell == cell) {
-            if (newerWins && time < x.observedTime) return false;
+            if (newerWins && knownBetter(x, time, confidence)) return false;
+            if (x.costMultiplier == mult && x.confidence == confidence) {
+                x.observedTime = std::max(x.observedTime, time); // refresh only, as for the obstacles
+                return false;
+            }
             x.costMultiplier = mult;
             x.observedTime = time;
             x.confidence = confidence;
