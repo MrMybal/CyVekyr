@@ -164,9 +164,10 @@ public:
     [[nodiscard]] virtual cyskalyr::DVec3 fineNodeNormal(const FineNodeRef& node) const = 0;
     [[nodiscard]] virtual ObstacleId fineNodeObstacle(const FineNodeRef& node) const = 0;
     virtual void fineNodesInBox(const cyskalyr::DAabb& box, cysokl::u8 level, std::vector<FineNodeRef>& out) const = 0;
-    /// Converts a fine corridor into waypoints (funnel / edge relaxation / LOS pruning).
+    /// Converts a fine corridor into waypoints (funnel / edge relaxation / LOS pruning). `filter` is the
+    /// one the corridor was searched with (nullptr => truth): a shortcut never crosses an obstacle it blocks.
     virtual void smoothPath(const std::vector<FineNodeRef>& corridor, const cyskalyr::DVec3& start, const cyskalyr::DVec3& goal,
-                            std::vector<NavWaypoint>& out) const = 0;
+                            std::vector<NavWaypoint>& out, const INavQueryFilter* filter = nullptr) const = 0;
     /// Any-angle search support (Lazy Theta*).
     [[nodiscard]] virtual bool supportsAnyAngle() const { return false; }
     [[nodiscard]] virtual bool lineOfSight(const cyskalyr::DVec3& a, const cyskalyr::DVec3& b, const INavQueryFilter* filter) const;

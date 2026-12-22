@@ -587,18 +587,18 @@ void VolumetricSvo::fineNodesInBox(const DAabb& box, u8 level, std::vector<FineN
 }
 
 void VolumetricSvo::smoothPath(const std::vector<FineNodeRef>& corridor, const DVec3& start, const DVec3& goal,
-                               std::vector<NavWaypoint>& out) const {
+                               std::vector<NavWaypoint>& out, const INavQueryFilter* filter) const {
     std::vector<DVec3> pts;
     pts.push_back(start);
     for (std::size_t i = 1; i + 1 < corridor.size(); ++i) pts.push_back(fineNodePosition(corridor[i]));
     pts.push_back(goal);
-    // Greedy line-of-sight pruning (truth geometry).
+    // Greedy line-of-sight pruning: static geometry and the obstacles that `filter` blocks.
     std::vector<DVec3> pruned;
     std::size_t i = 0;
     pruned.push_back(pts[0]);
     while (i + 1 < pts.size()) {
         std::size_t j = pts.size() - 1;
-        while (j > i + 1 && !impl_->losTiles(pts[i], pts[j])) --j;
+        while (j > i + 1 && !lineOfSight(pts[i], pts[j], filter)) --j;
         pruned.push_back(pts[j]);
         i = j;
     }

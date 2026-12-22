@@ -80,9 +80,11 @@ private:
     mutable std::vector<FineNodeRef> nodes_;
 };
 
-/// Smooths a corridor that may mix real fine nodes and unknown memory cells.
+/// Smooths a corridor that may mix real fine nodes and unknown memory cells. `filter`: obstacle filter of
+/// the search that produced the corridor (nullptr => truth).
 void smoothMixedPath(const INavDomain& domain, const ISearchGraph& graph, const std::vector<FineNodeRef>& corridor,
-                     const cyskalyr::DVec3& start, const cyskalyr::DVec3& goal, std::vector<NavWaypoint>& out);
+                     const cyskalyr::DVec3& start, const cyskalyr::DVec3& goal, std::vector<NavWaypoint>& out,
+                     const INavQueryFilter* filter = nullptr);
 
 enum class SearchStatus : cysokl::u8 { Idle, Running, Found, Failed };
 

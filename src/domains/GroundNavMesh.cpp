@@ -1583,7 +1583,7 @@ void GroundNavMesh::fineNodesInBox(const DAabb& box, u8 level, std::vector<FineN
 }
 
 void GroundNavMesh::smoothPath(const std::vector<FineNodeRef>& corridor, const DVec3& start, const DVec3& goal,
-                               std::vector<NavWaypoint>& out) const {
+                               std::vector<NavWaypoint>& out, const INavQueryFilter* filter) const {
     const auto& sp = impl_->space;
     auto emit = [&](const DVec3& p, u32 flags) {
         if (!out.empty() && nearlyEqual(out.back().position, p)) {
@@ -1716,7 +1716,7 @@ void GroundNavMesh::smoothPath(const std::vector<FineNodeRef>& corridor, const D
         const DVec3 m = lerp(a, b, 0.5);
         Impl::SpanRef sr;
         DVec3 snapped = m;
-        const NavRaycastHit h = impl_->trace(a, m, nullptr, 1u << 16, &sr, &snapped);
+        const NavRaycastHit h = impl_->trace(a, m, filter, 1u << 16, &sr, &snapped);
         if (h.fraction < 1.0 || distance(snapped, m) < 5.0) return;
         self(self, a, snapped, depth + 1);
         NavWaypoint w;

@@ -303,7 +303,7 @@ struct AnytimePathfinder::Impl {
                 std::vector<NavWaypoint> wps;
                 const auto& corr = r.fine.corridor();
                 const DVec3 end = r.windowGoal ? r.goalLoc.position : r.graph->position(corr.back());
-                smoothMixedPath(*d, *r.graph, corr, r.startLoc.position, end, wps);
+                smoothMixedPath(*d, *r.graph, corr, r.startLoc.position, end, wps, r.s.desc.view);
                 r.corridorObstacles.clear();
                 for (const FineNodeRef& n : corr) {
                     if (isUnknownCellRef(n)) continue;

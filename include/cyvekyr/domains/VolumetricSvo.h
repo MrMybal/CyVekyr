@@ -63,7 +63,7 @@ public:
     [[nodiscard]] ObstacleId fineNodeObstacle(const FineNodeRef& node) const override;
     void fineNodesInBox(const cyskalyr::DAabb& box, cysokl::u8 level, std::vector<FineNodeRef>& out) const override;
     void smoothPath(const std::vector<FineNodeRef>& corridor, const cyskalyr::DVec3& start, const cyskalyr::DVec3& goal,
-                    std::vector<NavWaypoint>& out) const override;
+                    std::vector<NavWaypoint>& out, const INavQueryFilter* filter = nullptr) const override;
     [[nodiscard]] bool supportsAnyAngle() const override { return true; }
     [[nodiscard]] bool lineOfSight(const cyskalyr::DVec3& a, const cyskalyr::DVec3& b, const INavQueryFilter* filter) const override;
     [[nodiscard]] NavRaycastHit raycast(const cyskalyr::DVec3& a, const cyskalyr::DVec3& b, const INavQueryFilter* filter,

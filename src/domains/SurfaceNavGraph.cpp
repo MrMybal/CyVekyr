@@ -505,7 +505,8 @@ void SurfaceNavGraph::fineNodesInBox(const DAabb& box, u8, std::vector<FineNodeR
 }
 
 void SurfaceNavGraph::smoothPath(const std::vector<FineNodeRef>& corridor, const DVec3& start, const DVec3& goal,
-                                 std::vector<NavWaypoint>& out) const {
+                                 std::vector<NavWaypoint>& out, const INavQueryFilter*) const {
+    // No shortcut here: every crossing stays on the edges of the corridor, which the search already filtered.
     struct Cross {
         DVec3 e0, e1, p;
         DVec3 n;

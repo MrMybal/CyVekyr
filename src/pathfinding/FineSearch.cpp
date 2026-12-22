@@ -122,11 +122,11 @@ bool KnowledgeSearchGraph::lineOfSight(const DVec3& a, const DVec3& b) const {
 }
 
 void smoothMixedPath(const INavDomain& domain, const ISearchGraph& graph, const std::vector<FineNodeRef>& corridor,
-                     const DVec3& start, const DVec3& goal, std::vector<NavWaypoint>& out) {
+                     const DVec3& start, const DVec3& goal, std::vector<NavWaypoint>& out, const INavQueryFilter* filter) {
     bool anyUnknown = false;
     for (const auto& n : corridor) anyUnknown = anyUnknown || isUnknownCellRef(n);
     if (!anyUnknown) {
-        domain.smoothPath(corridor, start, goal, out);
+        domain.smoothPath(corridor, start, goal, out, filter);
         return;
     }
     DVec3 cursor = start;
@@ -156,7 +156,7 @@ void smoothMixedPath(const INavDomain& domain, const ISearchGraph& graph, const 
                                          corridor.begin() + static_cast<std::ptrdiff_t>(j + 1));
             const DVec3 runEnd = last ? goal : domain.fineNodePosition(corridor[j]);
             tmp.clear();
-            domain.smoothPath(run, cursor, runEnd, tmp);
+            domain.smoothPath(run, cursor, runEnd, tmp, filter);
             for (std::size_t k = 0; k < tmp.size(); ++k) {
                 if (distance(out.back().position, tmp[k].position) < 1e-4) continue;
                 tmp[k].flags &= ~static_cast<u32>(Waypoint_Goal);
@@ -364,7 +364,7 @@ FinePathResult findFinePath(const INavDomain& domain, const DVec3& start, const 
     if (search.status() != SearchStatus::Found || !search.reachedGoalNode()) return r;
     r.found = true;
     r.corridor = search.corridor();
-    domain.smoothPath(r.corridor, ls.position, lg.position, r.waypoints);
+    domain.smoothPath(r.corridor, ls.position, lg.position, r.waypoints, filter);
     r.length = waypointsLength(r.waypoints);
     return r;
 }
