@@ -321,7 +321,9 @@ bool ZoneGraph::findRoute(const LaneLocation& from, const LaneLocation& to, std:
         if (f - distance(positionAt(id, 0.0), goal) > g[id] + 1e-7) continue;
         if (id == to.lane) {
             length = g[id] + to.distance;
-            for (LaneId c = id; c != kInvalidLane; c = (c == from.lane ? kInvalidLane : parent[c])) route.push_back(c);
+            route.push_back(id);
+            for (LaneId c = parent[id]; c != from.lane; c = parent[c]) route.push_back(c); // `id` may be the start lane too
+            route.push_back(from.lane);
             std::reverse(route.begin(), route.end());
             return true;
         }

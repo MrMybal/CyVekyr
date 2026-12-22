@@ -7,6 +7,7 @@
 #include "cyvekyr/domains/GroundNavMesh.h"
 #include "cyvekyr/domains/SurfaceNavGraph.h"
 #include "cyvekyr/domains/VolumetricSvo.h"
+#include "cyvekyr/domains/ZoneGraph.h"
 #include "cyvekyr/geometry/GravityField.h"
 #include "cyvekyr/geometry/NavGeometryProvider.h"
 #include "cyvekyr/pathfinding/FineSearch.h"
@@ -163,6 +164,42 @@ TEST_CASE("EdgeCases.CrateOnAHugeTriangle") {
         (void)nav.syncObstacles();
         CHECK(!nav.raycast(from, to, nullptr, 100000u).blocked);
     }
+}
+
+// B15: the route stopped at the first lane met on the way back, which is also the last one here.
+TEST_CASE("EdgeCases.LaneGoalBehindTheAgent") {
+    ZoneGraph lanes;
+    const DVec3 corners[4] = {{0, 0, 0}, {1000, 0, 0}, {1000, 1000, 0}, {0, 1000, 0}};
+    LaneId id[4];
+    for (int i = 0; i < 4; ++i) {
+        LaneDesc d;
+        d.points = {corners[i], corners[(i + 1) % 4]};
+        id[i] = lanes.addLane(d);
+    }
+    lanes.autoConnect(10.0);
+    LaneLocation from, to;
+    from.lane = to.lane = id[0];
+    from.distance = 800.0;
+    to.distance = 200.0;
+    std::vector<LaneId> route;
+    double length = 0.0;
+    REQUIRE(lanes.findRoute(from, to, route, length));
+    CHECK_NEAR(length, 3400.0, 1e-9);
+    CHECK_MSG(route == std::vector<LaneId>({id[0], id[1], id[2], id[3], id[0]}), "%zu lane(s)", route.size());
+    LaneCursor cursor;
+    cursor.s = from.distance;
+    CHECK(lanes.advance(route, cursor, length));
+    CHECK(cursor.routeIndex == 4 && cyskalyr::abs(cursor.s - to.distance) < 1e-9);
+
+    // A lane that leads straight back to itself.
+    ZoneGraph ring;
+    LaneDesc loop;
+    loop.points = {{0, 0, 0}, {1000, 0, 0}, {1000, 1000, 0}, {0, 0, 0}};
+    from.lane = to.lane = ring.addLane(loop);
+    ring.connect(from.lane, from.lane);
+    REQUIRE(ring.findRoute(from, to, route, length));
+    CHECK_MSG(route == std::vector<LaneId>({from.lane, from.lane}), "%zu lane(s)", route.size());
+    CHECK_NEAR(length, ring.laneLength(from.lane) - 600.0, 1e-9);
 }
 
 CYV_TEST_MAIN()
