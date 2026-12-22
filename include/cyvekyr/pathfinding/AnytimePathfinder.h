@@ -37,6 +37,7 @@ enum PathFlags : cysokl::u32 {
     PathFlag_UsesUnknownTerritory = 1u << 1,
     PathFlag_WaitingForTiles = 1u << 2,
     PathFlag_Replanned = 1u << 3,
+    PathFlag_TightTurns = 1u << 4, ///< The refined path has corners (Waypoint_TightTurn) under the turn radius.
 };
 
 struct PathRequestDesc {
@@ -72,8 +73,14 @@ struct AnytimeConfig {
     float tileRequestPriority = -100.0f;
 };
 
-/// Replaces sharp corners by arcs of radius <= `radius` (quadratic Bezier, 6 samples per corner).
+/// Replaces sharp corners by arcs of radius <= `radius` (quadratic Bezier, 6 samples per corner), without looking
+/// at the world. Prefer the overload below.
 void applyTurnRadius(std::vector<NavWaypoint>& waypoints, double radius);
+/// The same, with arcs that stay in sight: an arc that meets a wall or an obstacle that `filter` blocks is made
+/// smaller until it is free, down to the sharp corner. Returns false when some corners, marked
+/// Waypoint_TightTurn, have no room for the radius.
+bool applyTurnRadius(std::vector<NavWaypoint>& waypoints, double radius, const INavDomain& domain,
+                     const INavQueryFilter* filter = nullptr);
 
 class AnytimePathfinder {
 public:

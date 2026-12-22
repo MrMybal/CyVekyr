@@ -22,8 +22,10 @@ using cyskalyr::DVec3;
 
 namespace cyvekyr {
 
-void applyTurnRadius(std::vector<NavWaypoint>& w, double radius) {
-    if (radius <= 0.0 || w.size() < 3) return;
+namespace {
+bool roundCorners(std::vector<NavWaypoint>& w, double radius, const INavDomain* domain, const INavQueryFilter* filter) {
+    if (radius <= 0.0 || w.size() < 3) return true;
+    bool wide = true;
     std::vector<NavWaypoint> out;
     out.push_back(w.front());
     for (std::size_t i = 1; i + 1 < w.size(); ++i) {
@@ -36,22 +38,52 @@ void applyTurnRadius(std::vector<NavWaypoint>& w, double radius) {
             out.push_back(w[i]);
             continue;
         }
-        double t = radius * cyskalyr::tan(theta * 0.5);
-        t = std::min(t, 0.5 * std::min(lab, lbc));
-        const DVec3 p0 = b - d1 * t, p2 = b + d2 * t;
-        for (int k = 0; k <= 6; ++k) {
-            const double s = k / 6.0;
-            NavWaypoint q = w[i];
-            q.position = p0 * ((1 - s) * (1 - s)) + b * (2 * (1 - s) * s) + p2 * (s * s);
-            q.flags &= ~static_cast<u32>(Waypoint_Goal);
+        const double wanted = radius * cyskalyr::tan(theta * 0.5);
+        double t = std::min(wanted, 0.5 * std::min(lab, lbc));
+        DVec3 arc[7];
+        const auto bend = [&] {
+            const DVec3 p0 = b - d1 * t, p2 = b + d2 * t;
+            for (int k = 0; k <= 6; ++k) {
+                const double s = k / 6.0;
+                arc[k] = p0 * ((1 - s) * (1 - s)) + b * (2 * (1 - s) * s) + p2 * (s * s);
+            }
+        };
+        const auto inSight = [&] {
+            for (int k = 1; k <= 6 && domain; ++k) {
+                if (!domain->lineOfSight(arc[k - 1], arc[k], filter)) return false;
+            }
+            return true;
+        };
+        bend();
+        bool free = inSight();
+        for (int tries = 0; !free && tries < 12; ++tries) { // down to 3 % of the first arc
+            t *= 0.75;
+            bend();
+            free = inSight();
+        }
+        const bool tight = domain && (!free || t < wanted * (1.0 - 1e-9));
+        wide = wide && !tight;
+        NavWaypoint q = w[i];
+        if (tight) q.flags |= Waypoint_TightTurn;
+        q.flags &= ~static_cast<u32>(Waypoint_Goal);
+        for (int k = 0; free && k <= 6; ++k) {
+            q.position = arc[k];
             out.push_back(q);
         }
+        if (!free) out.push_back(q);
     }
     out.push_back(w.back());
     for (std::size_t i = 0; i + 1 < out.size(); ++i) {
         out[i].tangentForward = normalizeOr(out[i + 1].position - out[i].position, out[i].tangentForward, 1e-300);
     }
     w.swap(out);
+    return wide;
+}
+} // namespace
+
+void applyTurnRadius(std::vector<NavWaypoint>& w, double radius) { (void)roundCorners(w, radius, nullptr, nullptr); }
+bool applyTurnRadius(std::vector<NavWaypoint>& w, double radius, const INavDomain& domain, const INavQueryFilter* filter) {
+    return roundCorners(w, radius, &domain, filter);
 }
 
 namespace {
@@ -393,7 +425,8 @@ struct AnytimePathfinder::Impl {
                 r.cut = false;
                 r.unrestricted = false;
                 r.retryDelay = r.retryIn = 0;
-                if (r.s.desc.profile.minTurnRadius > 0.0f) applyTurnRadius(wps, r.s.desc.profile.minTurnRadius);
+                r.s.flags &= ~static_cast<u32>(PathFlag_TightTurns);
+                if (!applyTurnRadius(wps, r.s.desc.profile.minTurnRadius, *d, r.s.desc.view)) r.s.flags |= PathFlag_TightTurns;
                 if (!r.windowGoal && !wps.empty()) wps.back().flags &= ~static_cast<u32>(Waypoint_Goal);
                 r.s.refined.swap(wps);
                 r.s.refinedReachesGoal = r.windowGoal && r.fine.reachedGoalNode();

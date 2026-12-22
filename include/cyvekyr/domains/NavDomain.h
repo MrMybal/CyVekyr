@@ -54,6 +54,7 @@ enum NavWaypointFlags : cysokl::u32 {
     Waypoint_Unknown = 1u << 1,      ///< In territory unknown to the agent (optimistic).
     Waypoint_Macro = 1u << 2,        ///< Coarse macro waypoint (not refined yet).
     Waypoint_Goal = 1u << 3,
+    Waypoint_TightTurn = 1u << 4,    ///< Corner with no room for the turn radius of the profile: slow down.
 };
 
 /// Waypoint returned to agents. `normal` lets Surface agents align feet/wheels on walls and
