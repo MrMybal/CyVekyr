@@ -81,11 +81,30 @@ public:
     void ids(std::vector<ObstacleId>& out) const;
 
 private:
+    static constexpr cysokl::u32 kNone = 0xFFFFFFFFu;
     struct Slot {
         ObstacleDesc desc;
         cyskalyr::DAabb bounds;
+        cysokl::u32 leaf = kNone; ///< in nodes_, none when the bounds are not numbers
         bool alive = false;
     };
+    /// Balanced tree of boxes over the obstacles alive: looking for those near a place does not read them all.
+    struct Node {
+        cyskalyr::DAabb box;
+        ObstacleId lowest = kNoObstacle; ///< lowest id below; the obstacle itself in a leaf
+        cysokl::u32 parent = kNone;
+        cysokl::u32 child[2] = {kNone, kNone}; ///< none in a leaf
+        cysokl::u32 height = 0;                ///< 0 in a leaf
+    };
+    static constexpr std::size_t kStack = 96; ///< more than the height of a balanced tree of 2^32 leaves
+    void insertLeaf(ObstacleId id);
+    void removeLeaf(ObstacleId id);
+    void refit(cysokl::u32 node);
+    cysokl::u32 newNode();
+    /// Lowest id whose bounds overlap `region` and for which hit(id) is true.
+    template <typename HitFn>
+    ObstacleId lowestHit(const cyskalyr::DAabb& region, HitFn&& hit) const;
+
     struct Dirty {
         cysokl::u64 revision; ///< revision() after the change
         cysokl::u64 change;   ///< changeRevision() after the change
@@ -93,6 +112,10 @@ private:
     };
     static constexpr std::size_t kMaxStateHistory = 1024; ///< State changes kept when nobody trims.
     std::vector<Slot> slots_; ///< index = id - 1
+    std::vector<ObstacleId> free_;  ///< ids to use again, as a heap: the lowest one first
+    std::vector<Node> nodes_;
+    cysokl::u32 root_ = kNone;
+    cysokl::u32 freeNode_ = kNone;  ///< first of a list linked by `parent`
     std::vector<Dirty> dirty_;      ///< geometry changes
     std::vector<Dirty> stateDirty_; ///< state changes
     std::size_t count_ = 0;
@@ -100,6 +123,26 @@ private:
     cysokl::u64 stateRevision_ = 0;
     cysokl::u64 trimmedChange_ = 0; ///< Changes up to this one are no longer in the history.
 };
+
+template <typename HitFn>
+ObstacleId DynamicObstacleSet::lowestHit(const cyskalyr::DAabb& region, HitFn&& hit) const {
+    ObstacleId best = kNoObstacle;
+    cysokl::u32 stack[kStack];
+    std::size_t n = 0;
+    if (root_ != kNone) stack[n++] = root_;
+    while (n > 0) {
+        const Node& node = nodes_[stack[--n]];
+        if ((best != kNoObstacle && node.lowest > best) || !cyskalyr::overlaps(node.box, region)) continue;
+        if (node.height == 0) {
+            if (hit(node.lowest)) best = node.lowest;
+            continue;
+        }
+        const bool swap = nodes_[node.child[0]].lowest < nodes_[node.child[1]].lowest; // the lowest one comes out first
+        stack[n++] = node.child[swap ? 1 : 0];
+        stack[n++] = node.child[swap ? 0 : 1];
+    }
+    return best;
+}
 
 template <typename BlockingFn>
 ObstacleId DynamicObstacleSet::segmentHit(const cyskalyr::DVec3& a, const cyskalyr::DVec3& b, double radius,
@@ -109,21 +152,19 @@ ObstacleId DynamicObstacleSet::segmentHit(const cyskalyr::DVec3& a, const cyskal
     seg.expand(b);
     seg = cyskalyr::inflated(seg, radius);
     const double len = distance(a, b);
-    for (std::size_t i = 0; i < slots_.size(); ++i) {
-        const Slot& s = slots_[i];
-        if (!s.alive || !cyskalyr::overlaps(s.bounds, seg)) continue;
-        const ObstacleId id = static_cast<ObstacleId>(i + 1);
-        if (!blocking(id)) continue;
+    return lowestHit(seg, [&](ObstacleId id) {
+        if (!blocking(id)) return false;
         // Sphere tracing along the segment.
+        const ObstacleDesc& desc = slots_[id - 1].desc;
         double t = 0.0;
         for (int it = 0; it < 64 && t <= len; ++it) {
             const cyskalyr::DVec3 p = len > 0.0 ? lerp(a, b, t / len) : a;
-            const double d = signedDistance(s.desc, p) - radius;
-            if (d <= 1e-2) return id;
+            const double d = signedDistance(desc, p) - radius;
+            if (d <= 1e-2) return true;
             t += d > 5.0 ? d : 5.0;
         }
-    }
-    return kNoObstacle;
+        return false;
+    });
 }
 
 } // namespace cyvekyr

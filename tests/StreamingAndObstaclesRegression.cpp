@@ -17,6 +17,7 @@
 #include <cyskalyr/core/Math.h>
 #include <cyskalyr/core/Angle.h>
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 
 using cysokl::u8;
@@ -36,6 +37,15 @@ void addFloor(TriangleMeshProvider& p, double x0, double y0, double x1, double y
 
 struct NotBlockingFilter final : INavQueryFilter {
     [[nodiscard]] bool obstacleBlocks(ObstacleId) const override { return false; }
+};
+
+/// The same numbers on every run.
+struct PseudoRandom {
+    u32 seed = 12345;
+    double operator()(double max) {
+        seed = seed * 1664525u + 1013904223u;
+        return max * static_cast<double>(seed >> 8) / 16777216.0;
+    }
 };
 
 } // namespace
@@ -218,6 +228,92 @@ TEST_CASE("Obstacles.FastCuttingAndStateToggle") {
     nav.syncObstacles();
     CHECK(nav.polyCount(k) == polysBefore);
     std::printf("  obstacle cut %.3f ms (%u tile), polys %u -> cut\n", cutMs, cut, polysBefore);
+}
+
+// O2: finding the obstacles near a place read all of them.
+TEST_CASE("Obstacles.FindingThemDoesNotReadThemAll") {
+    PseudoRandom random;
+    double us[2] = {1e300, 1e300};
+    u32 found = 0;
+    for (int run = 0; run < 2; ++run) {
+        DynamicObstacleSet set;
+        for (u32 i = 0; i < (run == 0 ? 100u : 10000u); ++i) {
+            ObstacleDesc d;
+            d.center = {random(20000), random(20000), random(20000)};
+            CHECK(set.add(d) == i + 1);
+        }
+        for (int repeat = 0; repeat < 15; ++repeat) { // the fastest one: other programs only make it slower
+            const auto t0 = std::chrono::steady_clock::now();
+            for (u32 i = 0; i < 500; ++i) {
+                const DVec3 p{random(20000), random(20000), random(20000)};
+                found += set.segmentHit(p, p + DVec3{300, 0, 0}, 50.0, [](ObstacleId) { return true; }) != kNoObstacle ? 1u : 0u;
+                found += set.firstOverlapping(DAabb(p, p + DVec3{100, 100, 100}), 50.0) != kNoObstacle ? 1u : 0u;
+            }
+            us[run] = std::min(us[run], std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / 1000.0);
+        }
+    }
+    CHECK(found > 0);
+    std::printf("  %.2f us with 10 000 obstacles, %.2f us with 100\n", us[1], us[0]);
+    CHECK_MSG(us[1] < us[0] * 25.0, "%.2f us with 10 000 obstacles, %.2f us with 100", us[1], us[0]);
+}
+
+// O2: the same obstacles as when they were all read, whatever was added, moved and removed before.
+TEST_CASE("Obstacles.FindingThemMissesNone") {
+    PseudoRandom random;
+    DynamicObstacleSet set;
+    std::vector<ObstacleId> live, got, expected;
+    const auto shape = [&](ObstacleDesc& d) {
+        d.shape = static_cast<ObstacleShape>(static_cast<u8>(random(2.999)));
+        d.center = {random(20000), random(20000), random(3000)};
+        const double size = random(10) < 1.0 ? 4000.0 : 200.0; // a few large ones
+        d.halfExtents = {10 + random(size), 10 + random(size), 10 + random(size)};
+        d.radius = 10 + random(size);
+        d.halfHeight = 10 + random(size);
+        d.state = random(3) < 1.0 ? ObstacleState::Open : ObstacleState::Blocked;
+    };
+    u32 hits = 0;
+    for (int step = 0; step < 3000; ++step) {
+        const double what = random(10);
+        ObstacleDesc d;
+        shape(d);
+        if (live.size() < 20 || (what < 4.0 && live.size() < 400)) {
+            ObstacleId lowest = 1; // the first free one
+            while (std::binary_search(live.begin(), live.end(), lowest)) ++lowest;
+            const ObstacleId id = set.add(d);
+            CHECK(id == lowest);
+            live.insert(std::lower_bound(live.begin(), live.end(), id), id);
+        } else if (what < 6.0) {
+            const std::size_t i = static_cast<std::size_t>(random(static_cast<double>(live.size())));
+            CHECK(set.remove(live[i]));
+            live.erase(live.begin() + static_cast<std::ptrdiff_t>(i));
+        } else {
+            CHECK(set.setTransform(live[static_cast<std::size_t>(random(static_cast<double>(live.size())))], d.center, d.rotation));
+        }
+        const DVec3 p{random(20000), random(20000), random(3000)};
+        const DVec3 q = p + DVec3{random(3000) - 1500, random(3000) - 1500, random(300)};
+        DAabb box;
+        box.expand(p);
+        box.expand(q);
+        got.clear();
+        expected.clear();
+        set.query(box, got);
+        ObstacleId overlapping = kNoObstacle, blocking = kNoObstacle, onSegment = kNoObstacle;
+        for (const ObstacleId id : live) {
+            if (cyskalyr::overlaps(set.bounds(id), box)) expected.push_back(id);
+            if (!set.touches(id, box, 30.0)) continue;
+            if (overlapping == kNoObstacle) overlapping = id;
+            if (blocking == kNoObstacle && set.blocks(id)) blocking = id;
+        }
+        for (const ObstacleId id : live) { // on its own, an obstacle has nothing to hide behind
+            if (onSegment == kNoObstacle && set.segmentHit(p, q, 30.0, [&](ObstacleId o) { return o == id; }) == id) onSegment = id;
+        }
+        hits += onSegment != kNoObstacle ? 1u : 0u;
+        CHECK(got == expected);
+        CHECK(set.firstOverlapping(box, 30.0) == overlapping);
+        CHECK(set.firstOverlapping(box, 30.0, true) == blocking);
+        CHECK(set.segmentHit(p, q, 30.0, [](ObstacleId) { return true; }) == onSegment);
+    }
+    CHECK_MSG(hits > 300 && hits < 2900, "%u segments hit something", hits);
 }
 
 TEST_CASE("LocalNavGrid.MovingTrainWithNestedElevator") {
