@@ -70,6 +70,7 @@ public:
 
     /// Crowd helper: moves `from` toward `to` on the walkable surface (slides along walls);
     /// updates `node` and writes the constrained, height-snapped position. Allocation free.
+    /// From a place that an obstacle covers, it only moves away from the obstacle or along its side.
     bool moveAlongSurface(const cyskalyr::DVec3& from, const cyskalyr::DVec3& to, FineNodeRef& node, cyskalyr::DVec3& result,
                           const INavQueryFilter* filter = nullptr) const;
     /// Height-snaps p onto the closest walkable span within maxDelta. Allocation free.

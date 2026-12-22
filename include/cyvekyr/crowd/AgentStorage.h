@@ -16,6 +16,7 @@ enum AgentFlags : cysokl::u8 {
     AgentFlag_ReachedGoal = 1u << 1,
     AgentFlag_Stuck = 1u << 2,  ///< Held for 2 s by walls, holes or obstacles, or no walkable ground around it.
     AgentFlag_OnLink = 1u << 3, ///< Crossing an off-mesh link (jump, ladder...) in a straight line to (lx, ly, lz).
+    AgentFlag_Leaving = 1u << 4, ///< An obstacle came onto the agent: it steps out toward (lx, ly, lz) first.
 };
 
 struct AgentStorage {

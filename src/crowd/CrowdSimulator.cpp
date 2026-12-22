@@ -4,6 +4,7 @@
 #include "cyvekyr/crowd/CrowdSimulator.h"
 
 #include "cyvekyr/core/Hash.h"
+#include "cyvekyr/domains/DynamicObstacle.h"
 #include "cyvekyr/domains/GroundNavMesh.h"
 #include "cyvekyr/domains/SurfaceNavGraph.h"
 #include "cyvekyr/domains/VolumetricSvo.h"
@@ -20,6 +21,7 @@ using cysokl::u64;
 using cysokl::i32;
 using cyskalyr::Vec2;
 using cyskalyr::Vec3;
+using cyskalyr::DAabb;
 using cyskalyr::DVec3;
 
 namespace cyvekyr {
@@ -71,7 +73,13 @@ struct CrowdSimulator::Impl {
     u32 viewerCount = 0;
     CrowdStats stats;
     u32 frame = 0;
-    u64 groundRevision = 0, svoRevision = 0; ///< the nodes of the agents are valid up to these revisions
+    /// The nodes of the agents are valid up to this revision of their domain, and compared with the obstacles up to
+    /// that change.
+    struct Seen {
+        u64 revision = 0, change = 0;
+    };
+    Seen groundSeen, svoSeen;
+    std::vector<DAabb> changedRegions;
 
     [[nodiscard]] DVec3 world(u32 i) const {
         return cfg.origin + DVec3{a.px[i], a.py[i], a.pz[i]};
@@ -167,7 +175,8 @@ struct CrowdSimulator::Impl {
         const DVec3 pw = world(i);
         DVec3 dir{};
         double remaining = 0.0;
-        const FlowField* f = (flows && a.flowField[i] != kNoFlowField) ? flows->get(a.flowField[i]) : nullptr;
+        const bool leaving = (a.flags[i] & AgentFlag_Leaving) != 0;
+        const FlowField* f = (!leaving && flows && a.flowField[i] != kNoFlowField) ? flows->get(a.flowField[i]) : nullptr;
         if (f) {
             bool missing = false;
             f->direction(pw, a.node[i], dir, missing);
@@ -186,6 +195,9 @@ struct CrowdSimulator::Impl {
                 }
             }
             remaining = distance(pw, f->goal());
+        } else if (leaving) {
+            dir = normalizeOr(cfg.origin + DVec3{a.lx[i], a.ly[i], a.lz[i]} - pw, DVec3{}, 1e-300);
+            remaining = 1e300; // this is not the goal
         } else {
             const DVec3 t = cfg.origin + DVec3{a.tx[i], a.ty[i], a.tz[i]};
             dir = normalizeOr(t - pw, DVec3{}, 1e-300);
@@ -354,6 +366,7 @@ struct CrowdSimulator::Impl {
         const Walk done = walk(i, to, far, result);
         setLocal(i, result);
         setChecked(i);
+        endLeaving(*ground, i);
         const double speed2 = lengthSquared(v), asked2 = lengthSquared(to - base), moved2 = lengthSquared(result - base);
         const double perSecond = asked2 > 0.0 ? cyskalyr::sqrt(speed2 / asked2) : 0.0; // 1 / time since the last check
         if (done != Walk::Moved) setVelocity(i, DVec3{});
@@ -387,6 +400,7 @@ struct CrowdSimulator::Impl {
             if (svo->isBlocked(to) && !svo->isBlocked(from)) result = from;
             FineNodeRef nd;
             if (svo->leafAt(result, nd)) a.node[i] = nd;
+            endLeaving(*svo, i);
             if (result == from && lengthSquared(v) > 0.0025 * a.maxSpeed[i] * a.maxSpeed[i]) addHeld(i, dt);
             else clearHeld(i);
         }
@@ -396,19 +410,53 @@ struct CrowdSimulator::Impl {
         setVelocity(i, (result - from) * (dt > 0.0f ? 1.0 / dt : 0.0));
     }
 
+    [[nodiscard]] static bool covered(const INavDomain& d, const FineNodeRef& node) {
+        const ObstacleId id = node.valid() ? d.fineNodeObstacle(node) : kNoObstacle;
+        return id != kNoObstacle && d.obstacleBlocks(id, nullptr);
+    }
+
+    /// An agent that an obstacle covers goes to the closest free place on its side of it, before anything else.
+    void leadOut(const INavDomain& d, u32 i) {
+        a.flags[i] &= static_cast<u8>(~AgentFlag_Leaving);
+        if (!covered(d, a.node[i])) return;
+        const DVec3 p = checked(i);
+        NavLocation free;
+        if (!d.locateFree(p, 200.0, nullptr, free)) return;
+        // A little further than the edge of the free place, to be in it for sure.
+        const DVec3 l = free.position + normalizeOr(free.position - p, DVec3{}, 1e-300) * 30.0 - cfg.origin;
+        a.lx[i] = static_cast<float>(l.x);
+        a.ly[i] = static_cast<float>(l.y);
+        a.lz[i] = static_cast<float>(l.z);
+        a.flags[i] |= AgentFlag_Leaving;
+    }
+    void endLeaving(const INavDomain& d, u32 i) {
+        if ((a.flags[i] & AgentFlag_Leaving) != 0 && !covered(d, a.node[i])) a.flags[i] &= static_cast<u8>(~AgentFlag_Leaving);
+    }
+
     /// Node ids are void once their tile was rebuilt, re-cut or evicted: finds the node of these agents again.
+    /// Leads out those that an obstacle covers since the last call.
     template <class Locate>
-    void refreshNodes(const INavDomain& d, u64& seen, const Locate& locate) {
+    void refreshNodes(const INavDomain& d, Seen& seen, const Locate& locate) {
         const u64 now = d.revision();
-        if (now == seen) return;
+        const DynamicObstacleSet* set = d.obstacles();
+        const u64 change = set ? set->changeRevision() : 0;
+        if (now == seen.revision && change == seen.change) return;
+        changedRegions.clear();
+        const bool anywhere = set && change != seen.change && !set->changedRegionsSince(seen.change, changedRegions);
+        for (DAabb& r : changedRegions) r = cyskalyr::inflated(r, 300.0); // more than the clearance around an obstacle
         const u8 kind = static_cast<u8>(d.kind());
         for (u32 i = 0; i < a.count; ++i) {
             if (!a.active(i) || a.domain[i] != kind) continue;
-            if (a.node[i].valid() && d.tileRevision(a.node[i].tile) <= seen) continue;
-            FineNodeRef nd;
-            a.node[i] = locate(checked(i), nd) ? nd : FineNodeRef{};
+            const bool rebuilt = !a.node[i].valid() || d.tileRevision(a.node[i].tile) > seen.revision;
+            bool near = rebuilt || anywhere;
+            for (std::size_t k = 0; k < changedRegions.size() && !near; ++k) near = cyskalyr::contains(changedRegions[k], checked(i));
+            if (rebuilt && now != seen.revision) {
+                FineNodeRef nd;
+                a.node[i] = locate(checked(i), nd) ? nd : FineNodeRef{};
+            }
+            if (near && (a.flags[i] & AgentFlag_OnLink) == 0) leadOut(d, i);
         }
-        seen = now;
+        seen = {now, change};
     }
 
     void updateLod(u32 i) {
@@ -438,12 +486,12 @@ CrowdSimulator::~CrowdSimulator() = default;
 void CrowdSimulator::setGround(const GroundNavMesh* g) noexcept {
     impl_->ground = g;
     impl_->planetary = g && g->isPlanetary();
-    impl_->groundRevision = 0;
+    impl_->groundSeen = {};
 }
 void CrowdSimulator::setSurface(const SurfaceNavGraph* s) noexcept { impl_->surface = s; }
 void CrowdSimulator::setVolumetric(const VolumetricSvo* s) noexcept {
     impl_->svo = s;
-    impl_->svoRevision = 0;
+    impl_->svoSeen = {};
 }
 void CrowdSimulator::setFlowFields(FlowFieldManager* f) noexcept { impl_->flows = f; }
 void CrowdSimulator::setSimdLevel(SimdLevel level) noexcept { impl_->simd = resolveSimdLevel(level); }
@@ -542,12 +590,12 @@ void CrowdSimulator::prepare() {
         s.flows->processRequests();
     }
     if (s.ground) {
-        s.refreshNodes(*s.ground, s.groundRevision, [&](const DVec3& p, FineNodeRef& nd) {
+        s.refreshNodes(*s.ground, s.groundSeen, [&](const DVec3& p, FineNodeRef& nd) {
             DVec3 snapped;
             return s.ground->sampleSurface(p, 200.0, snapped, &nd);
         });
     }
-    if (s.svo) s.refreshNodes(*s.svo, s.svoRevision, [&](const DVec3& p, FineNodeRef& nd) { return s.svo->leafAt(p, nd); });
+    if (s.svo) s.refreshNodes(*s.svo, s.svoSeen, [&](const DVec3& p, FineNodeRef& nd) { return s.svo->leafAt(p, nd); });
     if (s.surface) {
         for (u32 i = 0; i < s.a.count; ++i) {
             if (!s.a.active(i) || s.a.domain[i] != static_cast<u8>(LocomotionDomain::Surface)) continue;

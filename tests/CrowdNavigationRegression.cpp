@@ -301,4 +301,75 @@ TEST_CASE("CrowdNavigation.LostAgentsComeBack") {
     CHECK((world.crowd()->agents().flags[away.value] & AgentFlag_Stuck) != 0);
 }
 
+// B16: agents under a door that closes, or under a crate that lands on them, stayed there for ever.
+TEST_CASE("CrowdNavigation.AgentsLeaveObstacles") {
+    TriangleMeshProvider geo;
+    addFloor(geo, 0, 0, 6400, 6400);
+    geo.addBox({3200, 1300, 150}, {30, 1300, 150}); // a wall with a doorway of 6 m
+    geo.addBox({3200, 4800, 150}, {30, 1600, 150});
+    geo.setWorldBounds(DAabb({0, 0, -100}, {6400, 6400, 3100}));
+    geo.build();
+    NavWorldDesc desc = crowdWorld(geo);
+    desc.enableVolumetric = true;
+    NavWorld world(desc);
+    ObstacleDesc door;
+    door.center = {3200, 2900, 150};
+    door.halfExtents = {20, 300, 150};
+    door.state = ObstacleState::Open;
+    const ObstacleId doorId = world.obstacles().add(door);
+    world.ground()->buildTilesInRegion(geo.worldBounds());
+    world.volumetric()->buildTilesInRegion(geo.worldBounds());
+    world.update(kDt);
+
+    std::vector<AgentId> inDoorway, underCrate, drones;
+    CrowdAgentDesc agent;
+    agent.flowField = world.createFlowField(LocomotionDomain::Ground, {5800, 2900, 0});
+    for (int i = 0; i < 6; ++i) {
+        agent.position = {3175.0 + 50.0 * (i % 2), 2750.0 + 60.0 * i, 0};
+        inDoorway.push_back(world.crowd()->addAgent(agent));
+    }
+    agent.flowField = world.createFlowField(LocomotionDomain::Ground, {5800, 5400, 0});
+    for (int i = 0; i < 9; ++i) {
+        agent.position = {4200.0 + 90.0 * (i % 3), 4200.0 + 90.0 * (i / 3), 0};
+        underCrate.push_back(world.crowd()->addAgent(agent));
+    }
+    agent.flowField = kNoFlowField;
+    agent.domain = LocomotionDomain::Volumetric3D;
+    for (int i = 0; i < 4; ++i) {
+        agent.position = {1400.0 + 120.0 * i, 4500, 1500};
+        agent.target = agent.position + DVec3{0, 1500, 0};
+        drones.push_back(world.crowd()->addAgent(agent));
+    }
+    ObstacleDesc crate;
+    crate.center = {4290, 4290, 100};
+    crate.halfExtents = {150, 150, 100};
+    const ObstacleId crateId = world.obstacles().add(crate);
+    crate.center = {1580, 4500, 1500};
+    crate.halfExtents = {250, 100, 100};
+    const ObstacleId airId = world.obstacles().add(crate);
+    world.obstacles().setState(doorId, ObstacleState::Blocked);
+
+    const auto clearance = [&](const std::vector<AgentId>& agents, ObstacleId id) {
+        double least = 1e300;
+        for (const AgentId a : agents) least = std::min(least, world.obstacles().signedDistance(id, world.crowd()->agentPosition(a)));
+        return least;
+    };
+    for (int i = 0; i < 180; ++i) world.update(kDt);
+    CHECK_MSG(clearance(inDoorway, doorId) > 30.0, "%.0f cm from the closed door", clearance(inDoorway, doorId));
+    CHECK_MSG(clearance(underCrate, crateId) > 30.0, "%.0f cm from the crate", clearance(underCrate, crateId));
+    CHECK_MSG(clearance(drones, airId) > 30.0, "%.0f cm from the crate in flight", clearance(drones, airId));
+    for (int i = 0; i < 1200; ++i) world.update(kDt);
+    for (const AgentId a : underCrate) {
+        const DVec3 p = world.crowd()->agentPosition(a);
+        CHECK_MSG(distance(p, DVec3{5800, 5400, 0}) < 500.0, "still at x %.0f y %.0f", p.x, p.y);
+    }
+    // Those that stepped out on the near side wait there; the door lets them through.
+    world.obstacles().setState(doorId, ObstacleState::Open);
+    for (int i = 0; i < 1500; ++i) world.update(kDt);
+    for (const AgentId a : inDoorway) {
+        const DVec3 p = world.crowd()->agentPosition(a);
+        CHECK_MSG(distance(p, DVec3{5800, 2900, 0}) < 500.0, "still at x %.0f y %.0f", p.x, p.y);
+    }
+}
+
 CYV_TEST_MAIN()

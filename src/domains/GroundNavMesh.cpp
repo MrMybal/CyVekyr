@@ -1256,9 +1256,17 @@ struct GroundNavMesh::Impl {
         return obstacles && obstacles->blocks(id);
     }
 
+    /// True when going from p toward b does not bring an agent closer to an obstacle. The distance to a convex shape
+    /// that does not shrink at first never does, so an agent that backs out cannot cross a thin door either.
+    [[nodiscard]] bool backsOut(ObstacleId id, const DVec3& p, const DVec3& b) const {
+        const DVec3 d = normalizeOr(b - p, DVec3{}, 1e-300);
+        return obstacles && obstacles->signedDistance(id, p + d * 0.1) >= obstacles->signedDistance(id, p) - 1e-5;
+    }
+
     /// Walks from a to b cell by cell, at `level` where it is resident and else at the finest level that is.
+    /// With `leave`, a walk that starts on the cells of an obstacle may go on over them, away from it.
     NavRaycastHit trace(const DVec3& a, const DVec3& b, const INavQueryFilter* filter, u32 maxSteps,
-                        SpanRef* lastValid, DVec3* lastPos, u8 level = kFinestLevel) const {
+                        SpanRef* lastValid, DVec3* lastPos, u8 level = kFinestLevel, bool leave = false) const {
         NavRaycastHit hit;
         hit.fraction = 0.0;
         SpanRef cur;
@@ -1269,13 +1277,18 @@ struct GroundNavMesh::Impl {
             return hit;
         }
         ObstacleId oid = kNoObstacle;
-        if (spanBlocked(cur, filter, oid)) {
+        const bool covered = spanBlocked(cur, filter, oid);
+        leave = leave && covered;
+        if (leave) hit.obstacle = oid;
+        if (!covered || leave) {
+            if (lastValid) *lastValid = cur;
+            if (lastPos) *lastPos = a;
+        }
+        if (covered && !(leave && backsOut(oid, a, b))) {
             hit.blocked = true;
             hit.obstacle = oid;
             return hit;
         }
-        if (lastValid) *lastValid = cur;
-        if (lastPos) *lastPos = a;
         const double len = distance(a, b);
         u8 L = cur.tile->level;
         double base = 0.0; // fraction where the current level was entered
@@ -1322,7 +1335,9 @@ struct GroundNavMesh::Impl {
                 n = stepsLeft();
                 k = 0;
             }
-            if (spanBlocked(nxt, filter, oid)) {
+            if (!spanBlocked(nxt, filter, oid)) {
+                leave = false; // out of it: no way back
+            } else if (!leave || !backsOut(oid, lerp(a, b, hit.fraction), b)) {
                 hit.blocked = true;
                 hit.obstacle = oid;
                 return hit;
@@ -1339,6 +1354,7 @@ struct GroundNavMesh::Impl {
             if (base >= 1.0) break;
         }
         hit.fraction = 1.0;
+        hit.obstacle = kNoObstacle;
         return hit;
     }
 
@@ -1865,7 +1881,7 @@ bool GroundNavMesh::moveAlongSurface(const DVec3& from, const DVec3& to, FineNod
                                      const INavQueryFilter* filter) const {
     Impl::SpanRef last;
     DVec3 lastPos = from;
-    const NavRaycastHit h = impl_->trace(from, to, filter, 64, &last, &lastPos);
+    const NavRaycastHit h = impl_->trace(from, to, filter, 64, &last, &lastPos, kFinestLevel, true);
     if (h.fraction <= 0.0 && (h.blocked || h.unknown) && !last.tile) {
         result = from;
         return false;
@@ -1879,12 +1895,25 @@ bool GroundNavMesh::moveAlongSurface(const DVec3& from, const DVec3& to, FineNod
         double u0 = 0, v0 = 0, h0 = 0, u1 = 0, v1 = 0, h1 = 0;
         sp.toCell(lastPos, L, f, u0, v0, h0);
         sp.toCell(to, L, f, u1, v1, h1);
-        const DVec3 cand[2] = {sp.toWorld(f, u1, v0, h0, L), sp.toWorld(f, u0, v1, h0, L)};
+        DVec3 cand[3] = {sp.toWorld(f, u1, v0, h0, L), sp.toWorld(f, u0, v1, h0, L), lastPos};
+        int count = 2;
+        ObstacleId covering = kNoObstacle;
+        if (impl_->spanBlocked(last, filter, covering) && impl_->obstacles) {
+            // On the cells of an obstacle: also along its side, whatever its rotation.
+            const auto dist = [&](const DVec3& p) { return impl_->obstacles->signedDistance(covering, p); };
+            const TangentFrame tf = makeTangentFrame(sp.upAtWorld(lastPos), sp.F);
+            const DVec3 away = normalizeOr(tf.right * (dist(lastPos + tf.right) - dist(lastPos - tf.right)) +
+                                               tf.forward * (dist(lastPos + tf.forward) - dist(lastPos - tf.forward)),
+                                           DVec3{}, 1e-9);
+            const DVec3 rest = to - lastPos;
+            cand[count++] = lastPos + rest - away * std::min(0.0, dot(rest, away));
+        }
         double bestGain = 0.0;
-        for (const DVec3& c : cand) {
+        for (int k = 0; k < count; ++k) {
+            const DVec3& c = cand[k];
             Impl::SpanRef l2;
             DVec3 p2 = lastPos;
-            (void)impl_->trace(lastPos, c, filter, 64, &l2, &p2);
+            (void)impl_->trace(lastPos, c, filter, 64, &l2, &p2, kFinestLevel, true);
             const double gain = distance(lastPos, p2);
             if (gain > bestGain + 1e-7) {
                 bestGain = gain;

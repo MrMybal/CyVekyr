@@ -202,4 +202,84 @@ TEST_CASE("EdgeCases.LaneGoalBehindTheAgent") {
     CHECK_NEAR(length, ring.laneLength(from.lane) - 600.0, 1e-9);
 }
 
+// B16: an agent on the cells of an obstacle could not move at all, not even away from it.
+TEST_CASE("EdgeCases.BackAwayFromAnObstacle") {
+    TriangleMeshProvider geo;
+    addFloor(geo, 3200);
+    geo.build();
+    UniformGravity up({0, 0, 1});
+    DynamicObstacleSet obstacles;
+    GroundNavMesh nav(geo, up, {}, &obstacles);
+    nav.buildTilesInRegion(geo.worldBounds());
+    const auto covering = [&](const DVec3& p) {
+        FineNodeRef node;
+        DVec3 q;
+        return nav.sampleSurface(p, 50.0, q, &node) ? nav.fineNodeObstacle(node) : kNoObstacle;
+    };
+    const auto walk = [&](DVec3 p, const DVec3& dir, double step, int steps, const auto& each) {
+        FineNodeRef node;
+        for (int i = 0; i < steps; ++i) {
+            DVec3 next = p;
+            (void)nav.moveAlongSurface(p, p + dir * step, node, next);
+            each(p, next);
+            p = next;
+        }
+        return p;
+    };
+    for (const double turn : {0.0, 0.4}) {
+        ObstacleDesc crate;
+        crate.center = {1500, 1600, 60};
+        crate.halfExtents = {50, 90, 60};
+        crate.rotation = cyskalyr::DQuat::fromAxisAngle({0, 0, 1}, turn);
+        const ObstacleId id = obstacles.add(crate);
+        (void)nav.syncObstacles();
+        int covered = 0;
+        for (int k = 0; k < 32; ++k) {
+            const double angle = k * 0.19634954084936207;
+            const DVec3 out{cyskalyr::cos(angle), cyskalyr::sin(angle), 0};
+            for (const double from : {30.0, 60.0, 80.0, 100.0}) { // from the inside of the crate to its clearance
+                const DVec3 p = DVec3{1500, 1600, 0} + out * from;
+                if (covering(p) != id) continue;
+                ++covered;
+                const DVec3 away = walk(p, out, 10.0, 30, [](const DVec3&, const DVec3&) {});
+                CHECK_MSG(distance(away, p) > 290.0, "turn %.1f, angle %.2f, %.0f cm: moved away by %.0f cm of 300", turn, angle, from,
+                          distance(away, p));
+                double closer = 0.0; // on its cells; and never back onto them
+                (void)walk(p, out * -1.0, 7.0, 40, [&](const DVec3& a, const DVec3& b) {
+                    if (covering(b) != id) return;
+                    closer = std::max(closer, covering(a) == id ? obstacles.signedDistance(id, a) - obstacles.signedDistance(id, b) : 1e3);
+                });
+                CHECK_MSG(closer < 0.01, "turn %.1f, angle %.2f, %.0f cm: %.2f cm closer",
+                          turn, angle, from, closer);
+                CHECK(!nav.lineOfSight(p, p + out * 300.0, nullptr)); // a query from there still says blocked
+            }
+        }
+        CHECK_MSG(covered > 40, "%d places tested", covered);
+        obstacles.remove(id);
+    }
+    // A closed door thinner than a step, from both sides.
+    ObstacleDesc door;
+    door.center = {1500, 1600, 100};
+    door.halfExtents = {1, 200, 100};
+    const ObstacleId id = obstacles.add(door);
+    (void)nav.syncObstacles();
+    for (const double side : {-1.0, 1.0}) {
+        for (const double gap : {2.0, 5.0, 20.0, 40.0}) {
+            for (const double step : {2.0, 12.0, 40.0}) {
+                for (const double slant : {0.0, 0.5}) {
+                    double crossed = 0.0;
+                    (void)walk({1500 + side * gap, 1600, 0}, cyskalyr::normalize(DVec3{-side, slant, 0}), step, 10, [&](const DVec3&, const DVec3& b) {
+                        if (cyskalyr::abs(b.y - 1600.0) < 200.0) crossed = std::max(crossed, (1500 - b.x) * side);
+                    });
+                    CHECK_MSG(crossed <= 0.0, "through a closed door from %.0f cm with steps of %.0f cm", gap, step);
+                }
+            }
+        }
+    }
+    obstacles.setState(id, ObstacleState::Open);
+    (void)nav.syncObstacles();
+    const DVec3 through = walk({1480, 1600, 0}, {1, 0, 0}, 10.0, 20, [](const DVec3&, const DVec3&) {});
+    CHECK_MSG(through.x > 1670.0, "x %.0f through the open door", through.x);
+}
+
 CYV_TEST_MAIN()
