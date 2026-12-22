@@ -28,6 +28,15 @@ résultats de foule diffèrent là où l’un des défauts ci-dessous se produis
 - `applyTurnRadius()` avec un domaine, `Waypoint_TightTurn`, `PathFlag_TightTurns` ;
   `SurfaceNavConfig::maxFaceSize`.
 - Un nouvel obstacle en vol compte après `syncObstacles()`, comme au sol (`NavWorld::update()` l’appelle).
+- Géométrie fixe : `INavGeometryProvider::changedRegionsSince()`, `TileStreamer::waitForBuilds()`,
+  `INavDomain::syncGeometry()`, `outdatedTiles()`, `rebuildOutdatedTiles()`, `staticRevision()` ;
+  `TileBuildData` a deux champs de plus. Un fournisseur qui incrémente `revision()` sans redéfinir
+  `changedRegionsSince()` voit toutes ses tuiles résidentes reconstruites : avant, il ne se passait rien.
+- `INavDomain::changedPlacesSince()` (par défaut : tout a pu changer). `HpaGraph` ne se copie plus.
+  `HpaGraph::knownConnected()` laisse de côté les liens à sens unique.
+- `FlowFieldManager::refreshStale(maxMacroNodes)` ; `processRequests()` garde les demandes au-delà de son
+  budget.
+- `DynamicObstacleSet::segmentHit()` n’appelle plus son prédicat dans l’ordre des numéros ; même résultat.
 
 **Portes, caisses et tuiles qui changent**
 
@@ -66,6 +75,18 @@ résultats de foule diffèrent là où l’un des défauts ci-dessous se produis
 - Les agents analytiques sont contrôlés sur le navmesh 1 frame sur 16 : ils ne finissent plus dans un mur
   ou au-dessus d’un trou. Environ 60 ns par agent au lieu de 30 sur la même machine.
 - Un agent sous une caisse ou dans une porte qui se ferme en sort ; un agent perdu hors du navmesh y revient.
+
+**Géométrie fixe qui change**
+
+- `INavGeometryProvider::revision()` est enfin suivie : les tuiles qui lisent la géométrie modifiée sont
+  reconstruites et restent utilisées en attendant, les limites du monde suivent, les chemins actifs qu’un
+  nouveau mur coupe sont recalculés et les requêtes refusées relancées.
+
+**Vitesse**
+
+- Un obstacle qui bouge à chaque image ne fait plus recalculer en entier les champs et les composantes :
+  6 724 tuiles, 8 champs et 2 000 agents, 12 à 17 ms par mise à jour au lieu de 420.
+- Trouver les obstacles près d’un endroit : 0,9 µs au lieu de 30 avec 10 000 obstacles.
 
 ## Changements depuis la 0.2.2 (mise à jour des dépendances)
 

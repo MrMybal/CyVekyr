@@ -26,6 +26,14 @@ differ wherever one of the defects below was met.
 - `applyTurnRadius()` with a domain, `Waypoint_TightTurn`, `PathFlag_TightTurns`;
   `SurfaceNavConfig::maxFaceSize`.
 - New obstacles in flight count after `syncObstacles()`, as on the ground (`NavWorld::update()` calls it).
+- Static geometry: `INavGeometryProvider::changedRegionsSince()`, `TileStreamer::waitForBuilds()`,
+  `INavDomain::syncGeometry()`, `outdatedTiles()`, `rebuildOutdatedTiles()`, `staticRevision()`;
+  `TileBuildData` has two more fields. A provider that bumps `revision()` without overriding
+  `changedRegionsSince()` gets all its resident tiles built again: before, nothing happened.
+- `INavDomain::changedPlacesSince()` (default: anything may have changed). `HpaGraph` cannot be copied any
+  more. `HpaGraph::knownConnected()` leaves one-way links out.
+- `FlowFieldManager::refreshStale(maxMacroNodes)`; `processRequests()` keeps the requests beyond its budget.
+- `DynamicObstacleSet::segmentHit()` no longer calls its predicate in the order of the ids; same result.
 
 **Doors, crates and tiles that change**
 
@@ -64,6 +72,18 @@ differ wherever one of the defects below was met.
 - Analytical agents are checked on the navmesh 1 frame in 16: they no longer end in a wall or over a hole.
   About 60 ns per agent instead of 30 on the same machine.
 - An agent under a crate or in a closing door steps out of it; one lost off the navmesh comes back to it.
+
+**Static geometry that changes**
+
+- `INavGeometryProvider::revision()` is followed at last: the tiles that read the changed geometry are built
+  again and stay in use meanwhile, the world bounds follow, active paths that a new wall cuts are planned
+  again and refused requests searched again.
+
+**Speed**
+
+- An obstacle that moves on every frame no longer has the fields and the components recomputed as a whole:
+  6 724 tiles, 8 fields and 2 000 agents, 12 to 17 ms per update instead of 420.
+- Finding the obstacles near a place: 0.9 µs instead of 30 with 10 000 obstacles.
 
 ## Changes since 0.2.2 (dependency update)
 
