@@ -71,8 +71,10 @@ private:
 /// if the view believes so; learned danger multiplies known edge costs.
 class KnowledgeSearchGraph final : public ISearchGraph {
 public:
-    KnowledgeSearchGraph(const INavDomain& domain, const INavKnowledgeView& view, const cyskalyr::DVec3& heightHint)
-        : domain_(domain), view_(view), hint_(heightHint) {}
+    /// `level`: resolution level of the known nodes entered from an unknown cell.
+    KnowledgeSearchGraph(const INavDomain& domain, const INavKnowledgeView& view, const cyskalyr::DVec3& heightHint,
+                         cysokl::u8 level = 0)
+        : domain_(domain), view_(view), hint_(heightHint), level_(level) {}
     void neighbors(const FineNodeRef& node, std::vector<FineEdge>& out) const override;
     [[nodiscard]] cyskalyr::DVec3 position(const FineNodeRef& node) const override;
     [[nodiscard]] bool anyAngle() const override { return domain_.supportsAnyAngle(); }
@@ -86,6 +88,7 @@ private:
     const INavDomain& domain_;
     const INavKnowledgeView& view_;
     cyskalyr::DVec3 hint_;
+    cysokl::u8 level_ = 0;
     mutable std::vector<FineEdge> scratch_;
     mutable std::vector<MemoryCellKey> cells_;
     mutable std::vector<FineNodeRef> nodes_;

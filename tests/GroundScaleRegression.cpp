@@ -1,0 +1,140 @@
+// Ground navmesh away from the comfortable case: coarse levels, tall buildings, planets of real size.
+// Cyngine frame: +X forward, +Y right, +Z up, left-handed, 1 unit = 1 cm.
+
+#include "TestHarness.h"
+
+#include "cyvekyr/domains/DynamicObstacle.h"
+#include "cyvekyr/domains/GroundNavMesh.h"
+#include "cyvekyr/geometry/GravityField.h"
+#include "cyvekyr/geometry/NavGeometryProvider.h"
+#include "cyvekyr/memory/KnowledgeView.h"
+#include "cyvekyr/pathfinding/FineSearch.h"
+#include "cyvekyr/world/NavWorld.h"
+
+#include <cyskalyr/core/Math.h>
+
+using cyskalyr::DAabb;
+using cyskalyr::DVec3;
+using cysokl::u8;
+
+using namespace cyvekyr;
+
+namespace {
+
+void addFloor(TriangleMeshProvider& geo, double size, double z = 0.0, cysokl::u32 cells = 4) {
+    geo.addQuad({0, 0, z}, {size, 0, z}, {size, size, z}, {0, size, z}, cells, cells);
+}
+
+NavWorldDesc deterministicWorld(const TriangleMeshProvider& geo) {
+    NavWorldDesc d;
+    d.geometry = &geo;
+    d.streaming.deterministic = true;
+    return d;
+}
+
+int blockedSegments(const INavDomain& domain, const std::vector<NavWaypoint>& w) {
+    int n = 0;
+    for (std::size_t i = 1; i < w.size(); ++i) n += domain.lineOfSight(w[i - 1].position, w[i].position, nullptr) ? 0 : 1;
+    return n;
+}
+
+} // namespace
+
+// B5: locate() only knew level 0, so a request for a coarser level always failed.
+TEST_CASE("GroundScale.RequestsAtCoarseLevels") {
+    TriangleMeshProvider geo;
+    addFloor(geo, 12800);
+    geo.addBox({6400, 5000, 150}, {50, 5000, 150}); // the way round is at y > 10 000
+    geo.build();
+    for (const u8 level : {u8{0}, u8{1}, u8{2}}) {
+        for (const bool detailAtStart : {false, true}) { // the start tile is resident at level 0 too
+            NavWorld world(deterministicWorld(geo));
+            if (detailAtStart) REQUIRE(world.ground()->buildTileNow(world.ground()->tileAt({1000, 1000, 0}, 0)));
+            PathRequestDesc rq;
+            rq.start = {1000, 1000, 0};
+            rq.goal = {11000, 1000, 0};
+            rq.profile.resolutionLevel = level;
+            rq.profile.refineWindowTiles = 20;
+            const PathRequestId id = world.requestPath(rq);
+            const PathState* s = world.pathfinder().get(id);
+            for (int i = 0; i < 400 && s->stage != PathStage::Complete && s->stage != PathStage::Failed; ++i) world.update(1.0 / 60.0);
+            CHECK_MSG(s->stage == PathStage::Complete, "level %d, detail %d: stage %d after %u replans", level, detailAtStart,
+                      static_cast<int>(s->stage), s->replans);
+            if (s->stage != PathStage::Complete) continue;
+            CHECK_MSG(blockedSegments(*world.ground(), s->refined) == 0, "level %d: %d blocked segment(s)", level,
+                      blockedSegments(*world.ground(), s->refined));
+            const double length = waypointsLength(s->refined);
+            CHECK_MSG(length > 20000.0 && length < 24000.0, "level %d: length %.0f cm", level, length);
+            for (const NavWaypoint& w : s->refined) CHECK(w.node.valid() && w.node.tile.level == level);
+        }
+    }
+}
+
+// B5: the queries that take no level work wherever something is built, whatever its level.
+TEST_CASE("GroundScale.QueriesAcrossLevels") {
+    TriangleMeshProvider geo;
+    addFloor(geo, 6400);
+    geo.addBox({4800, 1600, 100}, {50, 400, 100});
+    geo.build();
+    const UniformGravity gravity({0, 0, 1});
+    GroundNavMesh ground(geo, gravity);
+    const auto build = [&](double x, u8 level) {
+        for (const double y : {1600.0, 4800.0}) REQUIRE(ground.buildTileNow(ground.tileAt({x, y, 0}, level)));
+    };
+    build(1600, 2);
+    build(4800, 0);
+    DVec3 out;
+    FineNodeRef node;
+    REQUIRE(ground.sampleSurface({1000, 1600, 30}, 100.0, out, &node));
+    CHECK(node.tile.level == 2);
+    CHECK_NEAR(out.z, 0.0, 0.1);
+    REQUIRE(ground.sampleSurface({4000, 1600, 30}, 100.0, out, &node));
+    CHECK(node.tile.level == 0);
+    const NavRaycastHit clear = ground.raycast({1000, 3000, 0}, {6000, 3000, 0}, nullptr, 1u << 16);
+    CHECK(!clear.blocked && !clear.unknown && clear.fraction >= 1.0);
+    const NavRaycastHit back = ground.raycast({6000, 3000, 0}, {1000, 3000, 0}, nullptr, 1u << 16);
+    CHECK(!back.blocked && !back.unknown && back.fraction >= 1.0);
+    const NavRaycastHit wall = ground.raycast({1000, 1600, 0}, {6000, 1600, 0}, nullptr, 1u << 16);
+    CHECK(wall.blocked && !wall.unknown);
+    CHECK_NEAR(1000.0 + wall.fraction * 5000.0, 4720.0, 60.0); // up to the wall, less the radius
+    // A crowd agent walks from the coarse tile into the detailed one.
+    DVec3 p{1000, 3000, 0};
+    REQUIRE(ground.sampleSurface(p, 100.0, p, &node));
+    for (int i = 0; i < 500; ++i) {
+        DVec3 q;
+        REQUIRE(ground.moveAlongSurface(p, p + DVec3{10, 0, 0}, node, q));
+        p = q;
+    }
+    CHECK_NEAR(p.x, 6000.0, 20.0);
+    CHECK(node.tile.level == 0);
+}
+
+// B5, same defect in the air: with the start tile resident at level 0 too, both ends of the search were located at
+// different levels, and nodes of different levels are never linked.
+TEST_CASE("GroundScale.DroneRequestsAcrossLevels") {
+    TriangleMeshProvider geo;
+    geo.addBox({9600, 2000, 3200}, {100, 2000, 3200});
+    geo.setWorldBounds(DAabb({0, 0, 0}, {19199, 6399, 6399}));
+    geo.build();
+    for (const u8 level : {u8{0}, u8{1}, u8{2}}) {
+        NavWorldDesc desc = deterministicWorld(geo);
+        desc.enableGround = false;
+        desc.enableVolumetric = true;
+        NavWorld world(desc);
+        REQUIRE(world.volumetric()->buildTileNow(world.volumetric()->tileAt({1000, 1000, 3200}, 0)));
+        PathRequestDesc rq;
+        rq.start = {1000, 1000, 3200};
+        rq.goal = {18000, 1000, 3200};
+        rq.profile = AgentProfile::drone();
+        rq.profile.minTurnRadius = 0.0f;
+        rq.profile.resolutionLevel = level;
+        rq.profile.refineWindowTiles = 6;
+        const PathRequestId id = world.requestPath(rq);
+        const PathState* s = world.pathfinder().get(id);
+        for (int i = 0; i < 400 && s->stage != PathStage::Complete && s->stage != PathStage::Failed; ++i) world.update(1.0 / 60.0);
+        CHECK_MSG(s->stage == PathStage::Complete, "level %d: stage %d after %u replans", level, static_cast<int>(s->stage), s->replans);
+        CHECK(blockedSegments(*world.volumetric(), s->refined) == 0);
+    }
+}
+
+CYV_TEST_MAIN()

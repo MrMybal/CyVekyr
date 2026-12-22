@@ -246,8 +246,8 @@ bool INavDomain::lineOfSight(const DVec3& a, const DVec3& b, const INavQueryFilt
     return !hit.blocked && !hit.unknown;
 }
 
-bool INavDomain::locateFree(const DVec3& p, double maxDistance, const INavQueryFilter* filter, NavLocation& out) const {
-    if (!locate(p, maxDistance, out)) return false;
+bool INavDomain::locateFree(const DVec3& p, double maxDistance, const INavQueryFilter* filter, NavLocation& out, u8 level) const {
+    if (!locate(p, maxDistance, out, level)) return false;
     const ObstacleId covering = fineNodeObstacle(out.node);
     if (covering == kNoObstacle || !obstacleBlocks(covering, filter)) return true;
     const DynamicObstacleSet* set = obstacles();

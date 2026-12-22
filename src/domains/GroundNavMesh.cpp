@@ -1113,14 +1113,28 @@ struct GroundNavMesh::Impl {
         }
     };
 
-    bool findSpan(u8 L, const DVec3& p, double maxBelow, double maxAbove, SpanRef& out, bool* unknown = nullptr) const {
+    /// Tile holding `p`; at the finest resident level for kFinestLevel.
+    const GroundTile* tileOf(const DVec3& p, u8 L) const {
         u8 f = 0;
         i32 i = 0, j = 0;
         double h = 0;
-        space.cellOf(p, L, f, i, j, h);
-        const GroundTile* t = tile(space.tileOfCell(L, f, i, j));
+        space.cellOf(p, L == kFinestLevel ? u8{0} : L, f, i, j, h);
+        TileKey k = space.tileOfCell(L == kFinestLevel ? u8{0} : L, f, i, j);
+        if (L == kFinestLevel) {
+            k.level = bestLevel(k);
+            if (k.level == 0xFF) return nullptr;
+        }
+        return tile(k);
+    }
+
+    bool findSpan(u8 L, const DVec3& p, double maxBelow, double maxAbove, SpanRef& out, bool* unknown = nullptr) const {
+        const GroundTile* t = tileOf(p, L);
         if (unknown) *unknown = t == nullptr;
         if (!t) return false;
+        u8 f = 0;
+        i32 i = 0, j = 0;
+        double h = 0;
+        space.cellOf(p, t->level, f, i, j, h);
         const u32 c = t->cell(i - t->baseI, j - t->baseJ);
         double best = 1e300;
         bool found = false;
@@ -1199,16 +1213,17 @@ struct GroundNavMesh::Impl {
     }
 
     /// findSpan, then the 8 neighbouring cells when p sits on (or just across) a cell edge.
-    bool findSpanNear(const DVec3& p, double maxBelow, double maxAbove, SpanRef& out, bool* unknown) const {
-        if (findSpan(0, p, maxBelow, maxAbove, out, unknown)) return true;
-        const double e = space.cs(0) * 0.12;
+    bool findSpanNear(u8 L, const DVec3& p, double maxBelow, double maxAbove, SpanRef& out, bool* unknown) const {
+        if (findSpan(L, p, maxBelow, maxAbove, out, unknown)) return true;
+        const GroundTile* here = tileOf(p, L);
+        const double e = space.cs(here ? here->level : u8{0}) * 0.12;
         const DVec3 up = space.upAtWorld(p);
         const TangentFrame tf = makeTangentFrame(up, space.F);
         for (int k = 0; k < 8; ++k) {
             const double ang = k * (cyskalyr::Constants<double>::pi * 0.25);
             const DVec3 q = p + tf.right * (cyskalyr::cos(ang) * e) + tf.forward * (cyskalyr::sin(ang) * e);
             bool unk = false;
-            if (findSpan(0, q, maxBelow, maxAbove, out, &unk)) {
+            if (findSpan(L, q, maxBelow, maxAbove, out, &unk)) {
                 if (unknown) *unknown = false;
                 return true;
             }
@@ -1223,13 +1238,14 @@ struct GroundNavMesh::Impl {
         return obstacles && obstacles->blocks(id);
     }
 
+    /// Walks from a to b cell by cell, at `level` where it is resident and else at the finest level that is.
     NavRaycastHit trace(const DVec3& a, const DVec3& b, const INavQueryFilter* filter, u32 maxSteps,
-                        SpanRef* lastValid, DVec3* lastPos) const {
+                        SpanRef* lastValid, DVec3* lastPos, u8 level = kFinestLevel) const {
         NavRaycastHit hit;
         hit.fraction = 0.0;
         SpanRef cur;
         bool unknown = false;
-        if (!findSpanNear(a, cfg.stepHeight + 50.0, cfg.agentHeight, cur, &unknown)) {
+        if (!findSpanNear(level, a, cfg.stepHeight + 50.0, cfg.agentHeight, cur, &unknown)) {
             hit.blocked = !unknown;
             hit.unknown = unknown;
             return hit;
@@ -1243,28 +1259,50 @@ struct GroundNavMesh::Impl {
         if (lastValid) *lastValid = cur;
         if (lastPos) *lastPos = a;
         const double len = distance(a, b);
-        const double stepLen = space.cs(0) * 0.45;
-        const u32 n = std::max<u32>(1u, static_cast<u32>(cyskalyr::ceilToI64(len / stepLen)));
+        u8 L = cur.tile->level;
+        double base = 0.0; // fraction where the current level was entered
+        const auto stepsLeft = [&] {
+            return std::max<u32>(1u, static_cast<u32>(cyskalyr::ceilToI64(len * (1.0 - base) / (space.cs(L) * 0.45))));
+        };
+        u32 n = stepsLeft();
         for (u32 k = 1; k <= n; ++k) {
             if (hit.steps >= maxSteps) {
                 hit.unknown = true;
                 return hit;
             }
             ++hit.steps;
-            const double tt = static_cast<double>(k) / n;
+            const double tt = base + (1.0 - base) * (static_cast<double>(k) / n);
             const DVec3 p = lerp(a, b, tt);
             u8 f = 0;
             i32 i = 0, j = 0;
             double h = 0;
-            space.cellOf(p, 0, f, i, j, h);
-            if (!tile(space.tileOfCell(0, f, i, j))) {
-                hit.unknown = true;
-                return hit;
-            }
+            space.cellOf(p, L, f, i, j, h);
+            const TileKey place = space.tileOfCell(L, f, i, j);
             SpanRef nxt;
-            if (!moveToCell(cur, f, i, j, nxt)) {
-                hit.blocked = true;
-                return hit;
+            if (tile(place)) {
+                if (!moveToCell(cur, f, i, j, nxt)) {
+                    hit.blocked = true;
+                    return hit;
+                }
+            } else {
+                // The surface goes on in a tile of another level: same height, one cell of slope at most.
+                const u8 other = bestLevel(place);
+                if (other == 0xFF) {
+                    hit.unknown = true;
+                    return hit;
+                }
+                u8 ff = cur.face;
+                double u = 0, v = 0, hh = 0;
+                space.toCell(p, L, ff, u, v, hh);
+                const double reach = cfg.stepHeight + std::max(space.cs(L), space.cs(other));
+                if (!findSpan(other, space.toWorld(ff, u, v, cur.s().floor, L), reach, reach, nxt)) {
+                    hit.blocked = true;
+                    return hit;
+                }
+                L = other;
+                base = tt;
+                n = stepsLeft();
+                k = 0;
             }
             if (spanBlocked(nxt, filter, oid)) {
                 hit.blocked = true;
@@ -1277,9 +1315,10 @@ struct GroundNavMesh::Impl {
             if (lastPos) {
                 double u = 0, v = 0, hh = 0;
                 u8 ff = cur.face;
-                space.toCell(p, 0, ff, u, v, hh);
-                *lastPos = space.toWorld(cur.face, u, v, cur.s().floor, 0);
+                space.toCell(p, L, ff, u, v, hh);
+                *lastPos = space.toWorld(cur.face, u, v, cur.s().floor, L);
             }
+            if (base >= 1.0) break;
         }
         hit.fraction = 1.0;
         return hit;
@@ -1319,9 +1358,15 @@ struct GroundNavMesh::Impl {
         u8 f = 0;
         i32 i = 0, j = 0;
         double h = 0;
-        space.cellOf(p, L, f, i, j, h);
-        const TileKey k = space.tileOfCell(L, f, i, j);
-        const GroundTile* t = tile(k);
+        const u8 grid = L == kFinestLevel ? u8{0} : L; // tiles have the same place at every level
+        space.cellOf(p, grid, f, i, j, h);
+        const TileKey k = space.tileOfCell(grid, f, i, j);
+        const auto resident = [&](const TileKey& place) {
+            if (L != kFinestLevel) return tile(place);
+            const u8 best = bestLevel(place);
+            return best == 0xFF ? nullptr : tile(place.withLevel(best));
+        };
+        const GroundTile* t = resident(k);
         if (t) {
             const u32 poly = polyAt(*t, p, maxDist, projected);
             if (poly != kNoPoly) {
@@ -1333,7 +1378,7 @@ struct GroundNavMesh::Impl {
         std::vector<TileKey> nks;
         neighborKeys(k, nks);
         for (const auto& nk : nks) {
-            const GroundTile* nt = tile(nk);
+            const GroundTile* nt = resident(nk);
             if (!nt) continue;
             const u32 poly = polyAt(*nt, p, maxDist, projected);
             if (poly != kNoPoly) {
@@ -1488,10 +1533,10 @@ u32 GroundNavMesh::syncObstacles() {
     return static_cast<u32>(affected.size());
 }
 
-bool GroundNavMesh::locate(const DVec3& p, double maxDistance, NavLocation& out) const {
+bool GroundNavMesh::locate(const DVec3& p, double maxDistance, NavLocation& out, u8 level) const {
     FineNodeRef ref;
     DVec3 proj = p;
-    if (!impl_->locateAt(p, maxDistance, 0, ref, &proj)) return false;
+    if (!impl_->locateAt(p, maxDistance, level, ref, &proj)) return false;
     out.node = ref;
     out.position = proj;
     out.normal = impl_->space.upAtWorld(proj);
@@ -1610,6 +1655,7 @@ void GroundNavMesh::fineNodesInBox(const DAabb& box, u8 level, std::vector<FineN
 bool GroundNavMesh::smoothPath(const std::vector<FineNodeRef>& corridor, const DVec3& start, const DVec3& goal,
                                std::vector<NavWaypoint>& out, const INavQueryFilter* filter) const {
     const auto& sp = impl_->space;
+    const u8 level = corridor.empty() ? kFinestLevel : corridor.front().tile.level;
     auto emit = [&](const DVec3& p, u32 flags) {
         if (!out.empty() && nearlyEqual(out.back().position, p)) {
             out.back().flags |= flags;
@@ -1711,7 +1757,7 @@ bool GroundNavMesh::smoothPath(const std::vector<FineNodeRef>& corridor, const D
         [[nodiscard]] bool obstacleBlocks(ObstacleId) const override { return true; }
     } conservative;
     auto clear = [&](const DVec3& a, const DVec3& b) {
-        const NavRaycastHit h = impl_->trace(a, b, &conservative, 1u << 16, nullptr, nullptr);
+        const NavRaycastHit h = impl_->trace(a, b, &conservative, 1u << 16, nullptr, nullptr, level);
         return !h.blocked && !h.unknown && h.fraction >= 1.0;
     };
     std::vector<NavWaypoint> pruned;
@@ -1747,7 +1793,7 @@ bool GroundNavMesh::smoothPath(const std::vector<FineNodeRef>& corridor, const D
         const DVec3 m = lerp(a, b, 0.5);
         Impl::SpanRef sr;
         DVec3 snapped = m;
-        const NavRaycastHit h = impl_->trace(a, m, filter, 1u << 16, &sr, &snapped);
+        const NavRaycastHit h = impl_->trace(a, m, filter, 1u << 16, &sr, &snapped, level);
         if (h.fraction < 1.0 || distance(snapped, m) < 5.0) return;
         self(self, a, snapped, depth + 1);
         NavWaypoint w;
@@ -1768,7 +1814,7 @@ bool GroundNavMesh::smoothPath(const std::vector<FineNodeRef>& corridor, const D
         const DVec3 dir = i + 1 < out.size() ? next - out[i].position : out[i].position - prev;
         out[i].tangentForward = normalizeOr(projectOnPlane(dir, out[i].normal), out[i].tangentForward, 1e-300);
         FineNodeRef ref;
-        if (impl_->locateAt(out[i].position, 75.0, 0, ref)) {
+        if (impl_->locateAt(out[i].position, 75.0, level, ref)) {
             out[i].node = ref;
             out[i].obstacle = fineNodeObstacle(ref);
         }
@@ -1795,10 +1841,11 @@ bool GroundNavMesh::moveAlongSurface(const DVec3& from, const DVec3& to, FineNod
         // Slide: try the two cell-space axis components of the remaining motion.
         const auto& sp = impl_->space;
         u8 f = last.face;
+        const u8 L = last.tile->level;
         double u0 = 0, v0 = 0, h0 = 0, u1 = 0, v1 = 0, h1 = 0;
-        sp.toCell(lastPos, 0, f, u0, v0, h0);
-        sp.toCell(to, 0, f, u1, v1, h1);
-        const DVec3 cand[2] = {sp.toWorld(f, u1, v0, h0, 0), sp.toWorld(f, u0, v1, h0, 0)};
+        sp.toCell(lastPos, L, f, u0, v0, h0);
+        sp.toCell(to, L, f, u1, v1, h1);
+        const DVec3 cand[2] = {sp.toWorld(f, u1, v0, h0, L), sp.toWorld(f, u0, v1, h0, L)};
         double bestGain = 0.0;
         for (const DVec3& c : cand) {
             Impl::SpanRef l2;
@@ -1819,11 +1866,11 @@ bool GroundNavMesh::moveAlongSurface(const DVec3& from, const DVec3& to, FineNod
 
 bool GroundNavMesh::sampleSurface(const DVec3& p, double maxDelta, DVec3& out, FineNodeRef* node) const {
     Impl::SpanRef r;
-    if (!impl_->findSpan(0, p, maxDelta, maxDelta, r)) return false;
+    if (!impl_->findSpan(kFinestLevel, p, maxDelta, maxDelta, r)) return false;
     u8 f = r.face;
     double u = 0, v = 0, h = 0;
-    impl_->space.toCell(p, 0, f, u, v, h);
-    out = impl_->space.toWorld(r.face, u, v, r.s().floor, 0);
+    impl_->space.toCell(p, r.tile->level, f, u, v, h);
+    out = impl_->space.toWorld(r.face, u, v, r.s().floor, r.tile->level);
     if (node && r.s().poly != kNoPoly) *node = FineNodeRef{r.tile->key, r.s().poly};
     return true;
 }

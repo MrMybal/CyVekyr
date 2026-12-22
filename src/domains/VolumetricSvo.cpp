@@ -502,8 +502,8 @@ u32 VolumetricSvo::syncObstacles() {
     return 0;
 }
 
-bool VolumetricSvo::locate(const DVec3& p, double maxDistance, NavLocation& out) const {
-    const SvoTile* t = impl_->bestTile(p);
+bool VolumetricSvo::locate(const DVec3& p, double maxDistance, NavLocation& out, u8 level) const {
+    const SvoTile* t = level == kFinestLevel ? impl_->bestTile(p) : impl_->tile(tileAt(p, level));
     if (!t) return false;
     bool blocked = false;
     const u32 leaf = Impl::leafAt(*t, p, blocked);
@@ -625,7 +625,7 @@ bool VolumetricSvo::smoothPath(const std::vector<FineNodeRef>& corridor, const D
         const DVec3 dir = k + 1 < pruned.size() ? pruned[k + 1] - pruned[k] : (k > 0 ? pruned[k] - pruned[k - 1] : DVec3{1, 0, 0});
         w.tangentForward = normalizeOr(dir, DVec3{1, 0, 0}, 1e-300);
         NavLocation loc;
-        if (locate(pruned[k], impl_->cfg.agentRadius * 2.0, loc)) w.node = loc.node;
+        if (locate(pruned[k], impl_->cfg.agentRadius * 2.0, loc, corridor.empty() ? kFinestLevel : corridor.front().tile.level)) w.node = loc.node;
         if (k + 1 == pruned.size()) w.flags = Waypoint_Goal;
         out.push_back(w);
     }

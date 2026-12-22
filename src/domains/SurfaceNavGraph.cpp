@@ -467,7 +467,7 @@ u32 SurfaceNavGraph::syncObstacles() {
     return n;
 }
 
-bool SurfaceNavGraph::locate(const DVec3& p, double maxDistance, NavLocation& out) const {
+bool SurfaceNavGraph::locate(const DVec3& p, double maxDistance, NavLocation& out, u8) const { // a single level
     FineNodeRef r;
     DVec3 q;
     if (!impl_->nearestFace(p, maxDistance, r, q)) return false;

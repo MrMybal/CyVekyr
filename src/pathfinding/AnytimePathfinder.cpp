@@ -99,10 +99,15 @@ struct AnytimePathfinder::Impl {
 
     void requeue(Req& r) { queue.push(r.s.id, r.s.desc.priority); }
 
+    /// Level of the tiles of the refined window, and of every fine node of the request.
+    [[nodiscard]] static u8 windowLevel(const Req& r, const INavDomain& d) {
+        return std::min(r.s.desc.profile.resolutionLevel, d.maxLevel());
+    }
+
     /// Window along the macro polyline starting at the agent position.
     void computeWindow(Req& r, std::vector<TileKey>& tiles, DVec3& carrot) {
         const INavDomain& d = *domainOf(r);
-        const u8 L = std::min(r.s.desc.profile.resolutionLevel, d.maxLevel());
+        const u8 L = windowLevel(r, d);
         const auto& pts = r.s.macro.points;
         r.windowDist = std::max(1u, r.s.desc.profile.refineWindowTiles) * d.tileSize(L);
         // Closest point of the polyline to the agent.
@@ -283,6 +288,7 @@ struct AnytimePathfinder::Impl {
                 const bool belief = view && !view->isOmniscient();
                 auto cellKnown = [&](const DVec3& p) { return !belief || view->isCellKnown(d->kind(), d->memoryCellAt(p)); };
                 const double lr = r.s.desc.profile.locateRadius;
+                const u8 level = windowLevel(r, *d);
                 bool located = false;
                 if (!cellKnown(r.s.agentPos)) {
                     r.startLoc.node = unknownCellRef(d->memoryCellAt(r.s.agentPos));
@@ -292,9 +298,9 @@ struct AnytimePathfinder::Impl {
                 }
                 bool enclosed = false;
                 for (double rad = lr; rad <= lr * 8.0 && !located; rad *= 2.0) {
-                    if (!d->locate(r.s.agentPos, rad, r.agentLoc)) continue;
+                    if (!d->locate(r.s.agentPos, rad, r.agentLoc, level)) continue;
                     located = true;
-                    enclosed = !d->locateFree(r.s.agentPos, rad, view, r.startLoc);
+                    enclosed = !d->locateFree(r.s.agentPos, rad, view, r.startLoc, level);
                 }
                 if (!located) return account(onRefineFailure(r));
                 if (enclosed) { // an obstacle covers the agent and leaves it no way out
@@ -308,13 +314,13 @@ struct AnytimePathfinder::Impl {
                         r.goalLoc.position = r.s.desc.goal;
                         located = true;
                     }
-                    for (double rad = lr; rad <= lr * 4.0 && !located; rad *= 2.0) located = d->locate(r.s.desc.goal, rad, r.goalLoc);
+                    for (double rad = lr; rad <= lr * 4.0 && !located; rad *= 2.0) located = d->locate(r.s.desc.goal, rad, r.goalLoc, level);
                     if (!located) {
                         fail(r);
                         return account(JobResult::Done);
                     }
                 }
-                if (belief) r.graph = std::make_unique<KnowledgeSearchGraph>(*d, *view, r.s.agentPos);
+                if (belief) r.graph = std::make_unique<KnowledgeSearchGraph>(*d, *view, r.s.agentPos, level);
                 else r.graph = std::make_unique<DomainSearchGraph>(*d, view);
                 FineSearchParams fp;
                 fp.graph = r.graph.get();
@@ -331,7 +337,7 @@ struct AnytimePathfinder::Impl {
                     NavLocation cl;
                     if (!cellKnown(carrot)) {
                         fp.goalNode = unknownCellRef(d->memoryCellAt(carrot));
-                    } else if (d->locate(carrot, d->tileSize(r.exitTile.level) * 0.25, cl) &&
+                    } else if (d->locate(carrot, d->tileSize(level) * 0.25, cl, level) &&
                                std::find(r.s.macro.nodes.begin(), r.s.macro.nodes.end(),
                                          hpa->beliefNode(d->macroNodeOf(cl.node), view)) != r.s.macro.nodes.end()) {
                         // Only islands of the planned macro route (never a sealed pocket nearby).

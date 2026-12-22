@@ -120,6 +120,9 @@ public:
     double buildMs = 0.0;
 };
 
+/// Level argument of the queries: the finest level resident at each place.
+inline constexpr cysokl::u8 kFinestLevel = 0xFF;
+
 class INavDomain {
 public:
     virtual ~INavDomain() = default;
@@ -167,12 +170,17 @@ public:
     [[nodiscard]] virtual cysokl::u64 obstacleRevisionSynced() const;
 
     // ---- Fine graph ---------------------------------------------------------------------------
-    [[nodiscard]] virtual bool locate(const cyskalyr::DVec3& p, double maxDistance, NavLocation& out) const = 0;
+    /// Walkable / free node nearest to `p`. `level`: resolution level of the tiles to look in; kFinestLevel takes
+    /// the finest one resident at each place. Nodes of different levels are never linked: locate both ends of a
+    /// fine search at the same level.
+    [[nodiscard]] virtual bool locate(const cyskalyr::DVec3& p, double maxDistance, NavLocation& out,
+                                      cysokl::u8 level = kFinestLevel) const = 0;
     /// locate() for an agent about to leave `p`. When an obstacle that `filter` blocks covers the point (a crate
     /// dropped against the agent, a door closed on it), `out` is the nearest free point the agent can back out to
     /// in a straight line: never through static geometry, never deeper into that obstacle, hence never to the
     /// other side of a closed door. False when there is none.
-    [[nodiscard]] bool locateFree(const cyskalyr::DVec3& p, double maxDistance, const INavQueryFilter* filter, NavLocation& out) const;
+    [[nodiscard]] bool locateFree(const cyskalyr::DVec3& p, double maxDistance, const INavQueryFilter* filter, NavLocation& out,
+                                  cysokl::u8 level = kFinestLevel) const;
     virtual void fineNeighbors(const FineNodeRef& node, std::vector<FineEdge>& out) const = 0;
     [[nodiscard]] virtual cyskalyr::DVec3 fineNodePosition(const FineNodeRef& node) const = 0;
     [[nodiscard]] virtual cyskalyr::DVec3 fineNodeNormal(const FineNodeRef& node) const = 0;

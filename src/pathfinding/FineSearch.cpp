@@ -7,6 +7,7 @@
 
 #include "cyvekyr/geometry/GravityField.h"
 
+using cysokl::u8;
 using cysokl::u32;
 using cysokl::u64;
 using cysokl::i64;
@@ -63,7 +64,7 @@ void KnowledgeSearchGraph::neighbors(const FineNodeRef& node, std::vector<FineEd
             strip.upper = (cyskalyr::min)(strip.upper, nb.upper);
             if (strip.isEmpty()) continue;
             nodes_.clear();
-            domain_.fineNodesInBox(strip, 0, nodes_);
+            domain_.fineNodesInBox(strip, level_, nodes_);
             for (const FineNodeRef& r : nodes_) {
                 const ObstacleId o = domain_.fineNodeObstacle(r);
                 if (o != kNoObstacle && view_.obstacleBlocks(o)) continue;
@@ -378,14 +379,13 @@ double waypointsLength(const std::vector<NavWaypoint>& wps) {
     return l;
 }
 
-FinePathResult findFinePath(const INavDomain& domain, const DVec3& start, const DVec3& goal,
-                            const INavQueryFilter* filter, double locateRadius) {
-    CYI_SCOPE("CyVekyr.findFinePath");
-
+namespace {
+FinePathResult findFinePathAt(const INavDomain& domain, const DVec3& start, const DVec3& goal, const INavQueryFilter* filter,
+                              double locateRadius, u8 level) {
     FinePathResult r;
     NavLocation agent, ls, lg;
-    if (!domain.locate(start, locateRadius, agent) || !domain.locateFree(start, locateRadius, filter, ls) ||
-        !domain.locate(goal, locateRadius, lg)) {
+    if (!domain.locate(start, locateRadius, agent, level) || !domain.locateFree(start, locateRadius, filter, ls, level) ||
+        !domain.locate(goal, locateRadius, lg, level)) {
         return r;
     }
     DomainSearchGraph graph(domain, filter);
@@ -405,6 +405,22 @@ FinePathResult findFinePath(const INavDomain& domain, const DVec3& start, const 
     r.found = true;
     prependEscape(domain, agent, r.waypoints);
     r.length = waypointsLength(r.waypoints);
+    return r;
+}
+} // namespace
+
+FinePathResult findFinePath(const INavDomain& domain, const DVec3& start, const DVec3& goal,
+                            const INavQueryFilter* filter, double locateRadius) {
+    CYI_SCOPE("CyVekyr.findFinePath");
+
+    // Nodes of different levels are not linked: one search per level, from the finest one.
+    FinePathResult r;
+    u32 expanded = 0;
+    for (u32 level = 0; level <= domain.maxLevel() && !r.found; ++level) {
+        r = findFinePathAt(domain, start, goal, filter, locateRadius, static_cast<u8>(level));
+        expanded += r.expanded;
+    }
+    r.expanded = expanded;
     return r;
 }
 
