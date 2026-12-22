@@ -119,6 +119,8 @@ public:
     virtual ~TileBuildData() = default;
     TileKey key{};
     double buildMs = 0.0;
+    cysokl::u64 geometryRevision = 0; ///< INavGeometryProvider::revision() when the build started
+    cyskalyr::DAabb geometryRead{};   ///< Region whose triangles were read
 };
 
 /// Level argument of the queries: the finest level resident at each place.
@@ -172,6 +174,17 @@ public:
     bool buildTileNow(const TileKey& key);
     /// Synchronously builds every tile at `level` overlapping `region`. Returns tiles built.
     cysokl::u32 buildTilesInRegion(const cyskalyr::DAabb& region, cysokl::u8 level = 0);
+    /// Follows INavGeometryProvider::revision(): the world bounds, and the resident tiles whose static geometry
+    /// has changed. Returns the number of tiles newly out of date. TileStreamer::update() calls it.
+    virtual cysokl::u32 syncGeometry() { return 0; }
+    /// Appends (sorted) the resident tiles built from geometry that has changed since. They stay in use until
+    /// commitTile() replaces them; the TileStreamer builds them again.
+    virtual void outdatedTiles(std::vector<TileKey>& out) const { (void)out; }
+    /// Bumped when resident tiles are replaced after such a change, or when the world bounds change: a finished path
+    /// may now cross a wall, a destination that was out of reach may not be any more.
+    [[nodiscard]] virtual cysokl::u64 staticRevision() const { return 0; }
+    /// Without a streamer: syncGeometry(), then builds the outdated tiles on this thread. Returns their number.
+    cysokl::u32 rebuildOutdatedTiles();
     /// Re-cuts tiles touched by obstacle geometry changes. Returns tiles re-cut.
     virtual cysokl::u32 syncObstacles() { return 0; }
     /// Obstacle geometry revision the resident data accounts for: DynamicObstacleSet::revision() at the last

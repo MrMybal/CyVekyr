@@ -8,17 +8,22 @@
 #include "cyvekyr/domains/DynamicObstacle.h"
 #include "cyvekyr/domains/GroundNavMesh.h"
 #include "cyvekyr/domains/LocalNavGrid.h"
+#include "cyvekyr/domains/SurfaceNavGraph.h"
+#include "cyvekyr/domains/VolumetricSvo.h"
 #include "cyvekyr/domains/ZoneGraph.h"
 #include "cyvekyr/geometry/GravityField.h"
 #include "cyvekyr/pathfinding/FineSearch.h"
 #include "cyvekyr/streaming/NavInvoker.h"
 #include "cyvekyr/streaming/TileStreamer.h"
+#include "cyvekyr/world/NavWorld.h"
 
 #include <cyskalyr/core/Math.h>
 #include <cyskalyr/core/Angle.h>
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <thread>
+#include <utility>
 
 using cysokl::u8;
 using cysokl::u32;
@@ -45,6 +50,45 @@ struct PseudoRandom {
     double operator()(double max) {
         seed = seed * 1664525u + 1013904223u;
         return max * static_cast<double>(seed >> 8) / 16777216.0;
+    }
+};
+
+/// Number of resident tiles that differ from those that a domain builds from the geometry as it is now.
+template <typename Domain, typename... Args>
+int tilesUnlike(const Domain& domain, Args&&... args) {
+    Domain fresh(std::forward<Args>(args)...);
+    std::vector<TileKey> tiles;
+    domain.builtTiles(tiles);
+    CHECK(!tiles.empty());
+    for (const TileKey& k : tiles) CHECK(fresh.buildTileNow(k));
+    int unlike = 0;
+    for (const TileKey& k : tiles) {
+        std::vector<FineNodeRef> a, b;
+        domain.fineNodesInBox(domain.tileBounds(k), k.level, a);
+        fresh.fineNodesInBox(fresh.tileBounds(k), k.level, b);
+        std::sort(a.begin(), a.end());
+        std::sort(b.begin(), b.end());
+        bool same = a == b && domain.macroIslandCount(k) == fresh.macroIslandCount(k);
+        for (std::size_t n = 0; same && n < a.size(); ++n) same = domain.fineNodePosition(a[n]) == fresh.fineNodePosition(b[n]);
+        unlike += same ? 0 : 1;
+    }
+    return unlike;
+}
+
+/// A provider whose walls can be taken away. It does not say where, unless asked to.
+struct ChangingGeometry final : INavGeometryProvider {
+    TriangleMeshProvider with, without;
+    bool wall = true;
+    bool saysWhere = false;
+    DAabb where{};
+    cysokl::u64 changes = 1;
+    [[nodiscard]] const TriangleMeshProvider& now() const { return wall ? with : without; }
+    [[nodiscard]] DAabb worldBounds() const override { return now().worldBounds(); }
+    void collectTriangles(const DAabb& region, std::vector<NavTriangle>& out) const override { now().collectTriangles(region, out); }
+    [[nodiscard]] cysokl::u64 revision() const override { return changes; }
+    [[nodiscard]] bool changedRegionsSince(cysokl::u64, std::vector<DAabb>& out) const override {
+        if (saysWhere) out.push_back(where);
+        return saysWhere;
     }
 };
 
@@ -180,6 +224,209 @@ TEST_CASE("Streamer.DeterministicModeThreadIndependent") {
     const FinePathResult rb = findFinePath(navB, {6000, 5000, 0}, {12000, 19000, 0});
     REQUIRE(ra.found && rb.found && ra.waypoints.size() == rb.waypoints.size());
     for (std::size_t i = 0; i < ra.waypoints.size(); ++i) CHECK(ra.waypoints[i].position == rb.waypoints[i].position);
+}
+
+// A1: INavGeometryProvider::revision() promised that the domains build again what changes. Nobody read it.
+TEST_CASE("Geometry.WallBuiltOnTheWay") {
+    TriangleMeshProvider geo;
+    addFloor(geo, 0, 0, 25590, 25590, 0.0);
+    geo.build();
+    NavWorldDesc desc;
+    desc.geometry = &geo;
+    desc.enableSurface = true;
+    desc.enableVolumetric = true;
+    desc.streaming.deterministic = true;
+    NavWorld world(desc);
+    INavDomain* domains[] = {world.ground(), world.surface(), world.volumetric()};
+    for (INavDomain* d : domains) d->buildTilesInRegion(DAabb({3000, 3000, -100}, {16000, 12000, 1500}));
+    world.update(1.0 / 60.0);
+    const DVec3 from{5000, 8000, 0}, to{14000, 8000, 0};
+    PathRequestDesc request;
+    request.start = from;
+    request.goal = to;
+    const PathRequestId path = world.requestPath(request);
+    const auto follow = [&] { // up to the goal, or to the end of the window
+        for (int i = 0; i < 200; ++i) {
+            world.update(1.0 / 60.0);
+            const PathStage stage = world.pathfinder().get(path)->stage;
+            if (stage == PathStage::Complete || stage == PathStage::Refined) break;
+        }
+        return world.pathfinder().get(path);
+    };
+    const PathState* s = follow();
+    REQUIRE(s->stage == PathStage::Complete);
+    REQUIRE(s->refined.size() == 2);
+    cysokl::u64 before[3], farBefore[3];
+    for (int d = 0; d < 3; ++d) {
+        before[d] = domains[d]->revision();
+        farBefore[d] = domains[d]->tileRevision(domains[d]->tileAt({4000, 4000, 0}));
+    }
+
+    geo.addBox({9000, 8000, 300}, {50, 3000, 300}); // 60 m of wall
+    geo.build();
+    for (int i = 0; i < 20; ++i) world.update(1.0 / 60.0);
+    CHECK(world.streamer().stats().pending == 0);
+    for (int d = 0; d < 3; ++d) {
+        CHECK_MSG(domains[d]->revision() > before[d], "domain %d did not change", d);
+        CHECK_MSG(domains[d]->tileRevision(domains[d]->tileAt({4000, 4000, 0})) == farBefore[d], "domain %d: far tile built again", d);
+        std::vector<TileKey> outdated;
+        domains[d]->outdatedTiles(outdated);
+        CHECK(outdated.empty());
+    }
+    const UniformGravity up;
+    CHECK(tilesUnlike(*world.ground(), geo, up) == 0);
+    CHECK(tilesUnlike(*world.surface(), geo) == 0);
+    CHECK(tilesUnlike(*world.volumetric(), geo) == 0);
+    CHECK(!world.ground()->lineOfSight(from, to, nullptr));
+    CHECK(!world.volumetric()->lineOfSight(from + DVec3{0, 0, 200}, to + DVec3{0, 0, 200}, nullptr));
+    s = follow();
+    REQUIRE(s->stage == PathStage::Refined || s->stage == PathStage::Complete);
+    REQUIRE(s->refined.size() > 2);
+    for (std::size_t i = 1; i < s->refined.size(); ++i) {
+        CHECK(world.ground()->lineOfSight(s->refined[i - 1].position, s->refined[i].position, nullptr));
+    }
+    CHECK((s->flags & PathFlag_PathInvalidatedByDiscovery) != 0);
+    // Away from the way: the path stays as it is.
+    const u32 version = s->version;
+    geo.addBox({5000, 4500, 100}, {100, 100, 100});
+    geo.build();
+    for (int i = 0; i < 20; ++i) world.update(1.0 / 60.0);
+    CHECK(world.pathfinder().get(path)->version == version);
+}
+
+TEST_CASE("Geometry.WallTakenAway") {
+    for (const bool saysWhere : {false, true}) {
+        ChangingGeometry geo;
+        for (TriangleMeshProvider* g : {&geo.with, &geo.without}) addFloor(*g, 0, 0, 12790, 12790, 0.0);
+        geo.with.addBox({6000, 6400, 300}, {50, 5000, 300});
+        geo.with.setWorldBounds(DAabb({0, 0, -400}, {12790, 12790, 1000}));
+        geo.without.setWorldBounds(DAabb({0, 0, -400}, {12790, 12790, 1000}));
+        geo.with.build();
+        geo.without.build();
+        geo.saysWhere = saysWhere;
+        geo.where = DAabb({5950, 1400, 0}, {6050, 11400, 600});
+        const UniformGravity up;
+        GroundNavMesh ground(geo, up);
+        SurfaceNavGraph surface(geo);
+        VolumetricSvo svo(geo);
+        for (INavDomain* d : {static_cast<INavDomain*>(&ground), static_cast<INavDomain*>(&surface), static_cast<INavDomain*>(&svo)}) {
+            d->buildTilesInRegion(geo.worldBounds());
+            CHECK(d->rebuildOutdatedTiles() == 0);
+        }
+        CHECK(findFinePath(ground, {1000, 6400, 0}, {11000, 6400, 0}).length > 13000.0);
+        geo.wall = false;
+        ++geo.changes;
+        for (INavDomain* d : {static_cast<INavDomain*>(&ground), static_cast<INavDomain*>(&surface), static_cast<INavDomain*>(&svo)}) {
+            const std::size_t tiles = d->builtTileCount();
+            const u32 rebuilt = d->rebuildOutdatedTiles();
+            CHECK_MSG(saysWhere ? rebuilt > 0 && rebuilt < tiles : rebuilt == tiles, "%u of %zu tiles built again", rebuilt, tiles);
+            CHECK(d->rebuildOutdatedTiles() == 0);
+        }
+        CHECK_NEAR(findFinePath(ground, {1000, 6400, 0}, {11000, 6400, 0}).length, 10000.0, 50.0);
+        CHECK(tilesUnlike(ground, geo, up) == 0);
+        CHECK(tilesUnlike(surface, geo) == 0);
+        CHECK(tilesUnlike(svo, geo) == 0);
+    }
+}
+
+// A destination that the geometry encloses is asked for again when it opens.
+TEST_CASE("Geometry.RefusedPathFindsItsWayOnceTheWallIsGone") {
+    ChangingGeometry geo;
+    for (TriangleMeshProvider* g : {&geo.with, &geo.without}) addFloor(*g, 0, 0, 12790, 12790, 0.0);
+    geo.with.addBox({6000, 6400, 300}, {50, 6500, 300});
+    geo.with.build();
+    geo.without.build();
+    NavWorldDesc desc;
+    desc.geometry = &geo;
+    desc.streaming.deterministic = true;
+    NavWorld world(desc);
+    world.ground()->buildTilesInRegion(geo.worldBounds());
+    world.update(1.0 / 60.0);
+    PathRequestDesc request;
+    request.start = {1000, 6400, 0};
+    request.goal = {11000, 6400, 0};
+    const PathRequestId path = world.requestPath(request);
+    for (int i = 0; i < 60; ++i) world.update(1.0 / 60.0);
+    CHECK(world.pathfinder().get(path)->stage == PathStage::Failed);
+    geo.wall = false;
+    ++geo.changes;
+    for (int i = 0; i < 120; ++i) world.update(1.0 / 60.0);
+    CHECK(world.pathfinder().get(path)->stage == PathStage::Complete);
+}
+
+// The world grows, then shrinks: macro graphs and flow fields follow its bounds.
+TEST_CASE("Geometry.WorldThatGrows") {
+    ChangingGeometry geo;
+    addFloor(geo.without, 0, 0, 6390, 6390, 0.0);
+    addFloor(geo.with, 0, 0, 25590, 6390, 0.0);
+    geo.with.build();
+    geo.without.build();
+    geo.wall = false;
+    const UniformGravity up;
+    GroundNavMesh ground(geo, up);
+    SurfaceNavGraph surface(geo);
+    VolumetricSvo svo(geo);
+    for (INavDomain* d : {static_cast<INavDomain*>(&ground), static_cast<INavDomain*>(&surface), static_cast<INavDomain*>(&svo)}) {
+        geo.wall = false;
+        ++geo.changes;
+        (void)d->syncGeometry();
+        d->buildTilesInRegion(geo.worldBounds());
+        const DVec3 far{24000, 3000, 0};
+        const TileKey place = d->tileAt(far);
+        CHECK(!d->tileInWorld(place));
+        HpaGraph graph(*d);
+        (void)graph.updateComponents();
+        FlowFieldManager fields;
+        const FlowFieldId id = fields.create(*d, {1000, 3000, 0});
+        const std::size_t small = fields.get(id)->macroNodeCount();
+        for (const bool grown : {true, false, true}) {
+            geo.wall = grown;
+            ++geo.changes;
+            (void)d->rebuildOutdatedTiles();
+            (void)graph.updateComponents();
+            CHECK(fields.refreshStale() == 1);
+            CHECK(d->tileInWorld(place) == grown);
+            CHECK_MSG(grown ? fields.get(id)->macroNodeCount() > small : fields.get(id)->macroNodeCount() == small,
+                      "domain %d: %zu macro nodes, %zu at first", static_cast<int>(d->kind()), fields.get(id)->macroNodeCount(), small);
+            if (!grown) continue;
+            CHECK(d->buildTileNow(place));
+            NavLocation there;
+            CHECK(d->locate(far, 200.0, there));
+            (void)graph.updateComponents();
+            MacroNodeId a, b;
+            CHECK(d->locateMacro({1000, 3000, 0}, a));
+            CHECK(d->locateMacro(far, b));
+            CHECK(!graph.definitelyDisconnected(a, b, true));
+        }
+    }
+}
+
+// The builders read the geometry on their own threads.
+TEST_CASE("Geometry.ChangedWhileTilesAreBuilt") {
+    TriangleMeshProvider geo;
+    addFloor(geo, 0, 0, 51190, 51190, 0.0);
+    geo.build();
+    const UniformGravity up;
+    GroundNavMesh ground(geo, up);
+    TileStreamerConfig cfg;
+    cfg.workerThreads = 3;
+    TileStreamer streamer(cfg);
+    streamer.addDomain(&ground);
+    NavInvokerDesc d;
+    d.position = {25000, 25000, 0};
+    d.radius = 12000;
+    (void)streamer.addInvoker(d);
+    PseudoRandom random;
+    for (int i = 0; i < 12; ++i) {
+        streamer.update(0.01);
+        std::this_thread::sleep_for(std::chrono::milliseconds(i % 4));
+        streamer.waitForBuilds();
+        geo.addBox({14000 + random(22000), 14000 + random(22000), 100}, {400, 200, 100});
+        geo.build();
+    }
+    streamer.flush();
+    CHECK(ground.builtTileCount() > 30);
+    CHECK(tilesUnlike(ground, geo, up) == 0);
 }
 
 TEST_CASE("Obstacles.FastCuttingAndStateToggle") {

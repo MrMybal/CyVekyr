@@ -104,13 +104,15 @@ struct Req {
     u64 viewRevision = 0;
     u64 macroRevision = 0;
     u64 obstacleChange = 0;    ///< DynamicObstacleSet::changeRevision() the active path was checked against
+    u64 staticSeen = 0;        ///< INavDomain::staticRevision() the active path was checked against
+    u64 tilesSeen = 0;         ///< INavDomain::revision() at the last check
     u32 attempts = 0;          ///< failed refinements since the last plan made on fresh information
     bool unrestricted = false; ///< the search window is lifted (last attempt of a belief agent)
     bool escapes = false;      ///< the first refined segment backs out of the obstacle covering the agent
     bool cut = false;          ///< the refined path crosses an obstacle: never keep it when the replan fails
-    bool staticFailure = false; ///< refused on the static map: no obstacle change can help
+    bool staticFailure = false; ///< refused on the static map: only a change of the static geometry can help
     bool retryPending = false; ///< failed, and something changed since
-    u64 searchObstacles = 0, searchView = 0; ///< obstacle and view revisions the current plan started with
+    u64 searchObstacles = 0, searchView = 0, searchStatic = 0; ///< revisions the current plan started with
     u32 searchesAgain = 0;     ///< plans dropped in a row because the world changed while they were searched
     u32 retryIn = 0, retryDelay = 0; ///< steps before the next retry (doubles up to 16 while it keeps failing)
 };
@@ -212,10 +214,12 @@ struct AnytimePathfinder::Impl {
         const DynamicObstacleSet* obs = domainOf(r)->obstacles();
         r.searchObstacles = obs ? obs->changeRevision() : 0;
         r.searchView = r.s.desc.view ? r.s.desc.view->revision() : 0;
+        r.searchStatic = domainOf(r)->staticRevision();
     }
     [[nodiscard]] bool worldChangedSinceSearch(const Req& r) const {
         const DynamicObstacleSet* obs = domainOf(r)->obstacles();
-        return (obs && obs->changeRevision() != r.searchObstacles) || (r.s.desc.view && r.s.desc.view->revision() != r.searchView);
+        return (obs && obs->changeRevision() != r.searchObstacles) || (r.s.desc.view && r.s.desc.view->revision() != r.searchView) ||
+               domainOf(r)->staticRevision() != r.searchStatic;
     }
 
     /// The world changed under a sliced search: its result means nothing, plan again. A few times in a row, the
@@ -470,11 +474,11 @@ struct AnytimePathfinder::Impl {
     }
 
     /// True if an obstacle that the request's view blocks cuts the path `w` ahead of the agent. `regions`
-    /// limits the test to the segments near them (nullptr: every segment).
+    /// limits the test to the segments near them (nullptr: every segment). `walls`: also if static geometry does.
     bool pathCut(const Req& r, const INavDomain& d, const std::vector<NavWaypoint>& w, bool escapes,
-                 const std::vector<DAabb>* regions) const {
+                 const std::vector<DAabb>* regions, bool walls = false) const {
         const DynamicObstacleSet* obs = d.obstacles();
-        if (w.size() < 2 || !obs || obs->size() == 0) return false;
+        if (w.size() < 2 || (!walls && (!obs || obs->size() == 0))) return false;
         std::size_t seg = 1;
         double best = 1e300;
         DVec3 at = w[0].position;
@@ -501,6 +505,13 @@ struct AnytimePathfinder::Impl {
             box.expand(w[i].position);
             box = cyskalyr::inflated(box, margin);
             if (regions && std::none_of(regions->begin(), regions->end(), [&](const DAabb& g) { return cyskalyr::overlaps(g, box); })) continue;
+            if (walls) { // where the agent wanders beside its path, it may be out of the ground: whole segments
+                if (((w[i - 1].flags | w[i].flags) & Waypoint_Unknown) == 0 &&
+                    d.raycast(w[i - 1].position, w[i].position, r.s.desc.view, 1u << 16).blocked) {
+                    return true;
+                }
+                continue;
+            }
             near.clear();
             obs->query(box, near);
             if (std::none_of(near.begin(), near.end(), [&](ObstacleId o) { return d.obstacleBlocks(o, r.s.desc.view); })) continue;
@@ -510,15 +521,32 @@ struct AnytimePathfinder::Impl {
         return false;
     }
 
-    /// Regions changed since a given obstacle revision, shared by the requests of one step.
+    /// Regions changed since a given obstacle revision, and since a given tile revision, shared by the requests of
+    /// one step.
     struct Changes {
         u64 since = ~0ull;
         const DynamicObstacleSet* set = nullptr;
         bool known = false;
         std::vector<DAabb> regions;
+
+        u64 tilesSince = ~0ull;
+        const INavDomain* domain = nullptr;
+        bool tilesKnown = false;
+        std::vector<DAabb> tiles;
+        const std::vector<DAabb>* tilesOf(const INavDomain& d, u64 revision) {
+            if (domain != &d || tilesSince != revision) {
+                domain = &d;
+                tilesSince = revision;
+                tiles.clear();
+                std::vector<TileKey> places;
+                tilesKnown = d.changedPlacesSince(revision, places);
+                for (const TileKey& k : places) tiles.push_back(d.tileBounds(k));
+            }
+            return tilesKnown ? &tiles : nullptr;
+        }
     };
 
-    /// The world (an obstacle opened, closed, appeared, moved) or the agent's knowledge (perception, shared
+    /// The world (an obstacle opened, closed, appeared, moved; tiles built again from new geometry) or the agent's knowledge (perception, shared
     /// memory) changed: validate the active path against what the agent now believes. Broken =>
     /// PathInvalidatedByDiscovery + incremental replan. A failed request is searched again.
     void checkWorld(Req& r, Changes& changes) {
@@ -531,6 +559,10 @@ struct AnytimePathfinder::Impl {
         // Obstacle geometry counts once the domain has cut it into its tiles (syncObstacles).
         const bool world = obs && obs->changeRevision() != r.obstacleChange && d->obstacleRevisionSynced() == obs->revision();
         r.viewRevision = rev;
+        const bool walls = d->staticRevision() != r.staticSeen;
+        const u64 tilesSeen = r.tilesSeen;
+        r.staticSeen = d->staticRevision();
+        r.tilesSeen = d->revision();
         const std::vector<DAabb>* regions = nullptr;
         if (world) {
             if (changes.set != obs || changes.since != r.obstacleChange) {
@@ -543,7 +575,7 @@ struct AnytimePathfinder::Impl {
             r.obstacleChange = obs->changeRevision();
         }
         if (r.s.stage == PathStage::Failed) { // maybe reachable now
-            if (knowledge || (world && !r.staticFailure)) r.retryPending = true;
+            if (knowledge || walls || (world && !r.staticFailure)) r.retryPending = true;
             if (!r.retryPending) return;
             if (r.retryIn > 0) {
                 --r.retryIn;
@@ -559,7 +591,7 @@ struct AnytimePathfinder::Impl {
             restart(r);
             return;
         }
-        if (!knowledge && !world) return;
+        if (!knowledge && !world && !walls) return;
         // A plan being searched checks itself when it ends; only the path still being followed is at stake here.
         const bool searching = r.s.stage != PathStage::Refined && r.s.stage != PathStage::Complete;
         bool routeCut = false;
@@ -567,7 +599,8 @@ struct AnytimePathfinder::Impl {
             // The macro route leads the way beyond the refined window.
             for (ObstacleId o : r.s.macro.obstacles) routeCut = routeCut || d->obstacleBlocks(o, view);
         }
-        bool invalid = !r.cut && pathCut(r, *d, r.s.refined, r.escapes, regions);
+        bool invalid = !r.cut && (knowledge || world) && pathCut(r, *d, r.s.refined, r.escapes, regions);
+        if (walls && !invalid && !r.cut) invalid = pathCut(r, *d, r.s.refined, r.escapes, changes.tilesOf(*d, tilesSeen), true);
         bool revealed = false;
         const auto& w = r.s.refined;
         for (std::size_t i = 0; i < w.size() && !invalid && knowledge; ++i) {
@@ -660,6 +693,8 @@ PathRequestId AnytimePathfinder::request(const PathRequestDesc& desc) {
     INavDomain* d = impl_->domains[static_cast<u32>(desc.profile.domain)];
     if (d) {
         if (d->obstacles()) r->obstacleChange = d->obstacles()->changeRevision();
+        r->staticSeen = d->staticRevision();
+        r->tilesSeen = d->revision();
         r->s.estimate = quickPassabilityProbe(*d, impl_->hpas[static_cast<u32>(desc.profile.domain)], desc.start, desc.goal,
                                               desc.profile, desc.view);
         r->s.feasibility = r->s.estimate.state;

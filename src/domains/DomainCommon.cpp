@@ -352,7 +352,19 @@ bool INavDomain::buildTileNow(const TileKey& key) {
     return true;
 }
 
+u32 INavDomain::rebuildOutdatedTiles() {
+    (void)syncGeometry();
+    std::vector<TileKey> keys;
+    outdatedTiles(keys);
+    u32 built = 0;
+    for (const TileKey& k : keys) built += buildTileNow(k) ? 1u : 0u;
+    return built;
+}
+
 u32 INavDomain::buildTilesInRegion(const DAabb& region, u8 level) {
+    (void)syncGeometry();
+    std::vector<TileKey> outdated;
+    outdatedTiles(outdated);
     std::set<TileKey> keys;
     const double step = tileSize(level) * 0.5;
     const DVec3 ext = region.upper - region.lower;
@@ -372,7 +384,7 @@ u32 INavDomain::buildTilesInRegion(const DAabb& region, u8 level) {
     }
     u32 built = 0;
     for (const TileKey& k : keys) {
-        if (isTileBuilt(k)) continue;
+        if (isTileBuilt(k) && !std::binary_search(outdated.begin(), outdated.end(), k)) continue;
         if (buildTileNow(k)) ++built;
     }
     return built;

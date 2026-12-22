@@ -64,7 +64,8 @@ public:
     [[nodiscard]] VolumetricSvo* volumetric() noexcept { return svo_.get(); }
     [[nodiscard]] INavDomain* domain(LocomotionDomain d) noexcept;
     [[nodiscard]] DynamicObstacleSet& obstacles() noexcept { return obstacles_; }
-    /// Builds every tile of the enabled domains over the local bounds (synchronous).
+    /// Builds every tile of the enabled domains over the local bounds (synchronous). Call it again when the interior
+    /// geometry has changed (INavGeometryProvider::revision()): it builds again the tiles concerned.
     cysokl::u32 buildAll();
 
 private:

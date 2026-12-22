@@ -44,6 +44,8 @@ Enregistrez un `NavInvokerDesc` avec `streamer().addInvoker()`, puis actualisez 
 
 Les fenêtres de trajet demandent aussi les tuiles absentes. `PathFlag_WaitingForTiles` indique une attente du streaming. Les workers construisent depuis la géométrie immuable ; les commits se font sur le thread propriétaire. Réservez `flush()`, bloquant, aux outils.
 
+Quand la géométrie fixe change, appelez `streamer().waitForBuilds()`, modifiez-la, puis incrémentez `INavGeometryProvider::revision()` (`TriangleMeshProvider::build()` le fait après de nouveaux `add*()`). Les mises à jour suivantes reconstruisent les tuiles concernées. Redéfinissez `changedRegionsSince()` pour dire où se trouve le changement ; sinon, toutes les tuiles résidentes sont reconstruites. Sans streamer, appelez `domain.rebuildOutdatedTiles()`.
+
 ## Obstacles et budgets {#obstacles}
 
 Ajoutez des obstacles boîte, cylindre, capsule ou convexes par `world.obstacles()`. Les dimensions sont en centimètres et `rotation` est un `cyskalyr::DQuat` ; cylindres et capsules sont dressés selon leur +Z local ; les plans convexes sont des `cyskalyr::DPlane` à normales sortantes (`signedDistance(plane, p) <= 0` à l’intérieur). Un changement géométrique découpe les tuiles concernées ; `setState` change un état de porte sans reconstruire sa géométrie. Les chemins actifs et les champs de flux suivent les deux : un chemin coupé est recalculé et porte `PathFlag_PathInvalidatedByDiscovery` ; une requête refusée est relancée après un changement.

@@ -161,6 +161,8 @@ struct TileStreamer::Impl {
     std::deque<Job> queue;
     std::vector<Done> done;
     std::set<SlotKey> inFlight;
+    std::condition_variable idle; ///< a build has ended
+    u32 building = 0;
     bool quit = false;
 
     INavDomain* domainOf(LocomotionDomain d) const {
@@ -180,10 +182,15 @@ struct TileStreamer::Impl {
                 if (quit) return;
                 job = queue.front();
                 queue.pop_front();
+                ++building;
             }
             auto data = job.domain->buildTile(job.key);
-            std::lock_guard<std::mutex> lock(m);
-            done.push_back({job.domain, std::move(data)});
+            {
+                std::lock_guard<std::mutex> lock(m);
+                done.push_back({job.domain, std::move(data)});
+                --building;
+            }
+            idle.notify_all();
         }
     }
 
@@ -272,9 +279,22 @@ struct TileStreamer::Impl {
         CYI_SCOPE("CyVekyr.Streaming.schedule");
         stats.pending = 0;
         std::vector<Job> toBuild;
+        // Tiles whose geometry has changed: at their priority when they are wanted, else after the others.
+        std::set<SlotKey> outdated;
+        std::vector<TileKey> keys;
+        for (const INavDomain* d : domains) {
+            keys.clear();
+            d->outdatedTiles(keys);
+            for (const TileKey& k : keys) outdated.insert({static_cast<u8>(d->kind()), k});
+        }
+        std::vector<TileRequest> missing;
         for (const auto& r : wanted) {
+            const INavDomain* d = domainOf(r.domain);
+            if (d && (outdated.erase({static_cast<u8>(r.domain), r.key}) != 0 || !d->isTileBuilt(r.key))) missing.push_back(r);
+        }
+        for (const auto& [kind, k] : outdated) missing.push_back({static_cast<LocomotionDomain>(kind), k, 0.0f});
+        for (const auto& r : missing) {
             INavDomain* d = domainOf(r.domain);
-            if (!d || d->isTileBuilt(r.key)) continue;
             const SlotKey sk{static_cast<u8>(r.domain), r.key};
             if (inFlight.count(sk)) continue;
             ++stats.pending;
@@ -383,6 +403,7 @@ void TileStreamer::update(double dt) {
     Impl& s = *impl_;
     s.now += dt;
     s.startWorkers();
+    for (INavDomain* d : s.domains) (void)d->syncGeometry();
     s.collectWanted();
     s.commitDone();
     s.schedule();
@@ -407,6 +428,15 @@ void TileStreamer::flush(double maxSeconds) {
         if (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() > maxSeconds) return;
         if (!impl_->cfg.deterministic) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
+}
+
+void TileStreamer::waitForBuilds() {
+    CYI_SCOPE("CyVekyr.TileStreamer.waitForBuilds");
+
+    std::unique_lock<std::mutex> lock(impl_->m);
+    for (const Impl::Job& j : impl_->queue) impl_->inFlight.erase({static_cast<u8>(j.domain->kind()), j.key});
+    impl_->queue.clear();
+    impl_->idle.wait(lock, [&] { return impl_->building == 0; });
 }
 
 const TileStreamerStats& TileStreamer::stats() const noexcept { return impl_->stats; }

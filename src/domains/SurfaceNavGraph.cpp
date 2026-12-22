@@ -11,6 +11,7 @@
 #include <cyskalyr/geom/Triangle.h>
 #include "cyvekyr/geometry/GravityField.h"
 #include "domains/Grid3D.h"
+#include "domains/GeometryChanges.h"
 #include "domains/TileRevisions.h"
 
 #include <algorithm>
@@ -121,12 +122,13 @@ struct SurfaceNavGraph::Impl {
     mutable std::unordered_map<TileKey, bool, TileKeyHash> presence;
     u64 revision = 1;
     TileRevisions tileRevisions;
+    GeometryChanges geometry;
     u64 obstacleRevisionSeen = 0;
     DAabb world;
     double cosMax = 0.0;
 
     Impl(const INavGeometryProvider& p, const SurfaceNavConfig& c, const DynamicObstacleSet* o)
-        : provider(p), cfg(c), obstacles(o) {
+        : provider(p), cfg(c), obstacles(o), geometry(p) {
         world = provider.worldBounds();
         cosMax = cyskalyr::cos(cyskalyr::radians(std::min(179.9, cfg.maxDihedralDeg)));
         if (obstacles) obstacleRevisionSeen = obstacles->revision();
@@ -197,6 +199,8 @@ struct SurfaceNavGraph::Impl {
         // The middle of an edge is within a third of a median of the centre: this reaches the faces across the edges.
         const DAabb reach = cyskalyr::inflated(box, std::max(cfg.agentHeight + 5.0, faceLimit() / 3.0 + 1.0));
         std::vector<NavTriangle> tris;
+        ch->geometryRevision = provider.revision();
+        ch->geometryRead = reach;
         provider.collectTriangles(reach, tris);
         std::vector<u32> blockers;
         for (u32 i = 0; i < tris.size(); ++i) {
@@ -508,6 +512,7 @@ void SurfaceNavGraph::commitTile(std::unique_ptr<TileBuildData> data) {
     if (!data) return;
     std::unique_ptr<SurfaceChunk> ch(static_cast<SurfaceChunk*>(data.release()));
     const TileKey key = ch->key;
+    impl_->geometry.committed(*ch);
     if (SurfaceChunk* old = impl_->chunk(key)) impl_->unregisterChunk(*old);
     impl_->tagObstacles(*ch);
     impl_->buildIslands(*ch);
@@ -522,7 +527,40 @@ void SurfaceNavGraph::evictTile(const TileKey& key) {
     if (!c) return;
     impl_->unregisterChunk(*c);
     impl_->chunks.erase(key);
+    impl_->geometry.evicted(key);
     impl_->tileRevisions.evicted(key, ++impl_->revision);
+}
+
+u32 SurfaceNavGraph::syncGeometry() {
+    CYI_SCOPE("CyVekyr.SurfaceNavGraph.syncGeometry");
+
+    if (!impl_->geometry.pending()) return 0;
+    std::vector<DAabb> regions;
+    u32 marked = 0;
+    const bool known = impl_->geometry.sync(impl_->chunks, regions, marked);
+    for (auto it = impl_->presence.begin(); it != impl_->presence.end();) {
+        const DAabb box = impl_->chunkBox(it->first);
+        const bool changed = !known || std::any_of(regions.begin(), regions.end(), [&](const DAabb& r) { return cyskalyr::overlaps(r, box); });
+        if (changed) impl_->tileRevisions.touched(it->first, impl_->revision + 1); // an unbuilt chunk may gain or lose its faces
+        it = changed ? impl_->presence.erase(it) : std::next(it);
+    }
+    ++impl_->revision;
+    const DAabb world = impl_->provider.worldBounds();
+    if (!(world == impl_->world)) {
+        impl_->world = world;
+        std::vector<TileKey> built;
+        builtTiles(built);
+        for (const TileKey& k : built) {
+            if (!tileInWorld(k)) evictTile(k);
+        }
+        impl_->geometry.worldChanged();
+        impl_->tileRevisions.everything(++impl_->revision); // unbuilt places appear or disappear
+    }
+    return marked;
+}
+u64 SurfaceNavGraph::staticRevision() const { return impl_->geometry.replaced(); }
+void SurfaceNavGraph::outdatedTiles(std::vector<TileKey>& out) const {
+    out.insert(out.end(), impl_->geometry.outdated().begin(), impl_->geometry.outdated().end());
 }
 
 u64 SurfaceNavGraph::obstacleRevisionSynced() const { return impl_->obstacleRevisionSeen; }

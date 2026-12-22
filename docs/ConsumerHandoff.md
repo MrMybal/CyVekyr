@@ -100,6 +100,11 @@ CyVekyr's kernels as it caps CySkalyr's.
 ### Cyngine (engine runtime)
 - Create one `NavWorld` per simulated world (or per LocalNavGrid interior). Feed it a geometry provider
   (Cyprisme bridge, or your own `INavGeometryProvider`).
+- Static geometry that changes (a wall destroyed, a level part loaded): `streamer().waitForBuilds()`, change it,
+  bump `revision()`. The next updates build the affected tiles again; active paths that the new geometry cuts are
+  planned again, refused requests are searched again. Override `changedRegionsSince()`: without it, a new
+  revision builds every resident tile again. `TriangleMeshProvider` and the Cyprisme bridge do it for what is
+  added before a new `build()`.
 - Register streaming sources with `streamer().addInvoker(...)` (players, cameras, fast vehicles) and
   update them every frame (`updateInvoker(id, position, velocity)`, cm and cm/s).
 - Gameplay: `requestPath` → poll `pathfinder().get(id)`; feed `updateAgentPosition`; react to

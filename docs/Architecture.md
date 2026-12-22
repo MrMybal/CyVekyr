@@ -44,7 +44,9 @@ Every algorithm above `domains/` is written once against `INavDomain`:
 
 - **Tiling** — `tileAt`, `tileBounds`, `neighborTiles`, levels (`maxLevel`, `bestBuiltLevel`).
 - **Streaming** — `buildTile` is *pure and thread-safe* (reads the provider and config only);
-  `commitTile` / `evictTile` run on the owning thread and stitch neighbours.
+  `commitTile` / `evictTile` run on the owning thread and stitch neighbours. `syncGeometry` follows
+  `INavGeometryProvider::revision()`: the resident tiles that read the regions that changed become
+  *outdated* and stay in use until they are built again.
 - **Fine graph** — polygons (Ground), faces (Surface) or free leaves (SVO) with `fineNeighbors`,
   `smoothPath` (funnel, geodesic edge relaxation, LOS pruning), `raycast`, `lineOfSight`.
 - **Macro graph** — one node per connected island of a built tile plus one optimistic *unknown*
@@ -56,8 +58,9 @@ query's `INavQueryFilter` / `INavKnowledgeView` decides whether they block (trut
 
 ## Frame flow (`NavWorld::update`)
 
-1. `TileStreamer::update` — collect invoker + explicit requests, commit finished builds (budgeted),
-   schedule new builds, evict stale tiles.
+1. `TileStreamer::update` — follow the static geometry (`syncGeometry`), collect invoker + explicit
+   requests, commit finished builds (budgeted), schedule new builds and the outdated tiles, evict
+   stale tiles.
 2. `INavDomain::syncObstacles` — re-cut tiles touched by obstacle geometry changes.
 3. `HpaGraph::updateComponents` — only when tiles or the state of an obstacle changed. The macro nodes
    and edges are kept (`MacroEdgeCache`): only the places given by `INavDomain::changedPlacesSince` are

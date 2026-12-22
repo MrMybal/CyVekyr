@@ -8,6 +8,7 @@
 #include <cyskalyr/geom/Intersections.h>
 #include <cyskalyr/geom/Triangle.h>
 #include "domains/Grid3D.h"
+#include "domains/GeometryChanges.h"
 #include "domains/TileRevisions.h"
 
 #include <algorithm>
@@ -105,10 +106,12 @@ struct VolumetricSvo::Impl {
     std::unordered_map<TileKey, std::unique_ptr<SvoTile>, TileKeyHash> tiles;
     u64 revision = 1;
     TileRevisions tileRevisions;
+    GeometryChanges geometry;
     u64 obstacleRevisionSeen = 0;
     DAabb world;
 
-    Impl(const INavGeometryProvider& p, const SvoConfig& c, const DynamicObstacleSet* o) : provider(p), cfg(c), obstacles(o) {
+    Impl(const INavGeometryProvider& p, const SvoConfig& c, const DynamicObstacleSet* o)
+        : provider(p), cfg(c), obstacles(o), geometry(p) {
         world = provider.worldBounds();
         cfg.maxLevel = std::min<u8>(cfg.maxLevel, cfg.maxDepth);
         if (obstacles) obstacleRevisionSeen = obstacles->revision();
@@ -143,7 +146,9 @@ struct VolumetricSvo::Impl {
         const DAabb box = grid3d::tileBounds(cfg.origin, cfg.tileSize, key);
         t->minCorner = box.lower;
         std::vector<NavTriangle> tris;
-        provider.collectTriangles(cyskalyr::inflated(box, cfg.agentRadius), tris);
+        t->geometryRevision = provider.revision();
+        t->geometryRead = cyskalyr::inflated(box, cfg.agentRadius);
+        provider.collectTriangles(t->geometryRead, tris);
         tris.erase(std::remove_if(tris.begin(), tris.end(), [](const NavTriangle& tr) { return (tr.flags & NavTri_NoBlockVolume) != 0; }),
                    tris.end());
         struct Item {
@@ -585,6 +590,7 @@ void VolumetricSvo::commitTile(std::unique_ptr<TileBuildData> data) {
     if (!data) return;
     std::unique_ptr<SvoTile> t(static_cast<SvoTile*>(data.release()));
     const TileKey key = t->key;
+    impl_->geometry.committed(*t);
     if (SvoTile* old = impl_->tile(key)) impl_->unlinkAll(*old);
     (void)impl_->cutObstacles(*t);
     SvoTile* raw = t.get();
@@ -598,7 +604,33 @@ void VolumetricSvo::evictTile(const TileKey& key) {
     if (!t) return;
     impl_->unlinkAll(*t);
     impl_->tiles.erase(key);
+    impl_->geometry.evicted(key);
     impl_->tileRevisions.evicted(key, ++impl_->revision);
+}
+
+u32 VolumetricSvo::syncGeometry() {
+    CYI_SCOPE("CyVekyr.VolumetricSvo.syncGeometry");
+
+    if (!impl_->geometry.pending()) return 0;
+    std::vector<DAabb> regions;
+    u32 marked = 0;
+    (void)impl_->geometry.sync(impl_->tiles, regions, marked);
+    const DAabb world = impl_->provider.worldBounds();
+    if (!(world == impl_->world)) {
+        impl_->world = world;
+        std::vector<TileKey> built;
+        builtTiles(built);
+        for (const TileKey& k : built) {
+            if (!tileInWorld(k)) evictTile(k);
+        }
+        impl_->geometry.worldChanged();
+        impl_->tileRevisions.everything(++impl_->revision); // unbuilt places appear or disappear
+    }
+    return marked;
+}
+u64 VolumetricSvo::staticRevision() const { return impl_->geometry.replaced(); }
+void VolumetricSvo::outdatedTiles(std::vector<TileKey>& out) const {
+    out.insert(out.end(), impl_->geometry.outdated().begin(), impl_->geometry.outdated().end());
 }
 
 u64 VolumetricSvo::obstacleRevisionSynced() const { return impl_->obstacleRevisionSeen; }

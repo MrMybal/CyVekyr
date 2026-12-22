@@ -4,6 +4,7 @@
 #include "cyvekyr/domains/GroundNavMesh.h"
 
 #include "cyvekyr/domains/DynamicObstacle.h"
+#include "domains/GeometryChanges.h"
 #include "domains/TileRevisions.h"
 #include <cyskalyr/core/Math.h>
 #include <cyskalyr/core/Angle.h>
@@ -312,14 +313,13 @@ struct GroundNavMesh::Impl {
     std::vector<std::array<std::vector<TileKey>, 2>> linkPlaces; ///< places within the radius of the start and end of a link
     u64 revision = 1;
     TileRevisions tileRevisions;
+    GeometryChanges geometry;
     u64 obstacleRevisionSeen = 0;
     double lastCutMs = 0.0;
-    DAabb world;
-    i32 worldTx0 = 0, worldTx1 = -1, worldTz0 = 0, worldTz1 = -1; ///< planar tile index range
+    std::array<i32, 4> worldRange{0, -1, 0, -1}; ///< planar tile indices: first and last x, first and last z
 
     Impl(const INavGeometryProvider& p, const IGravityField& g, const GroundNavConfig& c, const DynamicObstacleSet* o)
-        : provider(p), gravity(g), cfg(c), obstacles(o) {
-        world = provider.worldBounds();
+        : provider(p), gravity(g), cfg(c), obstacles(o), geometry(p) {
         const u32 levelMul = 1u << std::min<u8>(cfg.maxLevel, 6);
         u32 t0 = static_cast<u32>(std::max(1.0, cyskalyr::round(cfg.tileSize / cfg.cellSize)));
         t0 = ((t0 + levelMul - 1) / levelMul) * levelMul;
@@ -344,25 +344,26 @@ struct GroundNavMesh::Impl {
             space.hMax = cfg.maxHeight;
         }
         if (obstacles) obstacleRevisionSeen = obstacles->revision();
-        if (!space.sphere) {
-            double umin = 1e300, umax = -1e300, vmin = 1e300, vmax = -1e300;
-            for (int corner = 0; corner < 8; ++corner) {
-                const DVec3 wp{(corner & 1) ? world.upper.x : world.lower.x, (corner & 2) ? world.upper.y : world.lower.y,
-                                  (corner & 4) ? world.upper.z : world.lower.z};
-                u8 f = 0;
-                double u = 0, v = 0, h = 0;
-                space.toCell(wp, 0, f, u, v, h);
-                umin = std::min(umin, u);
-                umax = std::max(umax, u);
-                vmin = std::min(vmin, v);
-                vmax = std::max(vmax, v);
-            }
-            const double T = static_cast<double>(space.T(0));
-            worldTx0 = cyskalyr::floorToInt(umin / T);
-            worldTx1 = cyskalyr::floorToInt(umax / T);
-            worldTz0 = cyskalyr::floorToInt(vmin / T);
-            worldTz1 = cyskalyr::floorToInt(vmax / T);
+        setWorld(provider.worldBounds());
+    }
+
+    void setWorld(const DAabb& world) {
+        if (space.sphere) return;
+        double umin = 1e300, umax = -1e300, vmin = 1e300, vmax = -1e300;
+        for (int corner = 0; corner < 8; ++corner) {
+            const DVec3 wp{(corner & 1) ? world.upper.x : world.lower.x, (corner & 2) ? world.upper.y : world.lower.y,
+                           (corner & 4) ? world.upper.z : world.lower.z};
+            u8 f = 0;
+            double u = 0, v = 0, h = 0;
+            space.toCell(wp, 0, f, u, v, h);
+            umin = std::min(umin, u);
+            umax = std::max(umax, u);
+            vmin = std::min(vmin, v);
+            vmax = std::max(vmax, v);
         }
+        const double T = static_cast<double>(space.T(0));
+        worldRange = {cyskalyr::floorToInt(umin / T), cyskalyr::floorToInt(umax / T), cyskalyr::floorToInt(vmin / T),
+                      cyskalyr::floorToInt(vmax / T)};
     }
 
     [[nodiscard]] int erodeCells(u8 L) const {
@@ -423,6 +424,8 @@ struct GroundNavMesh::Impl {
 
         const DAabb region = regionBounds(t.face, oi, oj, oi + P, oj + P, L, space.hMin, space.hMax);
         std::vector<NavTriangle> tris;
+        t.geometryRevision = provider.revision();
+        t.geometryRead = region;
         provider.collectTriangles(region, tris);
 
         const double cosSlope = cyskalyr::cos(cyskalyr::radians(cfg.maxSlopeDeg));
@@ -1511,7 +1514,8 @@ bool GroundNavMesh::tileInWorld(const TileKey& key) const {
         return key.face < 6 && key.x >= 0 && key.z >= 0 && key.x < tpf && key.z < tpf;
     }
     if (key.face != 0) return false;
-    return key.x >= impl_->worldTx0 && key.x <= impl_->worldTx1 && key.z >= impl_->worldTz0 && key.z <= impl_->worldTz1;
+    const std::array<i32, 4>& r = impl_->worldRange;
+    return key.x >= r[0] && key.x <= r[1] && key.z >= r[2] && key.z <= r[3];
 }
 
 void GroundNavMesh::neighborTiles(const TileKey& key, std::vector<TileKey>& out) const {
@@ -1576,6 +1580,7 @@ void GroundNavMesh::commitTile(std::unique_ptr<TileBuildData> data) {
     if (!data) return;
     std::unique_ptr<GroundTile> t(static_cast<GroundTile*>(data.release()));
     const TileKey key = t->key;
+    impl_->geometry.committed(*t);
     if (GroundTile* old = impl_->tile(key)) impl_->unlinkAll(*old);
     impl_->rebuildDerived(*t);
     GroundTile* raw = t.get();
@@ -1589,7 +1594,33 @@ void GroundNavMesh::evictTile(const TileKey& key) {
     if (!t) return;
     impl_->unlinkAll(*t);
     impl_->tiles.erase(key);
+    impl_->geometry.evicted(key);
     impl_->tileRevisions.evicted(key, ++impl_->revision);
+}
+
+u32 GroundNavMesh::syncGeometry() {
+    CYI_SCOPE("CyVekyr.GroundNavMesh.syncGeometry");
+
+    if (!impl_->geometry.pending()) return 0;
+    std::vector<DAabb> regions;
+    u32 marked = 0;
+    (void)impl_->geometry.sync(impl_->tiles, regions, marked);
+    const std::array<i32, 4> before = impl_->worldRange;
+    impl_->setWorld(impl_->provider.worldBounds());
+    if (impl_->worldRange != before) {
+        std::vector<TileKey> built;
+        builtTiles(built);
+        for (const TileKey& k : built) {
+            if (!tileInWorld(k)) evictTile(k);
+        }
+        impl_->geometry.worldChanged();
+        impl_->tileRevisions.everything(++impl_->revision); // unbuilt places appear or disappear
+    }
+    return marked;
+}
+u64 GroundNavMesh::staticRevision() const { return impl_->geometry.replaced(); }
+void GroundNavMesh::outdatedTiles(std::vector<TileKey>& out) const {
+    out.insert(out.end(), impl_->geometry.outdated().begin(), impl_->geometry.outdated().end());
 }
 
 u64 GroundNavMesh::obstacleRevisionSynced() const { return impl_->obstacleRevisionSeen; }

@@ -44,6 +44,8 @@ Register a `NavInvokerDesc` with `streamer().addInvoker()`, then update its posi
 
 Path windows request missing tiles too. `PathFlag_WaitingForTiles` indicates a streaming wait. Workers build from immutable geometry; commits happen on the owning thread. Reserve blocking `flush()` for tools.
 
+When static geometry changes, call `streamer().waitForBuilds()`, change it, then bump `INavGeometryProvider::revision()` (`TriangleMeshProvider::build()` does it after more `add*()` calls). The following updates build the affected tiles again. Override `changedRegionsSince()` to say where the change is; otherwise every resident tile is built again. Without a streamer, call `domain.rebuildOutdatedTiles()`.
+
 ## Obstacles and budgets {#obstacles}
 
 Add box, cylinder, capsule or convex obstacles through `world.obstacles()`. Sizes are in centimetres and `rotation` is a `cyskalyr::DQuat`; cylinders and capsules stand along their local +Z; convex planes are `cyskalyr::DPlane` with outward normals (`signedDistance(plane, p) <= 0` inside). Geometry changes cut affected tiles; `setState` changes a door state without rebuilding its geometry. Active paths and flow fields follow both: a path that gets cut is planned again and carries `PathFlag_PathInvalidatedByDiscovery`; a request that failed is searched again after a change.

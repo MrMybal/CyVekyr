@@ -40,7 +40,8 @@ public:
     Status addInstance(const cyprisme::CyprismeAsset& asset, const cyskalyr::DMat4& worldTransform, cysokl::u32 navFlags = 0);
     /// Reads a .cyprisme file and adds it.
     Status addFile(std::string_view path, const cyskalyr::DMat4& worldTransform, cysokl::u32 navFlags = 0);
-    /// Must be called after the last add*() (builds the BVH).
+    /// Must be called after the last add*() (builds the BVH). May be called again after more add*(), see
+    /// TriangleMeshProvider::build().
     void build();
 
     [[nodiscard]] cyskalyr::DAabb worldBounds() const override { return mesh_.worldBounds(); }
@@ -49,6 +50,9 @@ public:
     }
     [[nodiscard]] bool hasGeometry(const cyskalyr::DAabb& region) const override { return mesh_.hasGeometry(region); }
     [[nodiscard]] cysokl::u64 revision() const override { return mesh_.revision(); }
+    [[nodiscard]] bool changedRegionsSince(cysokl::u64 sinceRevision, std::vector<cyskalyr::DAabb>& out) const override {
+        return mesh_.changedRegionsSince(sinceRevision, out);
+    }
 
     [[nodiscard]] const CyprismeBridgeStats& stats() const noexcept { return stats_; }
     [[nodiscard]] std::size_t triangleCount() const noexcept { return mesh_.triangleCount(); }

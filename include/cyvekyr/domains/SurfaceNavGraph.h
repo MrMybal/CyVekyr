@@ -60,6 +60,9 @@ public:
     [[nodiscard]] std::unique_ptr<TileBuildData> buildTile(const TileKey& key) const override;
     void commitTile(std::unique_ptr<TileBuildData> data) override;
     void evictTile(const TileKey& key) override;
+    cysokl::u32 syncGeometry() override;
+    void outdatedTiles(std::vector<TileKey>& out) const override;
+    [[nodiscard]] cysokl::u64 staticRevision() const override;
     cysokl::u32 syncObstacles() override;
     [[nodiscard]] cysokl::u64 obstacleRevisionSynced() const override;
     [[nodiscard]] bool locate(const cyskalyr::DVec3& p, double maxDistance, NavLocation& out,

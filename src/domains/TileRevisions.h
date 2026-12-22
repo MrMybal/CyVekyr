@@ -33,6 +33,12 @@ public:
         log_.pop_front();
     }
 
+    /// Anything may have changed.
+    void everything(cysokl::u64 revision) {
+        log_.clear();
+        logStart_ = revision;
+    }
+
     /// Appends the places changed or touched after `revision`, maybe several times. False when that is too long ago.
     [[nodiscard]] bool since(cysokl::u64 revision, std::vector<TileKey>& out) const {
         if (revision < logStart_) return false;

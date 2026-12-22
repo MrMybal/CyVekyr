@@ -32,8 +32,16 @@ public:
     virtual void collectTriangles(const cyskalyr::DAabb& region, std::vector<NavTriangle>& out) const = 0;
     /// Fast presence test (default: collectTriangles not empty).
     [[nodiscard]] virtual bool hasGeometry(const cyskalyr::DAabb& region) const;
-    /// Bumped when geometry changes (domains rebuild affected tiles).
+    /// Bumped when geometry changes: TileStreamer::update() then builds the affected tiles again. The geometry must
+    /// not change while tiles are being built: call TileStreamer::waitForBuilds() first.
     [[nodiscard]] virtual cysokl::u64 revision() const { return 0; }
+    /// Appends regions that hold every triangle added, removed or moved after `sinceRevision`, where they were and
+    /// where they are. False when it cannot tell: every tile is built again. Thread-safe, read-only.
+    [[nodiscard]] virtual bool changedRegionsSince(cysokl::u64 sinceRevision, std::vector<cyskalyr::DAabb>& out) const {
+        (void)sinceRevision;
+        (void)out;
+        return false;
+    }
 };
 
 /// In-memory triangle soup with a median-split BVH.
@@ -61,13 +69,15 @@ public:
     void setWorldBounds(const cyskalyr::DAabb& bounds);
     void setBoundsPadding(double padding) { padding_ = padding; }
 
-    /// Builds the BVH. Must be called after the last add*() and before queries.
+    /// Builds the BVH. Must be called after the last add*() and before queries. May be called again after more
+    /// add*(): the domains build again the tiles around what was added.
     void build();
 
     [[nodiscard]] cyskalyr::DAabb worldBounds() const override;
     void collectTriangles(const cyskalyr::DAabb& region, std::vector<NavTriangle>& out) const override;
     [[nodiscard]] bool hasGeometry(const cyskalyr::DAabb& region) const override;
     [[nodiscard]] cysokl::u64 revision() const override { return revision_; }
+    [[nodiscard]] bool changedRegionsSince(cysokl::u64 sinceRevision, std::vector<cyskalyr::DAabb>& out) const override;
 
     [[nodiscard]] std::size_t triangleCount() const noexcept { return triangles_.size(); }
     [[nodiscard]] const std::vector<NavTriangle>& triangles() const noexcept { return triangles_; }
@@ -87,6 +97,14 @@ private:
     cyskalyr::DAabb explicitBounds_{};
     bool hasExplicitBounds_ = false;
     double padding_ = 400.0; ///< cm
+    struct Added {
+        cysokl::u64 revision;
+        cyskalyr::DAabb region;
+    };
+    static constexpr std::size_t kMaxAdded = 4096;
+    std::vector<Added> added_;     ///< latest additions, oldest first
+    cysokl::u64 addedStart_ = 0;   ///< added_ is complete after this revision
+    std::size_t builtTriangles_ = 0;
     cysokl::u64 revision_ = 0;
     bool built_ = false;
 };

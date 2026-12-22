@@ -219,6 +219,27 @@ void TriangleMeshProvider::build() {
     }
     ++revision_;
     built_ = true;
+    // What is new, in boxes of a few triangles added one after the other.
+    const std::size_t step = std::max<std::size_t>(12, (triangles_.size() - builtTriangles_) / 256 + 1);
+    for (std::size_t i = builtTriangles_; i < triangles_.size(); i += step) {
+        DAabb region;
+        for (std::size_t k = i; k < std::min(i + step, triangles_.size()); ++k) region.expand(triBounds[k]);
+        added_.push_back({revision_, region});
+    }
+    builtTriangles_ = triangles_.size();
+    if (added_.size() > kMaxAdded) {
+        const std::size_t gone = added_.size() - kMaxAdded / 2;
+        addedStart_ = added_[gone - 1].revision;
+        added_.erase(added_.begin(), added_.begin() + static_cast<std::ptrdiff_t>(gone));
+    }
+}
+
+bool TriangleMeshProvider::changedRegionsSince(cysokl::u64 sinceRevision, std::vector<DAabb>& out) const {
+    if (sinceRevision < addedStart_) return false;
+    for (const Added& a : added_) {
+        if (a.revision > sinceRevision) out.push_back(a.region);
+    }
+    return true;
 }
 
 DAabb TriangleMeshProvider::worldBounds() const {

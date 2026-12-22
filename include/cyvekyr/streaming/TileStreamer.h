@@ -32,7 +32,7 @@ struct TileStreamerStats {
     cysokl::u64 built = 0;
     cysokl::u64 committed = 0;
     cysokl::u64 evicted = 0;
-    cysokl::u32 pending = 0;  ///< Wanted but not built nor in flight.
+    cysokl::u32 pending = 0;  ///< Wanted or to build again, but not in flight.
     cysokl::u32 inFlight = 0;
     cysokl::u32 wanted = 0;
     double lastCommitMs = 0.0;
@@ -57,10 +57,14 @@ public:
     /// Explicit requests (path refinement windows, flow fields...). Kept alive for ttlSeconds.
     void requestTiles(LocomotionDomain domain, const std::vector<TileKey>& keys, float priority, double ttlSeconds = 2.0);
 
-    /// Advances time, schedules builds, commits finished tiles, evicts stale tiles.
+    /// Advances time, schedules builds, commits finished tiles, evicts stale tiles. Builds again the resident tiles
+    /// whose static geometry has changed, streamed or not (INavGeometryProvider::revision()).
     void update(double dt);
     /// Blocks until every wanted tile is built and committed (tools / tests).
     void flush(double maxSeconds = 30.0);
+    /// Blocks until no worker reads the geometry any more: call it before the geometry changes. Builds that have not
+    /// started are given up; update() schedules them again, as well as the tiles that the change concerns.
+    void waitForBuilds();
 
     [[nodiscard]] const TileStreamerStats& stats() const noexcept;
     /// Current wanted set (sorted by priority), for debugging and tests.
