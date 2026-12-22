@@ -27,7 +27,9 @@ Order of tests (only resident data, nothing is built):
    (200 cm) of the goal → `DefinitelyBlocked` (`GoalInsideSolid`).
 3. O(1) **components** (HpaGraph): disconnected → `DefinitelyBlocked`. Uses obstacle-aware
    components for omniscient agents, static ones for `KnownMap_DynamicFog`; never for agents that
-   do not know the map.
+   do not know the map. A cut in the static map is certain (1.0, or 0.95 without omniscience); a cut
+   caused by an obstacle is worth 0.9, below the 0.99 that refuses a request without any search. The
+   start island is the one the agent can back out to when an obstacle covers it.
 4. Unknown / unstreamed territory along the straight line → `Uncertain_NeedsRefinement`.
 5. Bounded resident ray (≤ `maxRaySteps`, 160 by default) clear → `LikelyPassable` (0.97).
 6. Same island → `LikelyPassable` (0.85); connected through built tiles → `LikelyPassable` (0.8).

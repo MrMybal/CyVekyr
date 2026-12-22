@@ -46,6 +46,6 @@ Les fenêtres de trajet demandent aussi les tuiles absentes. `PathFlag_WaitingFo
 
 ## Obstacles et budgets {#obstacles}
 
-Ajoutez des obstacles boîte, cylindre, capsule ou convexes par `world.obstacles()`. Les dimensions sont en centimètres et `rotation` est un `cyskalyr::DQuat` ; cylindres et capsules sont dressés selon leur +Z local ; les plans convexes sont des `cyskalyr::DPlane` à normales sortantes (`signedDistance(plane, p) <= 0` à l’intérieur). Un changement géométrique découpe les tuiles concernées ; `setState` change un état de porte sans reconstruire sa géométrie.
+Ajoutez des obstacles boîte, cylindre, capsule ou convexes par `world.obstacles()`. Les dimensions sont en centimètres et `rotation` est un `cyskalyr::DQuat` ; cylindres et capsules sont dressés selon leur +Z local ; les plans convexes sont des `cyskalyr::DPlane` à normales sortantes (`signedDistance(plane, p) <= 0` à l’intérieur). Un changement géométrique découpe les tuiles concernées ; `setState` change un état de porte sans reconstruire sa géométrie. Les chemins actifs et les champs de flux suivent les deux : un chemin coupé est recalculé et porte `PathFlag_PathInvalidatedByDiscovery` ; une requête refusée est relancée après un changement.
 
 `pathBudgetMs` contrôle la recherche en file ; `commitBudgetMs` contrôle les commits de tuiles. Le reste de la frame a son propre coût. Consultez `frameStats()` et les compteurs du streamer. Pour les replays, utilisez un pas fixe et `TileStreamerConfig::deterministic = true` ; la disponibilité asynchrone dépend de l’ordonnancement.

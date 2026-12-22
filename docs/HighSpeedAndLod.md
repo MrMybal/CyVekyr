@@ -26,7 +26,13 @@ radius plus 4 800 cm.
 Everything runs inside `step(budgetMs)` through `PathQueue` (priority + round-robin, jobs receive
 deadlines; jobs blocked on streaming *wait* instead of spinning). Missing window tiles are requested
 from the `TileStreamer`. When the agent consumes half of the refined window, the window slides.
-If tiles were streamed since the macro route was computed, it is refreshed first.
+If tiles of the macro route changed since it was computed, it is refreshed first.
+
+A search never outlives its tiles: `FineSearch` reports `Outdated` when a tile it has entered was
+rebuilt or re-cut between two slices, and the request is planned again. After 8 such plans in a row,
+the next one runs in one slice, even beyond the budget. The refined path is tested again ahead of the
+agent whenever an obstacle near it moves or changes state; a failed request is searched again after
+such a change.
 
 Measured on a 2 000 000 cm (20 km) strip with 9 walls (one run, Windows x64, MSVC Release): LOD 1
 in 0.038 ms (2 expansions), 209 sliding refinements, `ExactReady` at the goal, mean step 0.056 ms,

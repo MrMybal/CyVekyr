@@ -46,6 +46,6 @@ Path windows request missing tiles too. `PathFlag_WaitingForTiles` indicates a s
 
 ## Obstacles and budgets {#obstacles}
 
-Add box, cylinder, capsule or convex obstacles through `world.obstacles()`. Sizes are in centimetres and `rotation` is a `cyskalyr::DQuat`; cylinders and capsules stand along their local +Z; convex planes are `cyskalyr::DPlane` with outward normals (`signedDistance(plane, p) <= 0` inside). Geometry changes cut affected tiles; `setState` changes a door state without rebuilding its geometry.
+Add box, cylinder, capsule or convex obstacles through `world.obstacles()`. Sizes are in centimetres and `rotation` is a `cyskalyr::DQuat`; cylinders and capsules stand along their local +Z; convex planes are `cyskalyr::DPlane` with outward normals (`signedDistance(plane, p) <= 0` inside). Geometry changes cut affected tiles; `setState` changes a door state without rebuilding its geometry. Active paths and flow fields follow both: a path that gets cut is planned again and carries `PathFlag_PathInvalidatedByDiscovery`; a request that failed is searched again after a change.
 
 `pathBudgetMs` controls queued path work; `commitBudgetMs` controls tile commits. Other frame work has its own cost. Inspect `frameStats()` and streamer counters. For replay, use a fixed step and `TileStreamerConfig::deterministic = true`; async availability depends on scheduling.

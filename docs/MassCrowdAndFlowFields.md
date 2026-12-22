@@ -5,10 +5,12 @@
 - **Macro layer**: reverse Dijkstra from the goal over the macro graph (islands + optimistic
   unknown tiles) — distance and next hop per macro node.
 - **Fine layer**: per tile, lazily, Dijkstra over the tile's fine nodes seeded by downhill exits
-  toward cheaper macro nodes — a steering target per polygon / face / leaf.
+  toward cheaper macro nodes — a steering target per polygon / face / leaf. Inside a tile, an agent
+  never enters an island farther from the goal than its own, so the field has no local minimum.
 - `direction()` is const, thread-safe and allocation-free; a missing fine tile falls back to the
   macro layer and is pushed into a lock-free ring processed by `processRequests()` (called by
-  `CrowdSimulator::prepare`). `refreshStale()` recomputes fields whose domain changed.
+  `CrowdSimulator::prepare`). `refreshStale()` recomputes the fields whose tiles,
+  obstacle states or beliefs changed (`FlowField::stale()`), then the fine tiles they had.
 
 ## Crowd (`CrowdSimulator`)
 

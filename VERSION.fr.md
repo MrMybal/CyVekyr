@@ -2,6 +2,40 @@
 
 Version des sources : **0.2.3**. Aucun statut Alpha, Beta ou Stable n’est établi pour cette version.
 
+## Changements depuis la 0.2.3 (corrections d’audit, non publiées)
+
+Aucun format de fichier ne change et rien n’est à recuire. Un programme qui ne fait qu’appeler CyVekyr
+se compile sans changement, sauf s’il appelle `smoothPath()` ou `smoothMixedPath()`. Les chemins et les
+résultats de foule diffèrent là où l’un des défauts ci-dessous se produisait.
+
+**API**
+
+- `INavDomain` : `smoothPath()` renvoie un `bool` (faux : corridor périmé) et prend le filtre d’obstacles
+  de la recherche ; nouvelles fonctions `tileRevision()`, `obstacleRevisionSynced()`,
+  `closestPointOnNode()` (toutes avec une version par défaut) et `locateFree()`. `smoothMixedPath()`
+  change de la même façon ; nouvelle fonction `prependEscape()`.
+- `SearchStatus::Outdated` et `FineSearch::checkOutdated()` : une tuile visitée par une recherche découpée
+  a été reconstruite entre deux étapes ; relocaliser les deux extrémités et refaire `begin()`.
+  `ISearchGraph` a deux fonctions facultatives, `revision()` et `tileRevision()`.
+- `DynamicObstacleSet::changeRevision()` et `changedRegionsSince()` (géométrie et états) ;
+  `HpaGraph::departureNode()` ; `FlowField::stale()` et `computedTiles()`.
+
+**Portes, caisses et tuiles qui changent**
+
+- Le lissage d’un chemin 3D ne traverse plus les portes fermées.
+- Un agent avec une caisse contre lui, ou debout dans la marge d’une porte fermée, reçoit un chemin qui
+  commence par sortir de l’obstacle. `quickPassabilityProbe` annonce une coupure due à un obstacle avec une
+  confiance de 0,9 au lieu de 1,0, pour que `request()` cherche quand même.
+- Un chemin coupé par une porte qui se ferme ou un obstacle qui arrive est recalculé et marqué
+  `PathFlag_PathInvalidatedByDiscovery`, y compris pour les requêtes sans vue ou omniscientes. S’il ne reste
+  aucun passage, la requête échoue et ses points fins sont effacés ; elle est relancée dès que quelque chose
+  change. `LayeredKnowledgeView::revision()` suit les vrais obstacles en mode omniscient.
+- Les champs de flux suivent les portes et ce que croit leur vue ; les agents de la foule ne font plus
+  demi-tour dans l’embrasure d’une porte ouverte de la tuile du but.
+- Une recherche étalée sur plusieurs images est reprise quand ses tuiles changent, au lieu de renvoyer des
+  segments à travers les murs. Après 8 reprises de suite, la suivante s’exécute d’un trait, même au-delà du
+  budget de l’image.
+
 ## Changements depuis la 0.2.2 (mise à jour des dépendances)
 
 Les en-têtes et fonctions publics sont ceux de la 0.2.2 (`find_package(CyVekyr 0.2 CONFIG REQUIRED)`

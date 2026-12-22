@@ -2,6 +2,39 @@
 
 Source version: **0.2.3**. No Alpha, Beta or Stable designation is established for this version.
 
+## Changes since 0.2.3 (audit fixes, not released)
+
+No file format changes and nothing has to be baked again. Programs that only call CyVekyr build
+unchanged, except where they call `smoothPath()` or `smoothMixedPath()`. Paths and crowd results
+differ wherever one of the defects below was met.
+
+**API**
+
+- `INavDomain`: `smoothPath()` returns `bool` (false: outdated corridor) and takes the obstacle filter
+  of the search; new `tileRevision()`, `obstacleRevisionSynced()`, `closestPointOnNode()` (all with a
+  default) and `locateFree()`. `smoothMixedPath()` changes the same way; new `prependEscape()`.
+- `SearchStatus::Outdated` and `FineSearch::checkOutdated()`: a tile entered by a sliced search was
+  rebuilt between two steps; locate both ends and `begin()` again. `ISearchGraph` has optional
+  `revision()` and `tileRevision()`.
+- `DynamicObstacleSet::changeRevision()` and `changedRegionsSince()` (geometry and states);
+  `HpaGraph::departureNode()`; `FlowField::stale()` and `computedTiles()`.
+
+**Doors, crates and tiles that change**
+
+- The smoothing of a 3D path no longer cuts through closed doors.
+- An agent with a crate against it, or standing in the margin of a closed door, gets a path that first
+  backs out of the obstacle. `quickPassabilityProbe` reports a cut caused by an obstacle with a
+  confidence of 0.9 instead of 1.0, so that `request()` still searches.
+- A path cut by a door that closes or an obstacle that arrives is planned again and flagged
+  `PathFlag_PathInvalidatedByDiscovery`, for requests without a view and omniscient ones too. If no way
+  is left, the request fails and its refined points are dropped; it is searched again when something
+  changes. `LayeredKnowledgeView::revision()` follows the true obstacles when omniscient.
+- Flow fields follow the doors and what their view believes; crowd agents no longer turn back in an
+  open doorway of the goal tile.
+- A search spread over several frames is planned again when its tiles change, instead of returning
+  segments through walls. After 8 plans dropped in a row the next one runs in one slice, even beyond
+  the frame budget.
+
 ## Changes since 0.2.2 (dependency update)
 
 The public headers and functions are those of 0.2.2 (`find_package(CyVekyr 0.2 CONFIG REQUIRED)`
