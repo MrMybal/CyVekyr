@@ -157,6 +157,19 @@ double DynamicObstacleSet::signedDistance(ObstacleId id, const DVec3& p) const {
     return d ? signedDistance(*d, p) : 1e300;
 }
 
+double DynamicObstacleSet::distanceTo(const ObstacleDesc& desc, const DVec3& a, const DVec3& b, double radius) {
+    // Sphere tracing along the segment.
+    const double len = distance(a, b);
+    double t = 0.0;
+    for (int it = 0; it < 64 && t <= len; ++it) {
+        const DVec3 p = len > 0.0 ? lerp(a, b, t / len) : a;
+        const double d = signedDistance(desc, p) - radius;
+        if (d <= 1e-2) return t;
+        t += d > 5.0 ? d : 5.0;
+    }
+    return -1.0;
+}
+
 DAabb DynamicObstacleSet::bounds(ObstacleId id) const {
     const Slot* s = slot(id);
     return s ? s->bounds : DAabb{};

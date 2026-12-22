@@ -160,6 +160,8 @@ CyVekyr's kernels as it caps CySkalyr's.
 - Surface crowd agents are re-projected in `prepare()`, not in the hot loop; the Surface domain has a
   single resolution level.
 - Closed hollow meshes generate sealed interior islands (never routed through).
+- The Surface domain follows welded faces: a wall that merely stands on a continuous floor does not cut the
+  floor, paths and rays go on under it. Weld it, or make it an obstacle.
 - Fine flow-field targets aim at neighbouring node centres (agents slide along walls).
 - One obstacle id per walkable span (the lowest id wins where obstacles overlap).
 - SVE uses the NEON kernels.

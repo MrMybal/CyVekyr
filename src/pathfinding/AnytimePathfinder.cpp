@@ -517,6 +517,11 @@ struct AnytimePathfinder::Impl {
             if (std::none_of(near.begin(), near.end(), [&](ObstacleId o) { return d.obstacleBlocks(o, r.s.desc.view); })) continue;
             const NavRaycastHit hit = d.raycast(a, w[i].position, r.s.desc.view, 1u << 16);
             if (hit.blocked && hit.obstacle != kNoObstacle) return true;
+            // Over tiles evicted since: the path keeps a whole radius away from the obstacles that it knew.
+            if (hit.unknown && obs->segmentHit(a, w[i].position, r.s.desc.profile.radius * 0.5,
+                                               [&](ObstacleId o) { return d.obstacleBlocks(o, r.s.desc.view); }) != kNoObstacle) {
+                return true;
+            }
         }
         return false;
     }

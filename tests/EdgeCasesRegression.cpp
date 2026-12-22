@@ -400,4 +400,51 @@ TEST_CASE("EdgeCases.RoutesAvoidDangers") {
     }
 }
 
+// B21: in flight, one tile that was not built hid the walls before it.
+TEST_CASE("EdgeCases.RaysStopAtTheFirstThing") {
+    TriangleMeshProvider geo;
+    geo.addQuad({0, 0, 0}, {19190, 0, 0}, {19190, 6390, 0}, {0, 6390, 0}, 12, 4);
+    geo.addBox({1500, 4000, 1000}, {50, 2300, 1000});
+    geo.setWorldBounds(DAabb({0, 0, -100}, {19190, 6390, 6000}));
+    geo.build();
+    const UniformGravity gravity;
+    for (const LocomotionDomain kind : {LocomotionDomain::Ground, LocomotionDomain::Surface, LocomotionDomain::Volumetric3D}) {
+        DynamicObstacleSet obstacles;
+        std::unique_ptr<INavDomain> domain;
+        if (kind == LocomotionDomain::Ground) domain = std::make_unique<GroundNavMesh>(geo, gravity, GroundNavConfig{}, &obstacles);
+        if (kind == LocomotionDomain::Surface) domain = std::make_unique<SurfaceNavGraph>(geo, SurfaceNavConfig{}, &obstacles);
+        if (kind == LocomotionDomain::Volumetric3D) domain = std::make_unique<VolumetricSvo>(geo, SvoConfig{}, &obstacles);
+        const double z = kind == LocomotionDomain::Volumetric3D ? 500.0 : 0.0;
+        // Built up to x = 6400, and again from 12 800 on.
+        (void)domain->buildTilesInRegion(DAabb({10, 10, -50}, {6300, 6300, 700}));
+        (void)domain->buildTilesInRegion(DAabb({12900, 10, -50}, {19100, 6300, 700}));
+        REQUIRE(!domain->isTileBuilt(domain->tileAt({9600, 3000, z}, 0)));
+        const auto cast = [&](double x0, double x1, double y) { return domain->raycast({x0, y, z}, {x1, y, z}, nullptr, 1u << 20); };
+        const auto check = [&](const char* what, const NavRaycastHit& hit, bool blocked, bool unknown, ObstacleId obstacle, double length, double clear) {
+            CHECK_MSG(hit.blocked == blocked && hit.unknown == unknown && hit.obstacle == obstacle, "%s, %s: blocked %d, unknown %d, obstacle %u",
+                      toString(kind), what, hit.blocked, hit.unknown, hit.obstacle);
+            CHECK_MSG(cyskalyr::abs(hit.fraction * length - clear) < 160.0, "%s, %s: clear for %.0f cm", toString(kind), what, hit.fraction * length);
+        };
+        const bool walls = kind != LocomotionDomain::Surface; // it follows the floor under a wall that only stands on it
+        if (walls) check("wall, then unbuilt", cast(200, 9000, 4000), true, false, kNoObstacle, 8800, 1200);
+        check("unbuilt, then wall", cast(9000, 200, 4000), false, true, kNoObstacle, 8800, 0);
+        check("unbuilt further on", cast(2000, 9000, 4000), false, true, kNoObstacle, 7000, 4400);
+        check("nothing", cast(2000, 6000, 4000), false, false, kNoObstacle, 4000, 4000);
+        ObstacleDesc crate;
+        crate.halfExtents = {100, 100, 600};
+        crate.center = {5000, 4000, 550};
+        const ObstacleId far = obstacles.add(crate);
+        crate.center = {3500, 4000, 550};
+        const ObstacleId near = obstacles.add(crate); // the higher number of the two
+        crate.center = {14000, 4000, 550};
+        (void)obstacles.add(crate);
+        (void)domain->syncObstacles();
+        check("two crates", cast(2000, 6000, 4000), true, false, near, 4000, 1350);
+        check("two crates, the other way", cast(6000, 2000, 4000), true, false, far, 4000, 850);
+        if (walls) check("wall, then crates", cast(200, 6000, 4000), true, false, kNoObstacle, 5800, 1200);
+        check("crate, then unbuilt", cast(2000, 9000, 4000), true, false, near, 7000, 1350);
+        check("unbuilt, then crate", cast(5500, 15000, 4000), false, true, kNoObstacle, 9500, 900);
+    }
+}
+
 CYV_TEST_MAIN()

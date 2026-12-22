@@ -810,12 +810,13 @@ NavRaycastHit VolumetricSvo::raycast(const DVec3& a, const DVec3& b, const INavQ
     seg.expand(b);
     const TileKey k0 = tileAt(seg.lower, 0), k1 = tileAt(seg.upper, 0);
     const cyskalyr::DRaySlabs slabs = cyskalyr::raySlabs(cyskalyr::DSegment{a, b});
-    double best = 1e300;
+    double wall = 1e300, unbuilt = 1e300;
     for (i32 z = k0.z; z <= k1.z; ++z) {
         for (i32 y = k0.y; y <= k1.y; ++y) {
             for (i32 x = k0.x; x <= k1.x; ++x) {
                 if (hit.steps++ >= maxSteps) {
-                    hit.unknown = true;
+                    hit.unknown = true; // the tiles are not met in the order of the ray: nothing is known to be clear
+                    hit.fraction = 0.0;
                     return hit;
                 }
                 TileKey k;
@@ -827,29 +828,27 @@ NavRaycastHit VolumetricSvo::raycast(const DVec3& a, const DVec3& b, const INavQ
                 if (!span) continue;
                 const u8 l = impl_->bestLevel(k);
                 if (l == 0xFF) {
-                    hit.unknown = true;
-                    best = std::min(best, span.entry);
+                    unbuilt = std::min(unbuilt, span.entry);
                     continue;
                 }
-                best = std::min(best, Impl::segmentHit(*impl_->tile(k.withLevel(l)), slabs));
+                wall = std::min(wall, Impl::segmentHit(*impl_->tile(k.withLevel(l)), slabs));
             }
         }
     }
+    double obstacle = 1e300;
+    ObstacleId id = kNoObstacle;
     if (impl_->obstacles && impl_->obstacles->size() > 0) {
-        const ObstacleId id = impl_->obstacles->segmentHit(a, b, impl_->cfg.agentRadius,
-                                                           [&](ObstacleId o) { return obstacleBlocks(o, filter); });
-        if (id != kNoObstacle) {
-            hit.obstacle = id;
-            hit.blocked = true;
-        }
+        double clear = 1.0;
+        id = impl_->obstacles->closestHit(a, b, impl_->cfg.agentRadius, [&](ObstacleId o) { return obstacleBlocks(o, filter); }, clear);
+        if (id != kNoObstacle) obstacle = clear;
     }
-    if (best < 1e299) {
-        if (!hit.unknown) hit.blocked = true;
-        hit.fraction = best;
-    } else {
-        hit.unknown = false;
-        hit.fraction = hit.blocked ? 0.0 : 1.0;
-    }
+    // Only what the ray meets first counts, as in the other domains.
+    const double first = std::min({wall, unbuilt, obstacle});
+    if (first > 1e299) return hit;
+    hit.fraction = first;
+    hit.blocked = wall == first || obstacle == first;
+    hit.unknown = !hit.blocked;
+    if (wall != first && obstacle == first) hit.obstacle = id;
     return hit;
 }
 

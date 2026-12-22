@@ -64,6 +64,10 @@ public:
     /// Segment vs obstacles (sphere-swept by `radius`); returns first blocking id per `blocking(id)`.
     template <typename BlockingFn>
     ObstacleId segmentHit(const cyskalyr::DVec3& a, const cyskalyr::DVec3& b, double radius, BlockingFn&& blocking) const;
+    /// The blocking obstacle that the segment meets first (the lowest id of those met at the same place), and the
+    /// clear fraction of the segment before it (1 if there is none).
+    template <typename BlockingFn>
+    ObstacleId closestHit(const cyskalyr::DVec3& a, const cyskalyr::DVec3& b, double radius, BlockingFn&& blocking, double& fraction) const;
 
     /// Geometry revision (add / remove / move). State changes bump stateRevision() only.
     [[nodiscard]] cysokl::u64 revision() const noexcept { return revision_; }
@@ -115,6 +119,8 @@ private:
     /// Lowest id whose bounds overlap `region` and for which hit(id) is true.
     template <typename HitFn>
     ObstacleId lowestHit(const cyskalyr::DAabb& region, HitFn&& hit) const;
+    /// Distance from `a` along [a, b] to an obstacle (sphere-swept by `radius`), below 0 if it is not met.
+    [[nodiscard]] static double distanceTo(const ObstacleDesc& desc, const cyskalyr::DVec3& a, const cyskalyr::DVec3& b, double radius);
 
     struct Dirty {
         cysokl::u64 revision; ///< revision() after the change
@@ -162,20 +168,30 @@ ObstacleId DynamicObstacleSet::segmentHit(const cyskalyr::DVec3& a, const cyskal
     seg.expand(a);
     seg.expand(b);
     seg = cyskalyr::inflated(seg, radius);
-    const double len = distance(a, b);
-    return lowestHit(seg, [&](ObstacleId id) {
+    return lowestHit(seg, [&](ObstacleId id) { return blocking(id) && distanceTo(slots_[slotOf(id)].desc, a, b, radius) >= 0.0; });
+}
+
+template <typename BlockingFn>
+ObstacleId DynamicObstacleSet::closestHit(const cyskalyr::DVec3& a, const cyskalyr::DVec3& b, double radius, BlockingFn&& blocking,
+                                          double& fraction) const {
+    cyskalyr::DAabb seg;
+    seg.expand(a);
+    seg.expand(b);
+    seg = cyskalyr::inflated(seg, radius);
+    ObstacleId closest = kNoObstacle;
+    double best = 0.0;
+    (void)lowestHit(seg, [&](ObstacleId id) {
         if (!blocking(id)) return false;
-        // Sphere tracing along the segment.
-        const ObstacleDesc& desc = slots_[slotOf(id)].desc;
-        double t = 0.0;
-        for (int it = 0; it < 64 && t <= len; ++it) {
-            const cyskalyr::DVec3 p = len > 0.0 ? lerp(a, b, t / len) : a;
-            const double d = signedDistance(desc, p) - radius;
-            if (d <= 1e-2) return true;
-            t += d > 5.0 ? d : 5.0;
+        const double t = distanceTo(slots_[slotOf(id)].desc, a, b, radius);
+        if (t >= 0.0 && (closest == kNoObstacle || t < best || (t == best && id < closest))) {
+            closest = id;
+            best = t;
         }
-        return false;
+        return false; // see them all
     });
+    const double len = distance(a, b);
+    fraction = closest == kNoObstacle ? 1.0 : len > 0.0 ? best / len : 0.0;
+    return closest;
 }
 
 } // namespace cyvekyr

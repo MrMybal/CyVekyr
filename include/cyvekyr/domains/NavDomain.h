@@ -111,11 +111,12 @@ struct FineEdge {
     cysokl::u8 flags = FineEdge_None;
 };
 
+/// What the ray meets first: a wall, an obstacle or a tile that is not built.
 struct NavRaycastHit {
     bool blocked = false;
     bool unknown = false;      ///< Ray entered an unbuilt tile before ending (no verdict past it).
     double fraction = 1.0;     ///< Clear fraction of the segment.
-    ObstacleId obstacle = kNoObstacle;
+    ObstacleId obstacle = kNoObstacle; ///< When it is what blocks.
     cysokl::u32 steps = 0;
 };
 

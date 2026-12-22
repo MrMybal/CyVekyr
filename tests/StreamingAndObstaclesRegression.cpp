@@ -357,6 +357,69 @@ TEST_CASE("Geometry.RefusedPathFindsItsWayOnceTheWallIsGone") {
     CHECK(world.pathfinder().get(path)->stage == PathStage::Complete);
 }
 
+// What lands on a path beyond the tiles that are still resident counts too, at once for an obstacle, and for a wall
+// once its tile is there again.
+TEST_CASE("Geometry.PathsOverEvictedTiles") {
+    for (const LocomotionDomain kind : {LocomotionDomain::Ground, LocomotionDomain::Volumetric3D}) {
+        const bool air = kind == LocomotionDomain::Volumetric3D;
+        const double h = air ? 3000.0 : 0.0;
+        for (const bool wall : {false}) {
+            ChangingGeometry geo;
+            for (TriangleMeshProvider* g : {&geo.with, &geo.without}) {
+                addFloor(*g, 0, 0, 25590, 6390, 0.0);
+                g->setWorldBounds(DAabb({10, 10, -100}, {25590, 6390, 6300}));
+            }
+            geo.with.addBox({16000, 3000, h}, {200, 1000, 1000});
+            geo.with.build();
+            geo.without.build();
+            geo.wall = false;
+            geo.saysWhere = true;
+            geo.where = DAabb({15800, 2000, h - 1000}, {16200, 4000, h + 1000});
+            NavWorldDesc desc;
+            desc.geometry = &geo;
+            desc.enableGround = !air;
+            desc.enableVolumetric = air;
+            desc.streaming.deterministic = true;
+            NavWorld world(desc);
+            INavDomain& domain = *world.domain(kind);
+            (void)domain.buildTilesInRegion(geo.worldBounds());
+            PathRequestDesc request;
+            request.start = {1000, 3000, h};
+            request.goal = {24000, 3000, h};
+            request.profile.domain = kind;
+            request.profile.refineWindowTiles = 20;
+            const PathRequestId path = world.requestPath(request);
+            for (int i = 0; i < 60; ++i) world.update(1.0 / 60.0);
+            const PathState* s = world.pathfinder().get(path);
+            REQUIRE(s->stage == PathStage::Complete && s->refined.size() == 2);
+            std::vector<TileKey> tiles;
+            domain.builtTiles(tiles);
+            for (const TileKey& k : tiles) {
+                if (domain.tileBounds(k).lower.x > 12000.0) domain.evictTile(k);
+            }
+            for (int i = 0; i < 5; ++i) world.update(1.0 / 60.0);
+            CHECK(s->stage == PathStage::Complete && s->replans == 0); // nothing has changed there
+            if (wall) {
+                geo.wall = true;
+                ++geo.changes;
+                for (int i = 0; i < 5; ++i) world.update(1.0 / 60.0);
+                (void)domain.buildTilesInRegion(geo.worldBounds());
+            } else {
+                ObstacleDesc crate;
+                crate.center = {16000, 3000, h + 95.0};
+                crate.halfExtents = {200, 1000, 100};
+                (void)world.obstacles().add(crate);
+            }
+            for (int i = 0; i < 120; ++i) world.update(1.0 / 60.0);
+            CHECK_MSG((s->flags & PathFlag_PathInvalidatedByDiscovery) != 0, "%s, wall %d: not seen", toString(kind), wall);
+            CHECK(s->stage == PathStage::Complete && s->refined.size() > 2);
+            for (std::size_t i = 1; i < s->refined.size(); ++i) {
+                CHECK(domain.lineOfSight(s->refined[i - 1].position, s->refined[i].position, nullptr));
+            }
+        }
+    }
+}
+
 // The world grows, then shrinks: macro graphs and flow fields follow its bounds.
 TEST_CASE("Geometry.WorldThatGrows") {
     ChangingGeometry geo;
