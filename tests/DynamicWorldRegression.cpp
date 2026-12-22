@@ -14,6 +14,8 @@
 
 #include <cyskalyr/core/Math.h>
 
+#include <algorithm>
+
 using cyskalyr::DAabb;
 using cyskalyr::DVec3;
 
@@ -278,10 +280,8 @@ TEST_CASE("DynamicWorld.CrateDroppedOnThePathInvalidatesIt") {
         for (int i = 0; i < 30; ++i) world.update(1.0 / 60.0);
         CHECK_MSG(s->replans == 1, "domain %s: %u replan(s)", toString(kind), s->replans);
         CHECK(blockedSegments(domain, s->refined) == 0);
-        if (!air) { // in the air the crate still closes the whole octree leaf it touches
-            REQUIRE(s->stage == PathStage::Complete);
-            CHECK(distance(s->refined.front().position, DVec3{3000, 3100, h}) < 5.0);
-        }
+        REQUIRE(s->stage == PathStage::Complete);
+        CHECK(distance(s->refined.front().position, DVec3{3000, 3100, h}) < 5.0);
         (void)world.obstacles().remove(behind);
     }
 }
@@ -507,6 +507,70 @@ TEST_CASE("DynamicWorld.CrowdAgentKeepsItsWayWhileTilesChange") {
         CHECK_MSG(distance(last, goal) <= 150.0, "crate %s: stopped at (%.0f, %.0f)", moving ? "moving" : "still", last.x, last.y);
     }
     CHECK_MSG(travelled[1] < travelled[0] * 1.05, "travelled %.0f cm, %.0f cm when nothing moves", travelled[1], travelled[0]);
+}
+
+// B7: a one-metre crate closed the whole 64 m leaf of an empty sky.
+TEST_CASE("DynamicWorld.CrateOnlyClosesTheAirAroundIt") {
+    TriangleMeshProvider geo;
+    geo.setWorldBounds(DAabb({0, 0, 0}, {19199, 6399, 6399}));
+    geo.addBox({100, 100, 5}, {50, 50, 5});
+    geo.build();
+    DynamicObstacleSet obstacles;
+    VolumetricSvo svo(geo, {}, &obstacles);
+    svo.buildTilesInRegion(geo.worldBounds());
+    const TileKey middle = svo.tileAt({9600, 200, 200});
+    const cysokl::u32 emptyNodes = svo.nodeCount(middle);
+    const auto fly = [&](const DVec3& a, const DVec3& b, const char* what) {
+        const FinePathResult r = findFinePath(svo, a, b);
+        CHECK_MSG(r.found, "%s: no path", what);
+        CHECK_MSG(blockedSegments(svo, r.waypoints) == 0, "%s: %d blocked segment(s)", what, blockedSegments(svo, r.waypoints));
+        CHECK_MSG(r.length < distance(a, b) * 1.10, "%s: length %.0f cm for %.0f", what, r.length, distance(a, b));
+    };
+    ObstacleDesc crate;
+    crate.center = {9600, 200, 200};
+    const ObstacleId id = obstacles.add(crate);
+    (void)svo.syncObstacles();
+    fly({7000, 3200, 3200}, {12000, 3200, 3200}, "crate in the corner, inside the tile");
+    fly({3000, 3200, 3200}, {16000, 3200, 3200}, "crate in the corner, across the tile");
+    fly({7000, 250, 250}, {12000, 250, 250}, "round the crate");
+    // Across a tile border, then away: the tile gets its single empty node back.
+    REQUIRE(obstacles.setTransform(id, {6400, 3200, 3200}, {}));
+    (void)svo.syncObstacles();
+    fly({3000, 3200, 3200}, {16000, 3200, 3200}, "crate on a tile border");
+    // Every link has its way back, between split and whole leaves, inside a tile and across the border.
+    std::vector<FineNodeRef> nodes;
+    svo.fineNodesInBox(geo.worldBounds(), 0, nodes);
+    CHECK(nodes.size() > 60);
+    std::vector<FineEdge> there, back;
+    for (const FineNodeRef& n : nodes) {
+        there.clear();
+        svo.fineNeighbors(n, there);
+        CHECK(there.size() >= 3);
+        for (const FineEdge& e : there) {
+            back.clear();
+            svo.fineNeighbors(e.to, back);
+            CHECK(std::count_if(back.begin(), back.end(), [&](const FineEdge& b) { return b.to == n; }) == 1);
+        }
+    }
+    crate.center = {9600, 3200, 3200};
+    crate.halfExtents = {50, 1200, 1200};
+    const ObstacleId panel = obstacles.add(crate);
+    (void)svo.syncObstacles();
+    NavLocation inPanel;
+    REQUIRE(svo.locate({9600, 3200, 3200}, 50.0, inPanel));
+    CHECK(svo.fineNodeObstacle(inPanel.node) == panel);
+    fly({3000, 3200, 3200}, {16000, 3200, 3200}, "round a 24 m panel");
+    REQUIRE(obstacles.setState(panel, ObstacleState::Open));
+    fly({7000, 3200, 3200}, {12000, 3200, 3200}, "through the open panel");
+    REQUIRE(obstacles.remove(id) && obstacles.remove(panel));
+    (void)svo.syncObstacles();
+    CHECK_MSG(svo.nodeCount(middle) == emptyNodes, "%u nodes left, %u at first", svo.nodeCount(middle), emptyNodes);
+    // A tile built after the crate knows it too.
+    crate.halfExtents = {50, 50, 50};
+    (void)obstacles.add(crate);
+    (void)svo.syncObstacles();
+    REQUIRE(svo.buildTileNow(middle));
+    fly({7000, 3200, 3200}, {12000, 3200, 3200}, "tile built after the crate");
 }
 
 CYV_TEST_MAIN()

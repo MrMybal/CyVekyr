@@ -34,6 +34,7 @@ struct SvoNode {
     u16 x = 0, y = 0, z = 0;
     u8 depth = 0;
     u8 blocked = 0;
+    [[nodiscard]] bool operator==(const SvoNode&) const = default;
 };
 
 struct Bnd {
@@ -50,11 +51,16 @@ struct SvoTile final : TileBuildData {
     u8 D = 6;
     double unit = 100.0;
     DVec3 minCorner{};
-    std::vector<SvoNode> nodes;
-    std::vector<u32> leaves;   ///< free leaf -> node
+    std::vector<SvoNode> nodes; ///< static octree, then the nodes that split the leaves touched by obstacles
+    u32 staticNodes = 0;
+    std::vector<u32> leaves;   ///< free leaf -> node: the static leaves, then the parts of the split ones
+    u32 staticLeaves = 0;
+    std::vector<u32> split;    ///< static nodes split for the obstacles (their leaf ids are out of use)
+    std::vector<ObstacleId> leafObstacle; ///< lowest obstacle touching the leaf
+    std::vector<u32> tagged;   ///< leaves with an obstacle
     std::vector<u32> nodeLeaf; ///< node -> free leaf index or kNone
-    std::vector<u32> adjStart, adj;
-    std::vector<std::pair<u32, FineNodeRef>> ext;
+    std::vector<u32> adjStart, adj;                 ///< links between static leaves
+    std::vector<std::pair<u32, FineNodeRef>> ext;   ///< links to the static leaves of the neighbours
     std::array<std::vector<Bnd>, 6> boundary;
     std::vector<u32> leafIsland;
     std::vector<SIsland> islands;
@@ -65,6 +71,8 @@ struct SvoTile final : TileBuildData {
         const DVec3 mn = minCorner + DVec3{n.x * unit, n.y * unit, n.z * unit};
         return DAabb(mn, mn + DVec3{s, s, s});
     }
+    /// The id names a leaf that is in use (not one that obstacles have split).
+    [[nodiscard]] bool live(u32 leaf) const { return leaf < leaves.size() && nodes[leaves[leaf]].firstChild == 0; }
     [[nodiscard]] DVec3 leafCenter(u32 leaf) const { return nodeBox(nodes[leaves[leaf]]).center(); }
 };
 
@@ -166,106 +174,205 @@ struct VolumetricSvo::Impl {
                 t->nodes[it.node].blocked = 1;
                 continue;
             }
-            const u32 first = static_cast<u32>(t->nodes.size());
-            t->nodes[it.node].firstChild = first;
-            const u16 half = static_cast<u16>(t->sizeUnits(n) / 2);
-            for (u32 ci = 0; ci < 8; ++ci) {
-                SvoNode ch;
-                ch.depth = static_cast<u8>(n.depth + 1);
-                ch.x = static_cast<u16>(n.x + ((ci & 1) ? half : 0));
-                ch.y = static_cast<u16>(n.y + ((ci & 2) ? half : 0));
-                ch.z = static_cast<u16>(n.z + ((ci & 4) ? half : 0));
-                t->nodes.push_back(ch);
-            }
+            const u32 first = splitNode(*t, it.node);
             for (u32 ci = 0; ci < 8; ++ci) stack.push_back(Item{first + ci, inside});
         }
-        // Free leaves.
-        t->nodeLeaf.assign(t->nodes.size(), kNone);
-        for (u32 i = 0; i < t->nodes.size(); ++i) {
-            if (t->nodes[i].firstChild == 0 && !t->nodes[i].blocked) {
-                t->nodeLeaf[i] = static_cast<u32>(t->leaves.size());
-                t->leaves.push_back(i);
-            }
+        t->staticNodes = static_cast<u32>(t->nodes.size());
+        deriveLeaves(*t);
+        t->buildMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        return t;
+    }
+
+    /// Eight children for a leaf; returns the first one.
+    static u32 splitNode(SvoTile& t, u32 node) {
+        const SvoNode n = t.nodes[node];
+        const u32 first = static_cast<u32>(t.nodes.size());
+        t.nodes[node].firstChild = first;
+        const u16 half = static_cast<u16>(t.sizeUnits(n) / 2);
+        for (u32 ci = 0; ci < 8; ++ci) {
+            SvoNode ch;
+            ch.depth = static_cast<u8>(n.depth + 1);
+            ch.x = static_cast<u16>(n.x + ((ci & 1) ? half : 0));
+            ch.y = static_cast<u16>(n.y + ((ci & 2) ? half : 0));
+            ch.z = static_cast<u16>(n.z + ((ci & 4) ? half : 0));
+            t.nodes.push_back(ch);
         }
-        // Internal adjacency + boundary faces.
-        const u32 N = 1u << t->D;
-        std::vector<std::pair<u32, u32>> pairs;
-        std::vector<u32> found;
-        for (u32 li = 0; li < t->leaves.size(); ++li) {
-            const SvoNode& n = t->nodes[t->leaves[li]];
-            const u32 s = t->sizeUnits(n);
-            const u32 lo[3] = {n.x, n.y, n.z};
-            const u32 hi[3] = {n.x + s, n.y + s, n.z + s};
-            for (int f = 0; f < 6; ++f) {
-                const int ax = kAxis[f];
-                const bool outside = kSign[f] > 0 ? hi[ax] >= N : lo[ax] == 0;
-                const int a1 = (ax + 1) % 3, a2 = (ax + 2) % 3;
-                if (outside) {
-                    t->boundary[static_cast<std::size_t>(f)].push_back(
-                        {li, static_cast<u16>(lo[a1]), static_cast<u16>(lo[a2]), static_cast<u16>(hi[a1]), static_cast<u16>(hi[a2])});
+        return first;
+    }
+
+    /// Splits the free leaves touched by obstacles down to the finest depth, so that a crate closes the air around
+    /// it and not a whole empty tile, and tags those leaves. The static leaves and their links are left alone: the
+    /// parts are numbered after them, and geometricNeighbors() finds their links in the octree. The cost depends on
+    /// the obstacles, not on the size of the tile. Returns true when leaf ids changed.
+    bool cutObstacles(SvoTile& t) const {
+        for (u32 l : t.tagged) t.leafObstacle[l] = kNoObstacle;
+        t.tagged.clear();
+        std::vector<ObstacleId> ids;
+        if (obstacles) obstacles->query(cyskalyr::inflated(grid3d::tileBounds(cfg.origin, cfg.tileSize, t.key), cfg.agentRadius), ids);
+        if (ids.empty() && t.split.empty()) return false;
+
+        const auto tail = t.nodes.begin() + static_cast<std::ptrdiff_t>(t.staticNodes);
+        const std::vector<SvoNode> oldTail(tail, t.nodes.end());
+        const std::vector<u32> oldSplit = std::move(t.split);
+        t.split.clear();
+        t.nodes.erase(tail, t.nodes.end());
+        for (u32 n : oldSplit) t.nodes[n].firstChild = 0;
+
+        struct Item {
+            u32 node;
+            std::vector<ObstacleId> ids; ///< ascending
+        };
+        std::vector<u32> island; // of the nodes added here
+        std::vector<std::pair<u32, ObstacleId>> tags; // finest free node, lowest obstacle
+        std::vector<Item> stack;
+        stack.push_back({0, std::move(ids)});
+        while (!stack.empty()) {
+            Item it = std::move(stack.back());
+            stack.pop_back();
+            const SvoNode n = t.nodes[it.node];
+            if (n.blocked) continue;
+            const DAabb box = t.nodeBox(n);
+            std::erase_if(it.ids, [&](ObstacleId id) { return !obstacles->touches(id, box, cfg.agentRadius); });
+            if (it.ids.empty()) continue;
+            u32 first = n.firstChild;
+            if (first == 0) {
+                if (n.depth == t.D) {
+                    tags.emplace_back(it.node, it.ids.front());
                     continue;
                 }
-                u32 qlo[3] = {lo[0], lo[1], lo[2]}, qhi[3] = {hi[0], hi[1], hi[2]};
-                if (kSign[f] > 0) {
-                    qlo[ax] = hi[ax];
-                    qhi[ax] = hi[ax] + 1;
+                const bool fixed = it.node < t.staticNodes;
+                if (fixed) t.split.push_back(it.node);
+                island.insert(island.end(), 8, fixed ? t.leafIsland[t.nodeLeaf[it.node]] : u32{island[it.node - t.staticNodes]});
+                first = splitNode(t, it.node);
+            }
+            for (u32 ci = 0; ci < 8; ++ci) stack.push_back({first + ci, it.ids});
+        }
+        const bool changed = t.split != oldSplit || !std::equal(t.nodes.begin() + static_cast<std::ptrdiff_t>(t.staticNodes), t.nodes.end(),
+                                                                oldTail.begin(), oldTail.end());
+        if (changed) {
+            t.leaves.resize(t.staticLeaves);
+            t.leafIsland.resize(t.staticLeaves);
+            t.nodeLeaf.resize(t.staticNodes);
+            for (u32 n = t.staticNodes; n < t.nodes.size(); ++n) {
+                const bool leaf = t.nodes[n].firstChild == 0;
+                t.nodeLeaf.push_back(leaf ? static_cast<u32>(t.leaves.size()) : kNone);
+                if (!leaf) continue;
+                t.leaves.push_back(n);
+                t.leafIsland.push_back(island[n - t.staticNodes]);
+            }
+            t.leafObstacle.resize(t.leaves.size(), kNoObstacle);
+        }
+        for (const auto& [node, id] : tags) {
+            t.leafObstacle[t.nodeLeaf[node]] = id;
+            t.tagged.push_back(t.nodeLeaf[node]);
+        }
+        return changed;
+    }
+
+    /// Unit box of the layer against face `f` of a node, on its outer side. False when it lies in the next tile
+    /// (the box is then in that tile's units).
+    static bool faceLayer(const SvoTile& t, const SvoNode& n, int f, u32 lo[3], u32 hi[3]) {
+        const u32 N = 1u << t.D, s = t.sizeUnits(n);
+        const u32 at[3] = {n.x, n.y, n.z};
+        for (int a = 0; a < 3; ++a) {
+            lo[a] = at[a];
+            hi[a] = at[a] + s;
+        }
+        const int ax = kAxis[f];
+        const bool outside = kSign[f] > 0 ? at[ax] + s >= N : at[ax] == 0;
+        if (kSign[f] > 0) lo[ax] = outside ? 0 : at[ax] + s;
+        else lo[ax] = (outside ? N : at[ax]) - 1;
+        hi[ax] = lo[ax] + 1;
+        return !outside;
+    }
+
+    static TileKey acrossFace(TileKey k, int f) {
+        if (kAxis[f] == 0) k.x += kSign[f];
+        if (kAxis[f] == 1) k.y += kSign[f];
+        if (kAxis[f] == 2) k.z += kSign[f];
+        return k;
+    }
+
+    /// Leaves sharing a face with `leaf`, read from the octrees: what adj and ext say while nothing is split.
+    template <typename Fn>
+    void geometricNeighbors(const SvoTile& t, u32 leaf, Fn&& fn) const {
+        const SvoNode& n = t.nodes[t.leaves[leaf]];
+        for (int f = 0; f < 6; ++f) {
+            u32 lo[3], hi[3];
+            const SvoTile* in = faceLayer(t, n, f, lo, hi) ? &t : tile(acrossFace(t.key, f));
+            if (in) visitLeaves(*in, lo, hi, [&](u32 nl) { fn(*in, nl); });
+        }
+    }
+
+    /// Leaves, their links, islands and borders, from the octree.
+    static void deriveLeaves(SvoTile& t) {
+        // Free leaves.
+        t.nodeLeaf.assign(t.nodes.size(), kNone);
+        for (u32 i = 0; i < t.nodes.size(); ++i) {
+            if (t.nodes[i].firstChild == 0 && !t.nodes[i].blocked) {
+                t.nodeLeaf[i] = static_cast<u32>(t.leaves.size());
+                t.leaves.push_back(i);
+            }
+        }
+        t.staticLeaves = static_cast<u32>(t.leaves.size());
+        t.leafObstacle.assign(t.leaves.size(), kNoObstacle);
+        // Internal adjacency + boundary faces.
+        std::vector<std::pair<u32, u32>> pairs;
+        for (u32 li = 0; li < t.leaves.size(); ++li) {
+            const SvoNode& n = t.nodes[t.leaves[li]];
+            for (int f = 0; f < 6; ++f) {
+                u32 lo[3], hi[3];
+                if (faceLayer(t, n, f, lo, hi)) {
+                    visitLeaves(t, lo, hi, [&](u32 nl) { pairs.emplace_back(li, nl); });
                 } else {
-                    qlo[ax] = lo[ax] - 1;
-                    qhi[ax] = lo[ax];
-                }
-                found.clear();
-                collect(*t, qlo, qhi, found);
-                for (u32 nl : found) {
-                    if (nl != li) pairs.emplace_back(li, nl);
+                    const int a1 = (kAxis[f] + 1) % 3, a2 = (kAxis[f] + 2) % 3;
+                    t.boundary[static_cast<std::size_t>(f)].push_back(
+                        {li, static_cast<u16>(lo[a1]), static_cast<u16>(lo[a2]), static_cast<u16>(hi[a1]), static_cast<u16>(hi[a2])});
                 }
             }
         }
         std::sort(pairs.begin(), pairs.end());
         pairs.erase(std::unique(pairs.begin(), pairs.end()), pairs.end());
-        t->adjStart.assign(t->leaves.size() + 1, 0);
-        for (const auto& pr : pairs) ++t->adjStart[pr.first + 1];
-        for (std::size_t i = 1; i < t->adjStart.size(); ++i) t->adjStart[i] += t->adjStart[i - 1];
-        t->adj.reserve(pairs.size());
-        for (const auto& pr : pairs) t->adj.push_back(pr.second);
+        t.adjStart.assign(t.leaves.size() + 1, 0);
+        for (const auto& pr : pairs) ++t.adjStart[pr.first + 1];
+        for (std::size_t i = 1; i < t.adjStart.size(); ++i) t.adjStart[i] += t.adjStart[i - 1];
+        t.adj.reserve(pairs.size());
+        for (const auto& pr : pairs) t.adj.push_back(pr.second);
         // Islands.
-        UF uf(static_cast<u32>(t->leaves.size()));
-        for (u32 li = 0; li < t->leaves.size(); ++li) {
-            for (u32 k = t->adjStart[li]; k < t->adjStart[li + 1]; ++k) uf.unite(li, t->adj[k]);
+        UF uf(static_cast<u32>(t.leaves.size()));
+        for (u32 li = 0; li < t.leaves.size(); ++li) {
+            for (u32 k = t.adjStart[li]; k < t.adjStart[li + 1]; ++k) uf.unite(li, t.adj[k]);
         }
-        t->leafIsland.assign(t->leaves.size(), 0);
-        std::vector<u32> rootIsl(t->leaves.size(), kNone);
+        t.leafIsland.assign(t.leaves.size(), 0);
+        std::vector<u32> rootIsl(t.leaves.size(), kNone);
         std::vector<u32> bestSize;
-        for (u32 li = 0; li < t->leaves.size(); ++li) {
+        for (u32 li = 0; li < t.leaves.size(); ++li) {
             const u32 r = uf.find(li);
             if (rootIsl[r] == kNone) {
-                rootIsl[r] = static_cast<u32>(t->islands.size());
-                t->islands.push_back({t->leafCenter(li), {}});
+                rootIsl[r] = static_cast<u32>(t.islands.size());
+                t.islands.push_back({t.leafCenter(li), {}});
                 bestSize.push_back(0);
             }
             const u32 id = rootIsl[r];
-            t->leafIsland[li] = id;
-            const u32 sz = t->sizeUnits(t->nodes[t->leaves[li]]);
+            t.leafIsland[li] = id;
+            const u32 sz = t.sizeUnits(t.nodes[t.leaves[li]]);
             if (sz > bestSize[id]) {
                 bestSize[id] = sz;
-                t->islands[id].pos = t->leafCenter(li);
+                t.islands[id].pos = t.leafCenter(li);
             }
         }
         for (int f = 0; f < 6; ++f) {
-            TileKey nk = key.withLevel(0);
-            if (kAxis[f] == 0) nk.x += kSign[f];
-            if (kAxis[f] == 1) nk.y += kSign[f];
-            if (kAxis[f] == 2) nk.z += kSign[f];
-            for (const Bnd& b : t->boundary[static_cast<std::size_t>(f)]) {
-                auto& touches = t->islands[t->leafIsland[b.leaf]].touches;
+            const TileKey nk = acrossFace(t.key.withLevel(0), f);
+            for (const Bnd& b : t.boundary[static_cast<std::size_t>(f)]) {
+                auto& touches = t.islands[t.leafIsland[b.leaf]].touches;
                 if (std::find(touches.begin(), touches.end(), nk) == touches.end()) touches.push_back(nk);
             }
         }
-        t->buildMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-        return t;
     }
 
-    /// Collect free leaves overlapping the unit box [lo, hi).
-    static void collect(const SvoTile& t, const u32 lo[3], const u32 hi[3], std::vector<u32>& out) {
+    /// Calls fn(leaf) for the free leaves overlapping the unit box [lo, hi).
+    template <typename Fn>
+    static void visitLeaves(const SvoTile& t, const u32 lo[3], const u32 hi[3], Fn&& fn) {
         u32 stack[64 * 8];
         u32 sp = 0;
         stack[sp++] = 0;
@@ -278,11 +385,14 @@ struct VolumetricSvo::Impl {
             for (int a = 0; a < 3 && ov; ++a) ov = nlo[a] < hi[a] && nlo[a] + s > lo[a];
             if (!ov) continue;
             if (n.firstChild == 0) {
-                if (!n.blocked) out.push_back(t.nodeLeaf[ni]);
+                if (!n.blocked) fn(t.nodeLeaf[ni]);
                 continue;
             }
             for (u32 c = 0; c < 8 && sp < 64 * 8; ++c) stack[sp++] = n.firstChild + c;
         }
+    }
+    static void collect(const SvoTile& t, const u32 lo[3], const u32 hi[3], std::vector<u32>& out) {
+        visitLeaves(t, lo, hi, [&](u32 leaf) { out.push_back(leaf); });
     }
 
     static u32 leafAt(const SvoTile& t, const DVec3& p, bool& blocked) {
@@ -372,17 +482,8 @@ struct VolumetricSvo::Impl {
     void relink(SvoTile& t) {
         unlinkAll(t);
         for (int f = 0; f < 6; ++f) {
-            TileKey nk = t.key;
-            if (kAxis[f] == 0) nk.x += kSign[f];
-            if (kAxis[f] == 1) nk.y += kSign[f];
-            if (kAxis[f] == 2) nk.z += kSign[f];
-            if (SvoTile* o = tile(nk)) linkPair(t, *o, f);
+            if (SvoTile* o = tile(acrossFace(t.key, f))) linkPair(t, *o, f);
         }
-    }
-
-    ObstacleId leafObstacle(const SvoTile& t, u32 leaf) const {
-        if (!obstacles || obstacles->size() == 0) return kNoObstacle;
-        return obstacles->firstOverlapping(t.nodeBox(t.nodes[t.leaves[leaf]]), cfg.agentRadius);
     }
 
     bool losTiles(const DVec3& a, const DVec3& b) const {
@@ -424,7 +525,7 @@ u32 VolumetricSvo::nodeCount(const TileKey& key) const {
 }
 u32 VolumetricSvo::freeLeafCount(const TileKey& key) const {
     const SvoTile* t = impl_->tile(key);
-    return t ? static_cast<u32>(t->leaves.size()) : 0u;
+    return t ? static_cast<u32>(t->leaves.size() - t->split.size()) : 0u;
 }
 
 bool VolumetricSvo::isBlocked(const DVec3& p, bool* unknown) const {
@@ -476,6 +577,7 @@ void VolumetricSvo::commitTile(std::unique_ptr<TileBuildData> data) {
     std::unique_ptr<SvoTile> t(static_cast<SvoTile*>(data.release()));
     const TileKey key = t->key;
     if (SvoTile* old = impl_->tile(key)) impl_->unlinkAll(*old);
+    (void)impl_->cutObstacles(*t);
     SvoTile* raw = t.get();
     impl_->tiles[key] = std::move(t);
     impl_->relink(*raw);
@@ -495,11 +597,19 @@ u64 VolumetricSvo::obstacleRevisionSynced() const { return impl_->obstacleRevisi
 u32 VolumetricSvo::syncObstacles() {
     CYI_SCOPE("CyVekyr.VolumetricSvo.syncObstacles");
 
-    // Obstacles are an overlay evaluated at query time: nothing to re-cut, only revision bump.
     if (!impl_->obstacles || impl_->obstacles->revision() == impl_->obstacleRevisionSeen) return 0;
+    std::vector<DAabb> regions;
+    impl_->obstacles->dirtyRegionsSince(impl_->obstacleRevisionSeen, regions);
     impl_->obstacleRevisionSeen = impl_->obstacles->revision();
     ++impl_->revision;
-    return 0;
+    u32 touched = 0;
+    for (auto& [k, t] : impl_->tiles) {
+        const DAabb box = cyskalyr::inflated(tileBounds(k), impl_->cfg.agentRadius);
+        if (std::none_of(regions.begin(), regions.end(), [&](const DAabb& r) { return cyskalyr::overlaps(r, box); })) continue;
+        ++touched;
+        if (impl_->cutObstacles(*t)) impl_->tileRevisions.changed(k, impl_->revision);
+    }
+    return touched;
 }
 
 bool VolumetricSvo::locate(const DVec3& p, double maxDistance, NavLocation& out, u8 level) const {
@@ -535,21 +645,31 @@ bool VolumetricSvo::locate(const DVec3& p, double maxDistance, NavLocation& out,
 
 void VolumetricSvo::fineNeighbors(const FineNodeRef& node, std::vector<FineEdge>& out) const {
     const SvoTile* t = impl_->tile(node.tile);
-    if (!t || node.node >= t->leaves.size()) return;
+    if (!t || !t->live(node.node)) return;
     const DVec3 c = t->leafCenter(node.node);
-    for (u32 k = t->adjStart[node.node]; k < t->adjStart[node.node + 1]; ++k) {
-        const u32 nl = t->adj[k];
-        out.push_back({FineNodeRef{t->key, nl}, static_cast<float>(distance(c, t->leafCenter(nl))), impl_->leafObstacle(*t, nl),
-                       FineEdge_None});
+    const std::size_t first = out.size();
+    const auto push = [&](const SvoTile& in, u32 leaf) {
+        out.push_back({FineNodeRef{in.key, leaf}, static_cast<float>(distance(c, in.leafCenter(leaf))), in.leafObstacle[leaf],
+                       &in == t ? FineEdge_None : FineEdge_CrossTile});
+    };
+    bool stored = node.node < t->staticLeaves; // the stored links hold while no obstacle has split a leaf at either end
+    for (u32 k = stored ? t->adjStart[node.node] : 0; stored && k < t->adjStart[node.node + 1]; ++k) {
+        stored = t->live(t->adj[k]);
+        if (stored) push(*t, t->adj[k]);
     }
-    auto range = std::equal_range(t->ext.begin(), t->ext.end(), std::pair<u32, FineNodeRef>{node.node, FineNodeRef{}},
-                                  [](const auto& a, const auto& b) { return a.first < b.first; });
-    for (auto it = range.first; it != range.second; ++it) {
-        const SvoTile* o = impl_->tile(it->second.tile);
-        if (!o) continue;
-        out.push_back({it->second, static_cast<float>(distance(c, o->leafCenter(it->second.node))),
-                       impl_->leafObstacle(*o, it->second.node), FineEdge_CrossTile});
+    if (stored) {
+        auto range = std::equal_range(t->ext.begin(), t->ext.end(), std::pair<u32, FineNodeRef>{node.node, FineNodeRef{}},
+                                      [](const auto& a, const auto& b) { return a.first < b.first; });
+        for (auto it = range.first; stored && it != range.second; ++it) {
+            const SvoTile* o = impl_->tile(it->second.tile);
+            if (!o) continue;
+            stored = o->live(it->second.node);
+            if (stored) push(*o, it->second.node);
+        }
     }
+    if (stored) return;
+    out.resize(first);
+    impl_->geometricNeighbors(*t, node.node, push);
 }
 
 DVec3 VolumetricSvo::fineNodePosition(const FineNodeRef& node) const {
@@ -566,7 +686,7 @@ DVec3 VolumetricSvo::closestPointOnNode(const FineNodeRef& node, const DVec3& p)
 }
 ObstacleId VolumetricSvo::fineNodeObstacle(const FineNodeRef& node) const {
     const SvoTile* t = impl_->tile(node.tile);
-    return t && node.node < t->leaves.size() ? impl_->leafObstacle(*t, node.node) : kNoObstacle;
+    return t && node.node < t->leaves.size() ? t->leafObstacle[node.node] : kNoObstacle;
 }
 
 void VolumetricSvo::fineNodesInBox(const DAabb& box, u8 level, std::vector<FineNodeRef>& out) const {
@@ -602,7 +722,7 @@ bool VolumetricSvo::smoothPath(const std::vector<FineNodeRef>& corridor, const D
                                std::vector<NavWaypoint>& out, const INavQueryFilter* filter) const {
     for (const FineNodeRef& n : corridor) {
         const SvoTile* t = impl_->tile(n.tile);
-        if (!t || n.node >= t->leaves.size()) return false;
+        if (!t || !t->live(n.node)) return false;
     }
     std::vector<DVec3> pts;
     pts.push_back(start);

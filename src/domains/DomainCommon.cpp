@@ -156,17 +156,17 @@ void DynamicObstacleSet::query(const DAabb& region, std::vector<ObstacleId>& out
     }
 }
 
+bool DynamicObstacleSet::touches(ObstacleId id, const DAabb& box, double inflate) const {
+    const ObstacleDesc* d = get(id);
+    return d && cyskalyr::overlaps(slots_[id - 1].bounds, cyskalyr::inflated(box, inflate)) &&
+           signedDistance(*d, box.center()) <= length(box.extents()) + inflate;
+}
+
 ObstacleId DynamicObstacleSet::firstOverlapping(const DAabb& box, double inflate, bool onlyBlocking) const {
-    const DAabb q = cyskalyr::inflated(box, inflate);
-    const DVec3 c = box.center();
-    const DVec3 h = box.extents();
-    const double halfDiag = length(h);
     for (std::size_t i = 0; i < slots_.size(); ++i) {
-        const Slot& s = slots_[i];
-        if (!s.alive || !cyskalyr::overlaps(s.bounds, q)) continue;
-        if (onlyBlocking && s.desc.state == ObstacleState::Open) continue;
-        // Conservative sphere test around the box centre, refined by the box corners' closest point.
-        if (signedDistance(s.desc, c) <= halfDiag + inflate) return static_cast<ObstacleId>(i + 1);
+        const ObstacleId id = static_cast<ObstacleId>(i + 1);
+        if (onlyBlocking && slots_[i].desc.state == ObstacleState::Open) continue;
+        if (touches(id, box, inflate)) return id;
     }
     return kNoObstacle;
 }

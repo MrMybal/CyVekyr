@@ -54,6 +54,9 @@ stitching through face rectangles). Search is **Lazy Theta\*** with lazy line-of
 results are LOS-pruned. Fast agents can use coarser levels (`maxDepth - L`). `isBlocked` /
 `leafAt` are allocation-free crowd queries. Line of sight and raycasts prepare the segment once
 (CySkalyr ray slabs) and test it against every node box it crosses.
+`syncObstacles` splits the free leaves touched by an obstacle down to `maxDepth` and tags those
+parts, so a crate closes the air around it and not the whole leaf of an empty tile. The static
+leaves keep their ids and links; the cost follows the obstacles, not the size of the tile.
 
 ## LocalNavGrid
 

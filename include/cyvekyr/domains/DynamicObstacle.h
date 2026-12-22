@@ -55,6 +55,8 @@ public:
 
     /// Obstacles whose bounds overlap `region`, sorted by id (deterministic).
     void query(const cyskalyr::DAabb& region, std::vector<ObstacleId>& out) const;
+    /// Obstacle within `inflate` of a box: exact on its world bounds, a bounding sphere of the box on its shape.
+    [[nodiscard]] bool touches(ObstacleId id, const cyskalyr::DAabb& box, double inflate) const;
     /// Lowest obstacle id overlapping a box (inflated by `inflate`) at its SDF, kNoObstacle if none.
     [[nodiscard]] ObstacleId firstOverlapping(const cyskalyr::DAabb& box, double inflate, bool onlyBlocking = false) const;
     /// Segment vs obstacles (sphere-swept by `radius`); returns first blocking id per `blocking(id)`.
