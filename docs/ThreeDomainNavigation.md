@@ -10,7 +10,8 @@ height 180 cm, step 45 cm, slope 45°):
 
 1. Triangles of the padded tile region are mapped to **cell space** (u, v, h) and rasterised with
    polygon clipping into columns (Recast-style), producing solid spans.
-2. Open walkable spans: walkable top (slope ≤ `maxSlopeDeg`), clearance ≥ `agentHeight`.
+2. Open walkable spans: walkable top (slope ≤ `maxSlopeDeg`), clearance ≥ `agentHeight`; one per
+   floor of a building, without a limit per column.
 3. Connectivity between neighbouring columns (`stepHeight`, clearance overlap).
 4. Erosion by the agent radius (Chebyshev BFS) over the padded region, so tile borders match.
 5. *(commit)* Obstacle tagging → greedy convex rectangles (≤ `maxRectCells`) that never merge

@@ -34,8 +34,7 @@ namespace {
     return dot(up, cross(b - a, c - a));
 }
 
-constexpr u32 K = 4; // walkable spans per cell column
-constexpr u32 kNoCon = 0xF;
+constexpr u32 kNoCon = 0xFFFF;
 constexpr u32 kNoPoly = 0xFFFFFFFFu;
 constexpr int kDx[4] = {1, 0, -1, 0};
 constexpr int kDz[4] = {0, 1, 0, -1};
@@ -161,11 +160,22 @@ struct Span {
     float ceil = 0.0f;
     u32 poly = kNoPoly;
     ObstacleId obstacle = kNoObstacle;
-    u16 con = 0xFFFF;
-    [[nodiscard]] u32 conOf(int dir) const { return (con >> (dir * 4)) & 0xFu; }
-    void setCon(int dir, u32 v) {
-        con = static_cast<u16>((con & ~(0xFu << (dir * 4))) | ((v & 0xFu) << (dir * 4)));
-    }
+    std::array<u16, 4> con{0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF}; ///< span of the neighbour column, kNoCon if none
+    [[nodiscard]] u32 conOf(int dir) const { return con[static_cast<std::size_t>(dir)]; }
+    void setCon(int dir, u32 v) { con[static_cast<std::size_t>(dir)] = static_cast<u16>(v); }
+};
+
+/// Walkable spans of a square of cell columns, from the lowest up: as many per column as there are floors.
+struct SpanGrid {
+    std::vector<u32> start{0}; ///< first span of each column, plus the end
+    std::vector<Span> spans;
+
+    [[nodiscard]] u32 count(u32 c) const { return start[c + 1] - start[c]; }
+    [[nodiscard]] u32 index(u32 c, u32 s) const { return start[c] + s; }
+    [[nodiscard]] Span& at(u32 c, u32 s) { return spans[start[c] + s]; }
+    [[nodiscard]] const Span& at(u32 c, u32 s) const { return spans[start[c] + s]; }
+    /// Columns are filled in order: every column up to `c` (excluded) is over.
+    void closeUpTo(u32 c) { start.resize(std::max<std::size_t>(start.size(), c + std::size_t{1}), static_cast<u32>(spans.size())); }
 };
 
 struct Poly {
@@ -202,8 +212,7 @@ struct GroundTile final : TileBuildData {
     u8 level = 0;
     u8 face = 0;
     i32 baseI = 0, baseJ = 0;
-    std::vector<u8> count;
-    std::vector<Span> spans;
+    SpanGrid grid;
     std::vector<Poly> polys;
     std::vector<u32> intStart;
     std::vector<Link> intLinks;
@@ -501,8 +510,9 @@ struct GroundNavMesh::Impl {
 
         // Solid spans -> open walkable spans (padded grid).
         const std::size_t PP = static_cast<std::size_t>(P) * static_cast<std::size_t>(P);
-        std::vector<u8> pc(PP, 0);
-        std::vector<Span> ps(PP * K);
+        SpanGrid padded;
+        padded.start.reserve(PP + 1);
+        padded.spans.reserve(PP);
         struct Solid {
             float lo, hi;
             u8 walk;
@@ -524,36 +534,35 @@ struct GroundNavMesh::Impl {
                     s.lo = std::min(s.lo, r.hmin);
                 }
             }
-            u8 n = 0;
-            for (std::size_t k = 0; k < solids.size() && n < K; ++k) {
+            padded.closeUpTo(col);
+            for (std::size_t k = 0; k < solids.size(); ++k) {
                 const float fl = solids[k].hi;
                 const float ce = k + 1 < solids.size() ? solids[k + 1].lo : 3.0e38f;
                 if (!solids[k].walk) continue;
                 if (static_cast<double>(ce) - fl < cfg.agentHeight) continue;
                 if (fl < space.hMin || fl > space.hMax) continue;
-                Span& sp = ps[col * K + n];
+                Span& sp = padded.spans.emplace_back();
                 sp.floor = fl;
                 sp.ceil = ce;
-                ++n;
             }
-            pc[col] = n;
         }
+        padded.closeUpTo(static_cast<u32>(PP));
         // Connectivity (padded).
-        auto connectGrid = [&](std::vector<u8>& cnt, std::vector<Span>& sp, i32 W) {
+        auto connectGrid = [&](SpanGrid& g, i32 W) {
             for (i32 z = 0; z < W; ++z) {
                 for (i32 x = 0; x < W; ++x) {
                     const u32 c = static_cast<u32>(z * W + x);
-                    for (u32 s = 0; s < cnt[c]; ++s) {
-                        Span& a = sp[c * K + s];
-                        a.con = 0xFFFF;
+                    for (u32 s = 0; s < g.count(c); ++s) {
+                        Span& a = g.at(c, s);
+                        a.con.fill(0xFFFF);
                         for (int d = 0; d < 4; ++d) {
                             const i32 nx = x + kDx[d], nz = z + kDz[d];
                             if (nx < 0 || nz < 0 || nx >= W || nz >= W) continue;
                             const u32 nc = static_cast<u32>(nz * W + nx);
                             u32 best = kNoCon;
                             double bestDh = 1e30;
-                            for (u32 q = 0; q < cnt[nc]; ++q) {
-                                const Span& b = sp[nc * K + q];
+                            for (u32 q = 0; q < g.count(nc); ++q) {
+                                const Span& b = g.at(nc, q);
                                 if (!spansConnect(a.floor, a.ceil, b.floor, b.ceil)) continue;
                                 const double dh = cyskalyr::abs(static_cast<double>(a.floor) - b.floor);
                                 if (dh < bestDh) {
@@ -567,80 +576,77 @@ struct GroundNavMesh::Impl {
                 }
             }
         };
-        connectGrid(pc, ps, P);
+        connectGrid(padded, P);
 
         // Erosion (Chebyshev BFS from border spans).
-        std::vector<u8> keep(PP * K, 1);
+        std::vector<u8> keep(padded.spans.size(), 1);
         if (erode > 0) {
-            std::vector<u16> dist(PP * K, 0xFFFF);
-            std::vector<u32> queue;
+            std::vector<u16> dist(padded.spans.size(), 0xFFFF);
+            struct Reached {
+                u32 col, span; ///< column, index of the span in the grid
+            };
+            std::vector<Reached> queue;
             queue.reserve(PP);
             for (i32 z = 0; z < P; ++z) {
                 for (i32 x = 0; x < P; ++x) {
                     const u32 c = static_cast<u32>(z * P + x);
-                    for (u32 s = 0; s < pc[c]; ++s) {
+                    for (u32 s = 0; s < padded.count(c); ++s) {
                         bool border = x == 0 || z == 0 || x == P - 1 || z == P - 1;
-                        for (int d = 0; d < 4 && !border; ++d) border = ps[c * K + s].conOf(d) == kNoCon;
+                        for (int d = 0; d < 4 && !border; ++d) border = padded.at(c, s).conOf(d) == kNoCon;
                         if (border) {
-                            dist[c * K + s] = 0;
-                            queue.push_back(c * K + s);
+                            dist[padded.index(c, s)] = 0;
+                            queue.push_back({c, padded.index(c, s)});
                         }
                     }
                 }
             }
             for (std::size_t qi = 0; qi < queue.size(); ++qi) {
-                const u32 si = queue[qi];
-                const u32 c = si / K;
+                const auto [c, si] = queue[qi];
                 const i32 x = static_cast<i32>(c % static_cast<u32>(P)), z = static_cast<i32>(c / static_cast<u32>(P));
                 const u16 nd = static_cast<u16>(dist[si] + 1);
                 if (nd > erode) continue;
                 for (int d = 0; d < 4; ++d) {
-                    const u32 q = ps[si].conOf(d);
+                    const u32 q = padded.spans[si].conOf(d);
                     if (q == kNoCon) continue;
                     const u32 nc = static_cast<u32>((z + kDz[d]) * P + (x + kDx[d]));
-                    const u32 ni = nc * K + q;
+                    const u32 ni = padded.index(nc, q);
                     if (dist[ni] > nd) {
                         dist[ni] = nd;
-                        queue.push_back(ni);
+                        queue.push_back({nc, ni});
                     }
                     // Diagonal through (d, d+1).
                     const int d2 = (d + 1) & 3;
-                    const u32 q2 = ps[ni].conOf(d2);
+                    const u32 q2 = padded.spans[ni].conOf(d2);
                     if (q2 == kNoCon) continue;
                     const u32 dc = static_cast<u32>((z + kDz[d] + kDz[d2]) * P + (x + kDx[d] + kDx[d2]));
-                    const u32 di = dc * K + q2;
+                    const u32 di = padded.index(dc, q2);
                     if (dist[di] > nd) {
                         dist[di] = nd;
-                        queue.push_back(di);
+                        queue.push_back({dc, di});
                     }
                 }
             }
-            for (std::size_t i = 0; i < PP * K; ++i) keep[i] = dist[i] >= erode ? 1 : 0;
+            for (std::size_t i = 0; i < keep.size(); ++i) keep[i] = dist[i] >= erode ? 1 : 0;
         }
 
         // Extract inner T x T cells.
         const i32 Ti = static_cast<i32>(t.T);
-        t.count.assign(static_cast<std::size_t>(Ti) * Ti, 0);
-        t.spans.assign(static_cast<std::size_t>(Ti) * Ti * K, Span{});
+        t.grid.start.reserve(static_cast<std::size_t>(Ti) * Ti + 1);
         float fmin = 3e38f, fmax = -3e38f;
         for (i32 z = 0; z < Ti; ++z) {
             for (i32 x = 0; x < Ti; ++x) {
                 const u32 pcI = static_cast<u32>((z + pad) * P + (x + pad));
-                u8 n = 0;
-                for (u32 s = 0; s < pc[pcI]; ++s) {
-                    if (!keep[pcI * K + s]) continue;
-                    Span sp = ps[pcI * K + s];
-                    sp.con = 0xFFFF;
-                    sp.poly = kNoPoly;
-                    t.spans[t.cell(x, z) * K + n] = sp;
+                for (u32 s = 0; s < padded.count(pcI); ++s) {
+                    if (!keep[padded.index(pcI, s)]) continue;
+                    const Span& sp = t.grid.spans.emplace_back(padded.at(pcI, s));
                     fmin = std::min(fmin, sp.floor);
                     fmax = std::max(fmax, sp.floor);
-                    ++n;
                 }
-                t.count[t.cell(x, z)] = n;
+                t.grid.closeUpTo(t.cell(x, z) + 1);
             }
         }
-        connectGrid(t.count, t.spans, Ti);
+        t.grid.spans.shrink_to_fit();
+        connectGrid(t.grid, Ti);
         if (fmin > fmax) {
             fmin = static_cast<float>(space.hMin);
             fmax = static_cast<float>(space.hMin);
@@ -659,7 +665,7 @@ struct GroundNavMesh::Impl {
     }
 
     void tagObstacles(GroundTile& t) const {
-        for (auto& s : t.spans) s.obstacle = kNoObstacle;
+        for (auto& s : t.grid.spans) s.obstacle = kNoObstacle;
         if (!obstacles) return;
         std::vector<ObstacleId> ids;
         obstacles->query(cyskalyr::inflated(t.bounds, cfg.agentRadius + 50.0), ids);
@@ -688,8 +694,8 @@ struct GroundNavMesh::Impl {
             for (i32 z = z0; z <= z1; ++z) {
                 for (i32 x = x0; x <= x1; ++x) {
                     const u32 c = t.cell(x, z);
-                    for (u32 s = 0; s < t.count[c]; ++s) {
-                        Span& sp = t.spans[c * K + s];
+                    for (u32 s = 0; s < t.grid.count(c); ++s) {
+                        Span& sp = t.grid.at(c, s);
                         if (sp.obstacle != kNoObstacle && sp.obstacle < id) continue;
                         bool hit = false;
                         for (double fr : {0.1, 0.5, 0.9}) {
@@ -708,24 +714,24 @@ struct GroundNavMesh::Impl {
 
     void buildPolys(GroundTile& t) const {
         t.polys.clear();
-        for (auto& s : t.spans) s.poly = kNoPoly;
+        for (auto& s : t.grid.spans) s.poly = kNoPoly;
         const i32 Ti = static_cast<i32>(t.T);
         const u32 maxR = std::max<u32>(1u, cfg.maxRectCells);
         std::vector<u32> rows(static_cast<std::size_t>(maxR) * maxR);
         for (i32 z = 0; z < Ti; ++z) {
             for (i32 x = 0; x < Ti; ++x) {
                 const u32 c = t.cell(x, z);
-                for (u32 s = 0; s < t.count[c]; ++s) {
-                    if (t.spans[c * K + s].poly != kNoPoly) continue;
-                    const ObstacleId tag = t.spans[c * K + s].obstacle;
+                for (u32 s = 0; s < t.grid.count(c); ++s) {
+                    if (t.grid.at(c, s).poly != kNoPoly) continue;
+                    const ObstacleId tag = t.grid.at(c, s).obstacle;
                     // Grow along +X.
                     u32 w = 1;
                     rows[0] = s;
                     while (x + static_cast<i32>(w) < Ti && w < maxR) {
                         const u32 prevC = t.cell(x + static_cast<i32>(w) - 1, z);
-                        const u32 q = t.spans[prevC * K + rows[w - 1]].conOf(0);
+                        const u32 q = t.grid.at(prevC, rows[w - 1]).conOf(0);
                         if (q == kNoCon) break;
-                        const Span& ns = t.spans[t.cell(x + static_cast<i32>(w), z) * K + q];
+                        const Span& ns = t.grid.at(t.cell(x + static_cast<i32>(w), z), q);
                         if (ns.poly != kNoPoly || ns.obstacle != tag) break;
                         rows[w] = q;
                         ++w;
@@ -737,17 +743,17 @@ struct GroundNavMesh::Impl {
                         for (u32 k = 0; k < w && ok; ++k) {
                             const i32 cx = x + static_cast<i32>(k), cz = z + static_cast<i32>(h);
                             const u32 below = rows[(h - 1) * maxR + k];
-                            const u32 q = t.spans[t.cell(cx, cz - 1) * K + below].conOf(1);
+                            const u32 q = t.grid.at(t.cell(cx, cz - 1), below).conOf(1);
                             if (q == kNoCon) {
                                 ok = false;
                                 break;
                             }
-                            const Span& ns = t.spans[t.cell(cx, cz) * K + q];
+                            const Span& ns = t.grid.at(t.cell(cx, cz), q);
                             if (ns.poly != kNoPoly || ns.obstacle != tag) {
                                 ok = false;
                                 break;
                             }
-                            if (k > 0 && t.spans[t.cell(cx - 1, cz) * K + rows[h * maxR + k - 1]].conOf(0) != q) {
+                            if (k > 0 && t.grid.at(t.cell(cx - 1, cz), rows[h * maxR + k - 1]).conOf(0) != q) {
                                 ok = false;
                                 break;
                             }
@@ -765,12 +771,12 @@ struct GroundNavMesh::Impl {
                     p.obstacle = tag;
                     for (u32 r = 0; r < h; ++r) {
                         for (u32 k = 0; k < w; ++k) {
-                            t.spans[t.cell(x + static_cast<i32>(k), z + static_cast<i32>(r)) * K + rows[r * maxR + k]].poly =
+                            t.grid.at(t.cell(x + static_cast<i32>(k), z + static_cast<i32>(r)), rows[r * maxR + k]).poly =
                                 pid;
                         }
                     }
                     const u32 mx = w / 2, mz = h / 2;
-                    const Span& cs = t.spans[t.cell(x + static_cast<i32>(mx), z + static_cast<i32>(mz)) * K + rows[mz * maxR + mx]];
+                    const Span& cs = t.grid.at(t.cell(x + static_cast<i32>(mx), z + static_cast<i32>(mz)), rows[mz * maxR + mx]);
                     const double cu = x + w * 0.5, cv = z + h * 0.5;
                     p.center = cellPoint(t, cu, cv, cs.floor);
                     p.up = space.up(t.face, t.baseI + cu, t.baseJ + cv, t.level);
@@ -822,12 +828,12 @@ struct GroundNavMesh::Impl {
         for (i32 z = 0; z < Ti; ++z) {
             for (i32 x = 0; x < Ti; ++x) {
                 const u32 c = t.cell(x, z);
-                for (u32 s = 0; s < t.count[c]; ++s) {
-                    const Span& a = t.spans[c * K + s];
+                for (u32 s = 0; s < t.grid.count(c); ++s) {
+                    const Span& a = t.grid.at(c, s);
                     for (int d = 0; d < 2; ++d) {
                         const u32 q = a.conOf(d);
                         if (q == kNoCon) continue;
-                        const Span& b = t.spans[t.cell(x + kDx[d], z + kDz[d]) * K + q];
+                        const Span& b = t.grid.at(t.cell(x + kDx[d], z + kDz[d]), q);
                         if (a.poly == b.poly || a.poly == kNoPoly || b.poly == kNoPoly) continue;
                         const float h = (a.floor + b.floor) * 0.5f;
                         if (d == 0) {
@@ -930,8 +936,8 @@ struct GroundNavMesh::Impl {
                 const i32 x = ci + dx, z = cj + dz;
                 if (!t.inside(x, z)) continue;
                 const u32 cc = t.cell(x, z);
-                for (u32 s = 0; s < t.count[cc]; ++s) {
-                    const Span& sp = t.spans[cc * K + s];
+                for (u32 s = 0; s < t.grid.count(cc); ++s) {
+                    const Span& sp = t.grid.at(cc, s);
                     if (sp.poly == kNoPoly) continue;
                     const double dh = h - sp.floor;
                     if (dh < -cfg.stepHeight - 50.0 || dh > cfg.agentHeight + 50.0) continue;
@@ -1020,13 +1026,13 @@ struct GroundNavMesh::Impl {
                 const i32 bx = i2 - B.baseI, bz = j2 - B.baseJ;
                 if (!B.inside(bx, bz)) continue;
                 const u32 ca = A.cell(lx, lz), cb = B.cell(bx, bz);
-                for (u32 s = 0; s < A.count[ca]; ++s) {
-                    const Span& a = A.spans[ca * K + s];
+                for (u32 s = 0; s < A.grid.count(ca); ++s) {
+                    const Span& a = A.grid.at(ca, s);
                     if (a.poly == kNoPoly) continue;
                     u32 best = kNoCon;
                     double bestDh = 1e30;
-                    for (u32 q = 0; q < B.count[cb]; ++q) {
-                        const Span& b = B.spans[cb * K + q];
+                    for (u32 q = 0; q < B.grid.count(cb); ++q) {
+                        const Span& b = B.grid.at(cb, q);
                         if (b.poly == kNoPoly || !spansConnect(a.floor, a.ceil, b.floor, b.ceil)) continue;
                         const double dh = cyskalyr::abs(static_cast<double>(a.floor) - b.floor);
                         if (dh < bestDh) {
@@ -1035,7 +1041,7 @@ struct GroundNavMesh::Impl {
                         }
                     }
                     if (best == kNoCon) continue;
-                    const Span& b = B.spans[cb * K + best];
+                    const Span& b = B.grid.at(cb, best);
                     recs.push_back({a.poly, b.poly, static_cast<u8>(dir), 0, k, (a.floor + b.floor) * 0.5f});
                 }
             }
@@ -1109,7 +1115,7 @@ struct GroundNavMesh::Impl {
         u8 face = 0;
         u32 span = 0; ///< index within cell
         [[nodiscard]] const Span& s() const {
-            return tile->spans[tile->cell(gi - tile->baseI, gj - tile->baseJ) * K + span];
+            return tile->grid.at(tile->cell(gi - tile->baseI, gj - tile->baseJ), span);
         }
     };
 
@@ -1138,8 +1144,8 @@ struct GroundNavMesh::Impl {
         const u32 c = t->cell(i - t->baseI, j - t->baseJ);
         double best = 1e300;
         bool found = false;
-        for (u32 s = 0; s < t->count[c]; ++s) {
-            const Span& sp = t->spans[c * K + s];
+        for (u32 s = 0; s < t->grid.count(c); ++s) {
+            const Span& sp = t->grid.at(c, s);
             const double dh = h - sp.floor;
             if (dh < -maxBelow || dh > maxAbove) continue;
             if (cyskalyr::abs(dh) < best) {
@@ -1171,8 +1177,8 @@ struct GroundNavMesh::Impl {
         const u32 cb = nt->cell(i2 - nt->baseI, j2 - nt->baseJ);
         u32 best = kNoCon;
         double bestDh = 1e30;
-        for (u32 q = 0; q < nt->count[cb]; ++q) {
-            const Span& b = nt->spans[cb * K + q];
+        for (u32 q = 0; q < nt->grid.count(cb); ++q) {
+            const Span& b = nt->grid.at(cb, q);
             if (!spansConnect(a.floor, a.ceil, b.floor, b.ceil)) continue;
             const double dh = cyskalyr::abs(static_cast<double>(a.floor) - b.floor);
             if (dh < bestDh) {
@@ -1595,8 +1601,8 @@ DVec3 GroundNavMesh::closestPointOnNode(const FineNodeRef& node, const DVec3& p)
     const double lu = std::clamp(u - t->baseI, poly.x0 + 0.25, poly.x1 - 0.25);
     const double lv = std::clamp(v - t->baseJ, poly.z0 + 0.25, poly.z1 - 0.25);
     const u32 c = t->cell(cyskalyr::floorToInt(lu), cyskalyr::floorToInt(lv));
-    for (u32 s = 0; s < t->count[c]; ++s) {
-        const Span& sp = t->spans[c * K + s];
+    for (u32 s = 0; s < t->grid.count(c); ++s) {
+        const Span& sp = t->grid.at(c, s);
         if (sp.poly == node.node) return impl_->cellPoint(*t, lu, lv, sp.floor);
     }
     return poly.center;

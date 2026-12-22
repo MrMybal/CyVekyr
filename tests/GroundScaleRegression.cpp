@@ -13,6 +13,8 @@
 
 #include <cyskalyr/core/Math.h>
 
+#include <algorithm>
+
 using cyskalyr::DAabb;
 using cyskalyr::DVec3;
 using cysokl::u8;
@@ -134,6 +136,47 @@ TEST_CASE("GroundScale.DroneRequestsAcrossLevels") {
         for (int i = 0; i < 400 && s->stage != PathStage::Complete && s->stage != PathStage::Failed; ++i) world.update(1.0 / 60.0);
         CHECK_MSG(s->stage == PathStage::Complete, "level %d: stage %d after %u replans", level, static_cast<int>(s->stage), s->replans);
         CHECK(blockedSegments(*world.volumetric(), s->refined) == 0);
+    }
+}
+
+// B8: only the four lowest floors of a building were kept.
+TEST_CASE("GroundScale.TallBuilding") {
+    constexpr int kFloors = 12;
+    constexpr double kStorey = 300.0;
+    // Floors of 3200 cm with a stairwell opening, joined by ramps that go back and forth in y.
+    TriangleMeshProvider geo;
+    for (int f = 0; f < kFloors; ++f) {
+        const double z = f * kStorey;
+        const bool even = f % 2 == 0; // the opening of floor f holds the ramp that comes from below
+        const double x0 = even ? 2400 : 1600, x1 = even ? 3200 : 2400;
+        if (f == 0) {
+            addFloor(geo, 3200, 0.0);
+        } else {
+            geo.addQuad({0, 0, z}, {1600, 0, z}, {1600, 3200, z}, {0, 3200, z});
+            geo.addQuad({1600, 0, z}, {3200, 0, z}, {3200, 800, z}, {1600, 800, z});
+            geo.addQuad({1600, 2400, z}, {3200, 2400, z}, {3200, 3200, z}, {1600, 3200, z});
+            geo.addQuad({even ? 1600.0 : 2400.0, 800, z}, {even ? 2400.0 : 3200.0, 800, z}, {even ? 2400.0 : 3200.0, 2400, z},
+                        {even ? 1600.0 : 2400.0, 2400, z});
+            // Ramp from floor f - 1 up to floor f through this opening.
+            const double yLow = even ? 2400 : 800, yHigh = even ? 800 : 2400, below = z - kStorey;
+            if (yLow < yHigh) geo.addQuad({x0, yLow, below}, {x1, yLow, below}, {x1, yHigh, z}, {x0, yHigh, z});
+            else geo.addQuad({x0, yHigh, z}, {x1, yHigh, z}, {x1, yLow, below}, {x0, yLow, below});
+        }
+    }
+    geo.build();
+    const UniformGravity gravity({0, 0, 1});
+    GroundNavMesh ground(geo, gravity);
+    ground.buildTilesInRegion(geo.worldBounds());
+    for (int f = 0; f < kFloors; ++f) {
+        DVec3 out;
+        FineNodeRef node;
+        CHECK_MSG(ground.sampleSurface({600, 1600, f * kStorey + 20.0}, 100.0, out, &node), "floor %d is not walkable", f);
+        CHECK_NEAR(out.z, f * kStorey, 1.0);
+        CHECK(node.valid());
+        const FinePathResult up = findFinePath(ground, {600, 1600, 0}, {600, 1600, f * kStorey});
+        CHECK_MSG(up.found, "no way up to floor %d", f);
+        CHECK(blockedSegments(ground, up.waypoints) == 0);
+        if (up.found) CHECK_NEAR(up.waypoints.back().position.z, f * kStorey, 5.0);
     }
 }
 
