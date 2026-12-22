@@ -206,6 +206,46 @@ TEST_CASE("Crowd.OrcaKernelsAndTangentPlane") {
     CHECK(v.x >= 50.0f - 1e-2f && length(v) <= 200.0f + 1e-2f);
 }
 
+// B20: nothing said which way two agents on the same point should leave each other: they never did.
+TEST_CASE("Crowd.AgentsOnTheSamePointSeparate") {
+    for (const LocomotionDomain kind : {LocomotionDomain::Ground, LocomotionDomain::Surface, LocomotionDomain::Volumetric3D}) {
+        for (const AgentLodLevel lod : {AgentLodLevel::Lod0_Near, AgentLodLevel::Lod1_Mid, AgentLodLevel::Lod2_Far}) {
+            for (const u32 count : {2u, 12u}) {
+                u64 hash = 0;
+                for (const SimdLevel level : {SimdLevel::Scalar, resolveSimdLevel(SimdLevel::Automatic)}) {
+                    CrowdConfig cfg;
+                    cfg.capacity = count;
+                    CrowdSimulator c(cfg);
+                    c.setSimdLevel(level);
+                    const DVec3 viewer{lod == AgentLodLevel::Lod0_Near ? 1000.0 : lod == AgentLodLevel::Lod1_Mid ? 9000.0 : 20000.0, 0, 0};
+                    c.setViewers(&viewer, 1);
+                    CrowdAgentDesc d;
+                    d.domain = kind;
+                    if (kind == LocomotionDomain::Surface) d.up = {0, 1, 0}; // on a wall
+                    d.position = {1000, 1000, 1000};
+                    d.target = {1000, 1000, 9000};
+                    if (kind == LocomotionDomain::Ground) d.target = {1000, 9000, 1000};
+                    std::vector<AgentId> ids;
+                    for (u32 i = 0; i < count; ++i) ids.push_back(c.addAgent(d));
+                    for (int f = 0; f < 60 * 10; ++f) c.updateCrowd(1.0f / 60.0f);
+                    CHECK(c.agentLod(ids[0]) == lod);
+                    double least = 1e300;
+                    for (u32 i = 0; i < count; ++i) {
+                        for (u32 j = 0; j < i; ++j) least = std::min(least, distance(c.agentPosition(ids[i]), c.agentPosition(ids[j])));
+                        const DVec3 p = c.agentPosition(ids[i]);
+                        CHECK(distance(p, d.target) < 7500.0); // and they go on
+                        if (kind == LocomotionDomain::Ground) CHECK(cyskalyr::abs(p.z - 1000) < 0.01);
+                        if (kind == LocomotionDomain::Surface) CHECK(cyskalyr::abs(p.y - 1000) < 0.01);
+                    }
+                    CHECK_MSG(least > 60.0, "%s, LOD %d, %u agents: %.1f cm apart after 10 s", toString(kind), static_cast<int>(lod), count, least);
+                    if (level == SimdLevel::Scalar) hash = c.stateHash64();
+                    CHECK(c.stateHash64() == hash);
+                }
+            }
+        }
+    }
+}
+
 // B19: whoever kept the number of an agent that is gone drove the next one to be created.
 TEST_CASE("Crowd.OldAgentNumbersReachNobody") {
     CrowdConfig cfg;

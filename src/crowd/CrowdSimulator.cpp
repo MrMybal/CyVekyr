@@ -55,6 +55,23 @@ inline void tangentBasis(const Vec3& up, Vec3& e1, Vec3& e2) {
     e2 = cross(up, e1);
 }
 
+/// Closer than this (squared, cm2), two agents stand on the same point: no way leads from one to the other.
+constexpr float kSamePoint = 1e-6f;
+
+/// The way from agent i to agent j then: a direction drawn from both numbers, the opposite one for j. Around the axis
+/// `up`, or anywhere without one.
+Vec3 drawnWay(u32 i, u32 j, const Vec3* up) {
+    const u64 h = mix64((static_cast<u64>(std::min(i, j)) << 32) | std::max(i, j));
+    const double angle = static_cast<double>(h & 0xFFFFFFFFull) * (cyskalyr::Constants<double>::pi / 2147483648.0);
+    const double z = up ? 0.0 : static_cast<double>(h >> 32) / 2147483648.0 - 1.0;
+    const double r = cyskalyr::sqrt(std::max(0.0, 1.0 - z * z)) * (i < j ? 1.0 : -1.0);
+    const float x = static_cast<float>(r * cyskalyr::cos(angle)), y = static_cast<float>(r * cyskalyr::sin(angle));
+    if (!up) return {x, y, static_cast<float>(i < j ? z : -z)};
+    Vec3 e1, e2;
+    tangentBasis(*up, e1, e2);
+    return e1 * x + e2 * y;
+}
+
 } // namespace
 
 struct CrowdSimulator::Impl {
@@ -225,17 +242,24 @@ struct CrowdSimulator::Impl {
         if (!lodDue(lod, i, frame, cfg.lod)) return;
         const u32 n = gatherNeighbors(i, s);
         Vec3 nv = pref;
+        const bool flying = dom == LocomotionDomain::Volumetric3D;
+        // From the agent to its neighbour k, never zero.
+        const auto wayTo = [&](u32 k) {
+            const u32 j = s.nIdx[k];
+            if (s.nDist[k] < kSamePoint) return drawnWay(i, j, flying ? nullptr : &up) * 0.01f;
+            return Vec3{a.px[j] - a.px[i], a.py[j] - a.py[i], a.pz[j] - a.pz[i]};
+        };
         if (lod == AgentLodLevel::Lod2_Far) {
             // Simplified separation (no linear program).
             Vec3 push{};
             for (u32 k = 0; k < std::min(n, 4u); ++k) {
                 const u32 j = s.nIdx[k];
-                const Vec3 rel{a.px[i] - a.px[j], a.py[i] - a.py[j], a.pz[i] - a.pz[j]};
-                const float dist = cyskalyr::sqrt(s.nDist[k]);
+                const Vec3 rel = wayTo(k);
+                const float dist = s.nDist[k] < kSamePoint ? 0.01f : cyskalyr::sqrt(s.nDist[k]);
                 const float overlap = a.radius[i] + a.radius[j] + 20.0f - dist;
-                if (overlap > 0.0f && dist > 1e-4f) push += rel * (2.0f * overlap / dist);
+                if (overlap > 0.0f) push = push - rel * (2.0f * overlap / dist);
             }
-            if (dom != LocomotionDomain::Volumetric3D) push = push - up * dot(push, up);
+            if (!flying) push = push - up * dot(push, up);
             nv = pref + push;
             const float l = length(nv);
             if (l > a.maxSpeed[i]) nv = nv * (a.maxSpeed[i] / l);
@@ -252,13 +276,14 @@ struct CrowdSimulator::Impl {
             b.count = n;
             const Vec3 vi{a.vx[i], a.vy[i], a.vz[i]};
             const u32 padded = simd::padCount(n);
-            if (dom == LocomotionDomain::Volumetric3D) {
+            if (flying) {
                 for (u32 k = 0; k < padded; ++k) {
                     if (k < n) {
                         const u32 j = s.nIdx[k];
-                        b.relPosX[k] = a.px[j] - a.px[i];
-                        b.relPosY[k] = a.py[j] - a.py[i];
-                        b.relPosZ[k] = a.pz[j] - a.pz[i];
+                        const Vec3 rp = wayTo(k);
+                        b.relPosX[k] = rp.x;
+                        b.relPosY[k] = rp.y;
+                        b.relPosZ[k] = rp.z;
                         b.relVelX[k] = vi.x - a.vx[j];
                         b.relVelY[k] = vi.y - a.vy[j];
                         b.relVelZ[k] = vi.z - a.vz[j];
@@ -277,7 +302,7 @@ struct CrowdSimulator::Impl {
                 for (u32 k = 0; k < padded; ++k) {
                     if (k < n) {
                         const u32 j = s.nIdx[k];
-                        const Vec3 rp{a.px[j] - a.px[i], a.py[j] - a.py[i], a.pz[j] - a.pz[i]};
+                        const Vec3 rp = wayTo(k);
                         const Vec3 rv{vi.x - a.vx[j], vi.y - a.vy[j], vi.z - a.vz[j]};
                         b.relPosX[k] = dot(rp, e1);
                         b.relPosY[k] = dot(rp, e2);
