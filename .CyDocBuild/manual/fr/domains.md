@@ -18,7 +18,7 @@ Utilisez des liens hors maillage pour sauts, échelles, ascenseurs et portes, av
 
 ## Surface {#surface}
 
-`SurfaceNavGraph` gère sols, murs, plafonds, coques et sphères. Les arêtes soudées connectent les faces si l’angle entre normales respecte `SurfaceNavConfig::maxDihedralDeg` (100° par défaut) ; le dégagement (`agentHeight`, 50 cm) se mesure selon la normale avant. Autres défauts : morceaux de 1600 cm, rayon de 25 cm, tolérance de soudure de 0,1 cm. Les agents marchent sur la face avant : un intérieur demande une géométrie tournée vers l’intérieur, comme celle que produit `addBox(..., inward = true)`.
+`SurfaceNavGraph` gère sols, murs, plafonds, coques et sphères. Les arêtes soudées connectent les faces si l’angle entre normales respecte `SurfaceNavConfig::maxDihedralDeg` (100° par défaut) ; le dégagement (`agentHeight`, 50 cm) se mesure selon la normale avant. Autres défauts : morceaux de 1600 cm, rayon de 25 cm, tolérance de soudure de 0,1 cm. Les agents marchent sur la face avant : un intérieur demande une géométrie tournée vers l’intérieur, comme celle que produit `addBox(..., inward = true)`. Les triangles plus grands que `SurfaceNavConfig::maxFaceSize` (400 cm par défaut) sont découpés à la construction ; un obstacle bloque chaque face qu’il touche, donc des faces plus petites donnent des détours plus serrés.
 
 Orientez les personnages avec position, normale et tangente des `NavWaypoint`. L’évitement utilise le plan tangent local. Surface a un seul niveau de résolution dans cette version ; la reprojection des agents de foule se fait dans `prepare()`.
 

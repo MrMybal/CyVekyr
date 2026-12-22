@@ -3,7 +3,8 @@
 // Surface domain: Omni-Surface NavGraph. Every triangle is a candidate walking face whatever its
 // orientation (floors, 90 deg walls, 180 deg ceilings, ship hulls, asteroids, spheres). Faces are
 // connected through shared (welded) edges when the angle between their normals does not exceed
-// `maxDihedralDeg`, and kept only if `agentHeight` of clearance exists along their normal.
+// `maxDihedralDeg`, and kept only if `agentHeight` of clearance exists along their normal. Triangles
+// larger than `maxFaceSize` are split, the same way on both sides of every shared edge.
 // Waypoints carry (position, surfaceNormal, tangentForward) so spiders, magnetic drones and hull
 // bots can align to the surface. Built per 3D chunk on demand; chunks stitch through a global
 // edge registry.
@@ -23,6 +24,9 @@ struct SurfaceNavConfig {
     double agentHeight = 50.0;     ///< Clearance required along the face normal (cm).
     double agentRadius = 25.0;     ///< cm
     double weldEpsilon = 0.1;      ///< Vertex welding tolerance (cm).
+    /// Larger triangles are split at build until no edge is longer (cm, at most chunkSize). Clearance is tested at
+    /// the centre of the faces, and an obstacle blocks every face it touches: smaller faces follow both closer.
+    double maxFaceSize = 400.0;
     cyskalyr::DVec3 origin{};
 };
 

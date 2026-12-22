@@ -88,6 +88,7 @@ struct SurfaceChunk final : TileBuildData {
     std::vector<SLink> adj;
     std::vector<std::pair<u32, SLink>> ext;
     std::vector<std::pair<EKey, u32>> openEdges;
+    std::vector<std::pair<u32, TileKey>> crossings; ///< (face, chunk that owns the face across one of its edges).
     std::vector<SIsland> islands;
     std::vector<ObstacleId> faceObstacle;
     DAabb bounds;
@@ -151,6 +152,40 @@ struct SurfaceNavGraph::Impl {
         presence.emplace(k, v);
         return v;
     }
+    /// Longest edge of a face.
+    [[nodiscard]] double faceLimit() const {
+        return std::min(cfg.chunkSize, std::max(cfg.maxFaceSize, 16.0 * cfg.weldEpsilon));
+    }
+    /// Cuts the longest edge in the middle until every edge is within faceLimit(), and calls fn(v, k) for the parts
+    /// that may touch `keep`. Whether and where an edge is cut depends only on its welded ends, so the faces on
+    /// both sides of an edge, even of different chunks, still share the same edges.
+    template <typename Fn>
+    void splitFace(const DVec3 (&v)[3], const VKey (&k)[3], const DAabb& keep, Fn&& fn) const {
+        DAabb b;
+        for (const DVec3& p : v) b.expand(p);
+        if (!cyskalyr::overlaps(b, keep)) return;
+        const auto length2 = [&](int e) {
+            const VKey &p = k[e], &q = k[(e + 1) % 3];
+            return lengthSquared(DVec3{static_cast<double>(p.x - q.x), static_cast<double>(p.y - q.y), static_cast<double>(p.z - q.z)});
+        };
+        int e = 0;
+        double longest = length2(0);
+        for (int i = 1; i < 3; ++i) {
+            const double l = length2(i);
+            if (l > longest) {
+                longest = l;
+                e = i;
+            }
+        }
+        const double limit = faceLimit() / cfg.weldEpsilon;
+        if (longest <= limit * limit) return fn(v, k);
+        const int p = e, q = (e + 1) % 3, r = (e + 2) % 3;
+        const DVec3 mid = (v[p] + v[q]) * 0.5;
+        const VKey mk{(k[p].x + k[q].x) >> 1, (k[p].y + k[q].y) >> 1, (k[p].z + k[q].z) >> 1};
+        splitFace({v[p], mid, v[r]}, {k[p], mk, k[r]}, keep, fn);
+        splitFace({mid, v[q], v[r]}, {mk, k[q], k[r]}, keep, fn);
+    }
+
     [[nodiscard]] bool dihedralOk(const DVec3& a, const DVec3& b) const { return dot(a, b) >= cosMax - 1e-9; }
 
     std::unique_ptr<SurfaceChunk> buildStatic(const TileKey& key) const {
@@ -158,41 +193,51 @@ struct SurfaceNavGraph::Impl {
         auto ch = std::make_unique<SurfaceChunk>();
         ch->key = key.withLevel(0);
         const DAabb box = chunkBox(key);
+        const DAabb near = cyskalyr::inflated(box, cfg.agentHeight + 5.0);
+        // The middle of an edge is within a third of a median of the centre: this reaches the faces across the edges.
+        const DAabb reach = cyskalyr::inflated(box, std::max(cfg.agentHeight + 5.0, faceLimit() / 3.0 + 1.0));
         std::vector<NavTriangle> tris;
-        provider.collectTriangles(cyskalyr::inflated(box, cfg.agentHeight + 5.0), tris);
-        // Owned faces: centroid in [min, max).
-        std::vector<u32> owned;
+        provider.collectTriangles(reach, tris);
+        std::vector<u32> blockers;
         for (u32 i = 0; i < tris.size(); ++i) {
-            const NavTriangle& t = tris[i];
-            if (t.flags & NavTri_NoSurface) continue;
-            const DVec3 c = (t.v[0] + t.v[1] + t.v[2]) / 3.0;
-            if (c.x < box.lower.x || c.y < box.lower.y || c.z < box.lower.z || c.x >= box.upper.x || c.y >= box.upper.y ||
-                c.z >= box.upper.z) {
-                continue;
-            }
-            const double area = 0.5 * length(cross(t.v[1] - t.v[0], t.v[2] - t.v[0]));
-            if (area < 1e-4) continue;
-            owned.push_back(i);
+            DAabb b;
+            for (const DVec3& v : tris[i].v) b.expand(v);
+            if (cyskalyr::overlaps(b, near)) blockers.push_back(i);
         }
-        // Clearance along the normal.
-        for (u32 idx : owned) {
+        // Owned faces: centroid in [min, max), clear along the normal. The others only tell what lies across the edges.
+        struct Outside {
+            TileKey owner{};
+            DVec3 n{};
+        };
+        std::vector<std::pair<EKey, Outside>> outside;
+        for (u32 idx = 0; idx < tris.size(); ++idx) {
             const NavTriangle& t = tris[idx];
-            SFace f;
-            for (int k = 0; k < 3; ++k) {
-                f.v[k] = t.v[k];
-                f.k[k] = quantize(t.v[k]);
-            }
-            f.n = normalizeOr(cyskalyr::DTriangle{t.v[0], t.v[1], t.v[2]}.scaledNormal(), DVec3{0.0, 0.0, 1.0}, 1e-300);
-            f.c = (t.v[0] + t.v[1] + t.v[2]) / 3.0;
-            f.area = 0.5 * length(cross(t.v[1] - t.v[0], t.v[2] - t.v[0]));
-            const DVec3 a = f.c + f.n * 2.0, b = f.c + f.n * cfg.agentHeight;
-            bool blocked = false;
-            for (u32 j = 0; j < tris.size() && !blocked; ++j) {
-                if (j == idx) continue;
-                blocked = cyskalyr::intersect(cyskalyr::DSegment{a, b}, cyskalyr::DTriangle{tris[j].v[0], tris[j].v[1], tris[j].v[2]}).hit;
-            }
-            if (!blocked) ch->faces.push_back(f);
+            if (t.flags & NavTri_NoSurface) continue;
+            const DVec3 n = normalizeOr(cyskalyr::DTriangle{t.v[0], t.v[1], t.v[2]}.scaledNormal(), DVec3{0.0, 0.0, 1.0}, 1e-300);
+            splitFace(t.v, {quantize(t.v[0]), quantize(t.v[1]), quantize(t.v[2])}, reach, [&](const DVec3(&v)[3], const VKey(&k)[3]) {
+                SFace f;
+                for (int i = 0; i < 3; ++i) {
+                    f.v[i] = v[i];
+                    f.k[i] = k[i];
+                }
+                f.n = n;
+                f.c = (v[0] + v[1] + v[2]) / 3.0;
+                f.area = 0.5 * length(cross(v[1] - v[0], v[2] - v[0]));
+                if (f.area < 1e-4) return;
+                if (f.c.x < box.lower.x || f.c.y < box.lower.y || f.c.z < box.lower.z || f.c.x >= box.upper.x || f.c.y >= box.upper.y ||
+                    f.c.z >= box.upper.z) {
+                    const Outside o{grid3d::tileAt(cfg.origin, cfg.chunkSize, f.c, 0), n};
+                    for (int e = 0; e < 3; ++e) outside.emplace_back(makeEdge(k[e], k[(e + 1) % 3]), o);
+                    return;
+                }
+                const cyskalyr::DSegment up{f.c + f.n * 2.0, f.c + f.n * cfg.agentHeight};
+                for (const u32 j : blockers) {
+                    if (j != idx && cyskalyr::intersect(up, cyskalyr::DTriangle{tris[j].v[0], tris[j].v[1], tris[j].v[2]}).hit) return;
+                }
+                ch->faces.push_back(f);
+            });
         }
+        std::stable_sort(outside.begin(), outside.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
         // Internal adjacency via welded edges.
         std::map<EKey, std::vector<u32>> edgeFaces;
         for (u32 fi = 0; fi < ch->faces.size(); ++fi) {
@@ -203,6 +248,10 @@ struct SurfaceNavGraph::Impl {
         for (const auto& [ek, fl] : edgeFaces) {
             if (fl.size() == 1) {
                 ch->openEdges.emplace_back(ek, fl[0]);
+                auto it = std::lower_bound(outside.begin(), outside.end(), ek, [](const auto& o, const EKey& k) { return o.first < k; });
+                for (; it != outside.end() && it->first == ek; ++it) {
+                    if (dihedralOk(ch->faces[fl[0]].n, it->second.n)) ch->crossings.emplace_back(fl[0], it->second.owner);
+                }
                 continue;
             }
             for (std::size_t i = 0; i < fl.size(); ++i) {
@@ -243,6 +292,19 @@ struct SurfaceNavGraph::Impl {
         return ch;
     }
 
+    /// Whether an agent somewhere on the face (raised to half its height) touches the obstacle, within a quarter
+    /// of its radius: the distance changes by at most 1 cm per cm.
+    [[nodiscard]] bool touches(const ObstacleDesc& d, const DVec3& a, const DVec3& b, const DVec3& c) const {
+        const double reach = cfg.agentRadius + cfg.agentHeight * 0.5;
+        const DVec3 m = (a + b + c) / 3.0;
+        const double dist = DynamicObstacleSet::signedDistance(d, m) - reach;
+        if (dist <= 0.0) return true;
+        const double size = cyskalyr::sqrt(std::max({lengthSquared(a - m), lengthSquared(b - m), lengthSquared(c - m)}));
+        if (dist > size || size <= std::max(1.0, cfg.agentRadius * 0.25)) return false;
+        const DVec3 ab = (a + b) * 0.5, bc = (b + c) * 0.5, ca = (c + a) * 0.5;
+        return touches(d, a, ab, ca) || touches(d, ab, b, bc) || touches(d, ca, bc, c) || touches(d, ab, bc, ca);
+    }
+
     void tagObstacles(SurfaceChunk& ch) const {
         std::fill(ch.faceObstacle.begin(), ch.faceObstacle.end(), kNoObstacle);
         if (!obstacles) return;
@@ -252,11 +314,13 @@ struct SurfaceNavGraph::Impl {
             const ObstacleDesc* d = obstacles->get(id);
             const DAabb ob = cyskalyr::inflated(obstacles->bounds(id), cfg.agentRadius + cfg.agentHeight);
             for (u32 i = 0; i < ch.faces.size(); ++i) {
-                if (ch.faceObstacle[i] != kNoObstacle || !cyskalyr::contains(ob, ch.faces[i].c)) continue;
-                const DVec3 p = ch.faces[i].c + ch.faces[i].n * (cfg.agentHeight * 0.5);
-                if (DynamicObstacleSet::signedDistance(*d, p) <= cfg.agentRadius + cfg.agentHeight * 0.5) {
-                    ch.faceObstacle[i] = id;
-                }
+                const SFace& f = ch.faces[i];
+                if (ch.faceObstacle[i] != kNoObstacle) continue;
+                DAabb b;
+                for (const DVec3& v : f.v) b.expand(v);
+                if (!cyskalyr::overlaps(ob, b)) continue;
+                const DVec3 up = f.n * (cfg.agentHeight * 0.5);
+                if (touches(*d, f.v[0] + up, f.v[1] + up, f.v[2] + up)) ch.faceObstacle[i] = id;
             }
         }
     }
@@ -289,19 +353,9 @@ struct SurfaceNavGraph::Impl {
                 ch.islands[id].pos = ch.faces[f].c;
             }
         }
-        for (const auto& [ek, f] : ch.openEdges) {
-            const SFace& face = ch.faces[f];
-            DVec3 ea{}, eb{};
-            for (int k = 0; k < 3; ++k) {
-                if (face.k[k] == ek.a) ea = face.v[k];
-                if (face.k[k] == ek.b) eb = face.v[k];
-            }
-            const DVec3 mid = (ea + eb) * 0.5;
-            const DVec3 out = normalizeOr(mid - face.c, face.n, 1e-300);
-            TileKey nk = grid3d::tileAt(cfg.origin, cfg.chunkSize, mid + out * 1.0, 0);
-            if (nk == ch.key) continue;
-            auto& t = ch.islands[face.island].touches;
-            if (std::find(t.begin(), t.end(), nk) == t.end()) t.push_back(nk);
+        for (const auto& [f, owner] : ch.crossings) {
+            auto& t = ch.islands[ch.faces[f].island].touches;
+            if (std::find(t.begin(), t.end(), owner) == t.end()) t.push_back(owner);
         }
     }
 
@@ -362,16 +416,12 @@ struct SurfaceNavGraph::Impl {
     }
 
     bool nearestFace(const DVec3& p, double maxDist, FineNodeRef& out, DVec3& proj) const {
-        const TileKey k = grid3d::tileAt(cfg.origin, cfg.chunkSize, p, 0);
-        std::vector<TileKey> keys{k};
-        grid3d::neighbors(k, true, keys);
         double best = maxDist * maxDist;
         bool found = false;
-        for (const TileKey& ck : keys) {
-            const SurfaceChunk* ch = chunk(ck);
-            if (!ch || !cyskalyr::contains(cyskalyr::inflated(ch->bounds, maxDist), p)) continue;
-            for (u32 f = 0; f < ch->faces.size(); ++f) {
-                const SFace& face = ch->faces[f];
+        const auto visit = [&](const TileKey& ck, const SurfaceChunk& ch) {
+            if (distanceSquared(ch.bounds, p) > best) return;
+            for (u32 f = 0; f < ch.faces.size(); ++f) {
+                const SFace& face = ch.faces[f];
                 const DVec3 q = cyskalyr::closestPoint(cyskalyr::DTriangle{face.v[0], face.v[1], face.v[2]}, p);
                 const double d2 = lengthSquared(q - p);
                 if (d2 < best || (d2 == best && found && FineNodeRef{ck, f} < out)) {
@@ -381,8 +431,30 @@ struct SurfaceNavGraph::Impl {
                     found = true;
                 }
             }
+        };
+        // Every chunk that may own a face within maxDist: a centre is within two thirds of an edge of its face.
+        const double r = maxDist + faceLimit() * (2.0 / 3.0) + 1.0;
+        const TileKey lo = grid3d::tileAt(cfg.origin, cfg.chunkSize, p - DVec3{r, r, r}, 0);
+        const TileKey hi = grid3d::tileAt(cfg.origin, cfg.chunkSize, p + DVec3{r, r, r}, 0);
+        const double keys = (hi.x - lo.x + 1.0) * (hi.y - lo.y + 1.0) * (hi.z - lo.z + 1.0);
+        if (keys > static_cast<double>(chunks.size())) {
+            for (const auto& [ck, ch] : chunks) visit(ck, *ch);
+            return found;
+        }
+        TileKey k = lo;
+        for (k.z = lo.z; k.z <= hi.z; ++k.z) {
+            for (k.y = lo.y; k.y <= hi.y; ++k.y) {
+                for (k.x = lo.x; k.x <= hi.x; ++k.x) {
+                    if (const SurfaceChunk* ch = chunk(k)) visit(k, *ch);
+                }
+            }
         }
         return found;
+    }
+    [[nodiscard]] static double distanceSquared(const DAabb& b, const DVec3& p) {
+        const DVec3 d{std::max({b.lower.x - p.x, 0.0, p.x - b.upper.x}), std::max({b.lower.y - p.y, 0.0, p.y - b.upper.y}),
+                      std::max({b.lower.z - p.z, 0.0, p.z - b.upper.z})};
+        return lengthSquared(d);
     }
 };
 
@@ -629,8 +701,8 @@ bool SurfaceNavGraph::locateMacro(const DVec3& p, MacroNodeId& out) const {
         return true;
     }
     NavLocation loc;
-    if (locate(p, impl_->cfg.chunkSize * 0.5, loc) && loc.node.tile == k) {
-        out = MacroNodeId{k, ch->faces[loc.node.node].island};
+    if (locate(p, impl_->cfg.chunkSize * 0.5, loc)) {
+        out = macroNodeOf(loc.node); // of a neighbour when the centre of the face is there
         return true;
     }
     if (ch->faces.empty()) return false;

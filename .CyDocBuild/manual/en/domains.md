@@ -18,7 +18,7 @@ Use off-mesh links for jumps, ladders, lifts and doors, with direction and cost 
 
 ## Surface {#surface}
 
-`SurfaceNavGraph` supports floors, walls, ceilings, hulls and spheres. Welded face edges connect when their normal angle respects `SurfaceNavConfig::maxDihedralDeg` (100° by default); clearance (`agentHeight`, 50 cm) is measured along the front normal. Other defaults: 1600 cm chunks, 25 cm radius, 0.1 cm weld tolerance. Agents walk on the front side, so an interior needs inward-facing geometry, as `addBox(..., inward = true)` produces.
+`SurfaceNavGraph` supports floors, walls, ceilings, hulls and spheres. Welded face edges connect when their normal angle respects `SurfaceNavConfig::maxDihedralDeg` (100° by default); clearance (`agentHeight`, 50 cm) is measured along the front normal. Other defaults: 1600 cm chunks, 25 cm radius, 0.1 cm weld tolerance. Agents walk on the front side, so an interior needs inward-facing geometry, as `addBox(..., inward = true)` produces. Triangles larger than `SurfaceNavConfig::maxFaceSize` (400 cm by default) are split at build; an obstacle blocks every face it touches, so smaller faces leave narrower detours.
 
 Align characters from each `NavWaypoint` position, normal and tangent. Avoidance uses the local tangent plane. Surface has one resolution level in this version; crowd reprojection happens in `prepare()`.
 
