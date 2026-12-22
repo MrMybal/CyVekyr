@@ -232,4 +232,56 @@ TEST_CASE("GroundScale.EarthSizedPlanet") {
     }
 }
 
+// A2: from the request to the crowd on a planet of real size.
+TEST_CASE("GroundScale.RequestsOnAnEarthSizedPlanet") {
+    for (const double R : {6.371e8, 7.0e9}) {
+        const PlanetPatch patch{R};
+        TriangleMeshProvider geo;
+        patch.addTo(geo);
+        geo.build();
+        const RadialGravity gravity({0, 0, 0}, R);
+        NavWorldDesc desc = deterministicWorld(geo);
+        desc.gravity = &gravity;
+        desc.enableCrowd = true;
+        desc.crowd.origin = patch.at(0, 0); // the crowd keeps its positions as floats around it
+        NavWorld world(desc);
+        PathRequestDesc rq;
+        rq.start = patch.at(-2500, -2000);
+        rq.goal = patch.at(2500, 2000);
+        rq.profile.refineWindowTiles = 12;
+        const PathRequestId id = world.requestPath(rq);
+        const PathState* s = world.pathfinder().get(id);
+        for (int i = 0; i < 400 && s->stage != PathStage::Complete && s->stage != PathStage::Failed; ++i) world.update(1.0 / 60.0);
+        CHECK_MSG(s->stage == PathStage::Complete, "R %.3g cm: stage %d", R, static_cast<int>(s->stage));
+        CHECK(blockedSegments(*world.ground(), s->refined) == 0);
+        const double direct = distance(rq.start, rq.goal);
+        CHECK_MSG(waypointsLength(s->refined) < direct * 1.05, "R %.3g cm: length %.0f for %.0f", R, waypointsLength(s->refined), direct);
+
+        CrowdAgentDesc a;
+        a.position = rq.start;
+        a.up = cyskalyr::normalize(rq.start);
+        a.flowField = world.createFlowField(LocomotionDomain::Ground, rq.goal);
+        const AgentId agent = world.crowd()->addAgent(a);
+        NavInvokerDesc around; // keeps the tiles around the agent
+        around.position = rq.start;
+        const cysokl::u32 invoker = world.streamer().addInvoker(around);
+        double worst = 0.0, travelled = 0.0;
+        DVec3 last = rq.start;
+        int frame = 0;
+        for (; frame < 60 * 60 && distance(world.crowd()->agentPosition(agent), rq.goal) > 150.0; ++frame) {
+            world.update(1.0 / 60.0);
+            const DVec3 p = world.crowd()->agentPosition(agent);
+            const DVec3 d = cyskalyr::normalize(p);
+            worst = std::max(worst, cyskalyr::abs(length(p) - (R + (R * d.y / d.x + patch.half) * 0.2)));
+            travelled += distance(p, last);
+            last = p;
+            world.streamer().updateInvoker(invoker, p, {});
+        }
+        CHECK_MSG(distance(world.crowd()->agentPosition(agent), rq.goal) <= 150.0, "R %.3g cm: agent %.0f cm away", R,
+                  distance(world.crowd()->agentPosition(agent), rq.goal));
+        CHECK_MSG(travelled < direct * 1.5, "R %.3g cm: travelled %.0f cm for %.0f", R, travelled, direct);
+        CHECK_MSG(worst < 30.0, "R %.3g cm: the agent is %.1f cm off the ground", R, worst);
+    }
+}
+
 CYV_TEST_MAIN()

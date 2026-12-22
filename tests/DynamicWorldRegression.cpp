@@ -440,6 +440,101 @@ TEST_CASE("DynamicWorld.FlowFieldFollowsDoors") {
     }
 }
 
+// A2: a door in the air closes, then opens, under a finished path, a search and a field.
+TEST_CASE("DynamicWorld.DoorInTheAir") {
+    TriangleMeshProvider geo;
+    addWallWithTwoOpenings(geo);
+    geo.setWorldBounds(DAabb({1, 1, 1}, {6399, 6399, 6399})); // no tile below or beside the wall
+    geo.build();
+    NavWorldDesc desc = deterministicWorld(geo);
+    desc.enableGround = false;
+    desc.enableVolumetric = true;
+    desc.enableCrowd = true;
+    NavWorld world(desc);
+    world.volumetric()->buildTilesInRegion(geo.worldBounds());
+    ObstacleDesc shutter;
+    shutter.center = {3200, 1400, 1400};
+    shutter.halfExtents = {60, 400, 400};
+    shutter.state = ObstacleState::Open;
+    const ObstacleId door = world.obstacles().add(shutter);
+    world.update(1.0 / 60.0);
+    const DVec3 start{1000, 1400, 1400}, goal{5400, 1400, 1400};
+    PathRequestDesc rq;
+    rq.start = start;
+    rq.goal = goal;
+    rq.profile.domain = LocomotionDomain::Volumetric3D;
+    rq.profile.refineWindowTiles = 12;
+    const PathRequestId id = world.requestPath(rq);
+    const PathState* s = runRequest(world, id);
+    REQUIRE(s->stage == PathStage::Complete);
+    CHECK_NEAR(waypointsLength(s->refined), 4400.0, 10.0);
+
+    const FlowFieldId field = world.createFlowField(LocomotionDomain::Volumetric3D, goal);
+    (void)world.flowFields().get(field)->computeAllBuiltTiles();
+    for (const bool closed : {true, false}) {
+        world.obstacles().setState(door, closed ? ObstacleState::Blocked : ObstacleState::Open);
+        if (!closed) world.pathfinder().invalidate(id, 0); // the long way round is still a valid path
+        for (int i = 0; i < 60; ++i) world.update(1.0 / 60.0);
+        CHECK_MSG(s->stage == PathStage::Complete, "closed %d: stage %d", closed, static_cast<int>(s->stage));
+        CHECK(blockedSegments(*world.volumetric(), s->refined) == 0);
+        const double length = waypointsLength(s->refined);
+        CHECK_MSG(closed ? length > 6000.0 : length < 4410.0, "closed %d: length %.0f cm", closed, length);
+
+        CrowdAgentDesc a;
+        a.position = start;
+        a.domain = LocomotionDomain::Volumetric3D;
+        a.flowField = field;
+        const AgentId agent = world.crowd()->addAgent(a);
+        DVec3 last = start;
+        double travelled = 0.0;
+        int through = 0;
+        for (int i = 0; i < 60 * 60 && distance(last, goal) > 200.0; ++i) {
+            world.update(1.0 / 60.0);
+            const DVec3 p = world.crowd()->agentPosition(agent);
+            travelled += distance(p, last);
+            const bool inDoor = cyskalyr::abs(p.x - 3200) < 60 && cyskalyr::abs(p.y - 1400) < 400 && cyskalyr::abs(p.z - 1400) < 400;
+            through += inDoor ? 1 : 0;
+            last = p;
+        }
+        CHECK_MSG(distance(last, goal) <= 200.0, "closed %d: stopped at (%.0f, %.0f, %.0f)", closed, last.x, last.y, last.z);
+        CHECK_MSG(closed ? through == 0 : through > 0, "closed %d: %d frames inside the door", closed, through);
+        CHECK_MSG(travelled < length * 1.5, "closed %d: travelled %.0f cm, path %.0f cm", closed, travelled, length);
+        world.crowd()->removeAgent(agent);
+    }
+}
+
+// A2: the same on tiles of a coarser level.
+TEST_CASE("DynamicWorld.DoorAtCoarseLevels") {
+    TriangleMeshProvider geo;
+    addFloor(geo, 12800);
+    geo.addBox({6400, 2000, 150}, {50, 2000, 150}); // openings at y 4000..5200 (door) and above 10 000
+    geo.addBox({6400, 7600, 150}, {50, 2400, 150});
+    geo.build();
+    for (const cysokl::u8 level : {cysokl::u8{1}, cysokl::u8{2}}) {
+        NavWorld world(deterministicWorld(geo));
+        ObstacleDesc d;
+        d.center = {6400, 4600, 100};
+        d.halfExtents = {60, 700, 100};
+        d.state = ObstacleState::Open;
+        const ObstacleId door = world.obstacles().add(d);
+        PathRequestDesc rq;
+        rq.start = {2000, 4600, 0};
+        rq.goal = {10800, 4600, 0};
+        rq.profile.resolutionLevel = level;
+        rq.profile.refineWindowTiles = 20;
+        const PathRequestId id = world.requestPath(rq);
+        const PathState* s = runRequest(world, id, 400);
+        CHECK_MSG(s->stage == PathStage::Complete, "level %d: stage %d", level, static_cast<int>(s->stage));
+        CHECK_NEAR(waypointsLength(s->refined), 8800.0, 200.0);
+        world.obstacles().setState(door, ObstacleState::Blocked);
+        for (int i = 0; i < 60; ++i) world.update(1.0 / 60.0);
+        CHECK_MSG(s->stage == PathStage::Complete, "level %d, closed: stage %d", level, static_cast<int>(s->stage));
+        CHECK((s->flags & PathFlag_PathInvalidatedByDiscovery) != 0);
+        CHECK(blockedSegments(*world.ground(), s->refined) == 0);
+        CHECK_MSG(waypointsLength(s->refined) > 13000.0, "level %d, closed: length %.0f cm", level, waypointsLength(s->refined));
+    }
+}
+
 // B4: what counts for a field with a view is what the view believes.
 TEST_CASE("DynamicWorld.FlowFieldFollowsBeliefs") {
     TriangleMeshProvider geo;
