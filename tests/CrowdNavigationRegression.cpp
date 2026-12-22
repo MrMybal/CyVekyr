@@ -39,6 +39,20 @@ NavWorldDesc crowdWorld(const TriangleMeshProvider& geo) {
     return d;
 }
 
+/// Runs `seconds` of the world with one viewer. Returns the largest value of `measure()` over the frames.
+template <typename Fn>
+double runWatching(NavWorld& world, const DVec3& viewer, double seconds, Fn&& measure) {
+    world.crowd()->setViewers(&viewer, 1);
+    double worst = -1e300;
+    for (int i = 0; i < static_cast<int>(seconds * 60.0); ++i) {
+        world.update(kDt);
+        worst = std::max(worst, measure());
+    }
+    return worst;
+}
+
+constexpr DVec3 kFarViewer{500000, 0, 0};
+
 } // namespace
 
 // B10: the up axis of a ground agent was the one it was created with.
@@ -163,6 +177,128 @@ TEST_CASE("CrowdNavigation.AgentsCrossLinks") {
             CHECK_MSG(arrived && cyskalyr::abs(p.z) < 5.0, "far %d: agent %d is at (%.0f, %.0f, %.0f)", far, static_cast<int>(k), p.x, p.y, p.z);
         }
     }
+}
+
+// B12: far from the viewers, agents went through walls and over holes, then froze there when a viewer came.
+TEST_CASE("CrowdNavigation.FarAgentsStayOnTheGround") {
+    for (const bool hole : {false, true}) {
+        TriangleMeshProvider geo;
+        if (hole) { // a chasm from x 2500 to 4500, with a bridge at y > 5400
+            addFloor(geo, 0, 0, 2500, 6400);
+            addFloor(geo, 4500, 0, 6400, 6400);
+            addFloor(geo, 2500, 5400, 4500, 6400);
+        } else { // a building of 16 m
+            addFloor(geo, 0, 0, 6400, 6400);
+            geo.addBox({3200, 3200, 300}, {800, 800, 300});
+        }
+        geo.build();
+        NavWorld world(crowdWorld(geo));
+        world.ground()->buildTilesInRegion(geo.worldBounds());
+        const DVec3 goal{5500, 3200, 0};
+        CrowdAgentDesc agent;
+        agent.position = {1500, 3200, 0};
+        agent.maxSpeed = 300.0f;
+        agent.target = goal; // straight into the obstacle
+        const AgentId straight = world.crowd()->addAgent(agent);
+        agent.position = {1500, 2800, 0};
+        agent.flowField = world.createFlowField(LocomotionDomain::Ground, goal);
+        const AgentId guided = world.crowd()->addAgent(agent);
+        const auto intrusion = [&] { // how deep the agents are in the building or over the chasm
+            double worst = -1e300;
+            for (const AgentId id : {straight, guided}) {
+                const DVec3 p = world.crowd()->agentPosition(id);
+                const double inX = hole ? std::min(p.x - 2500.0, 4500.0 - p.x) : 800.0 - cyskalyr::abs(p.x - 3200.0);
+                const double inY = hole ? 5400.0 - p.y : 800.0 - cyskalyr::abs(p.y - 3200.0);
+                worst = std::max(worst, std::min(inX, inY));
+            }
+            return worst;
+        };
+        const double deepest = runWatching(world, kFarViewer, 12.0, intrusion);
+        CHECK(world.crowd()->agentLod(straight) == AgentLodLevel::Lod3_Analytical);
+        CHECK_MSG(deepest < 100.0, "hole %d: %.0f cm into the obstacle", hole, deepest); // the steps between two checks
+        const u32 stuck = world.crowd()->agents().flags[straight.value] & AgentFlag_Stuck;
+        CHECK_MSG(stuck != 0, "hole %d: the agent against the obstacle is not flagged", hole);
+        // A viewer arrives: nobody is caught inside, and the agents still move.
+        CHECK(runWatching(world, {3200, 3200, 0}, 0.2, [] { return 0.0; }) == 0.0);
+        CHECK_MSG(intrusion() < 0.0, "hole %d: %.0f cm into the obstacle near a viewer", hole, intrusion());
+        world.crowd()->setAgentTarget(straight, {1000, 1000, 0});
+        CHECK((world.crowd()->agents().flags[straight.value] & AgentFlag_Stuck) == 0);
+        (void)runWatching(world, {3200, 3200, 0}, 25.0, [] { return 0.0; });
+        CHECK_MSG(distance(world.crowd()->agentPosition(straight), DVec3{1000, 1000, 0}) < 200.0, "hole %d: x %.0f y %.0f", hole,
+                  world.crowd()->agentPosition(straight).x, world.crowd()->agentPosition(straight).y);
+        CHECK_MSG(distance(world.crowd()->agentPosition(guided), goal) < 200.0, "hole %d: the guided agent is at x %.0f y %.0f", hole,
+                  world.crowd()->agentPosition(guided).x, world.crowd()->agentPosition(guided).y);
+        CHECK((world.crowd()->agents().flags[guided.value] & AgentFlag_Stuck) == 0);
+    }
+}
+
+// B12: the snap to the ground of a far agent became a vertical speed that threw it off a slope.
+TEST_CASE("CrowdNavigation.FarAgentsFollowSlopes") {
+    TriangleMeshProvider geo;
+    addFloor(geo, 0, 0, 1600, 3200);
+    geo.addQuad({1600, 0, 0}, {9600, 0, 4000}, {9600, 3200, 4000}, {1600, 3200, 0}, 8, 4); // 27 degrees
+    addFloor(geo, 9600, 0, 12800, 3200, 4000.0);
+    geo.build();
+    NavWorld world(crowdWorld(geo));
+    world.ground()->buildTilesInRegion(geo.worldBounds());
+    CrowdAgentDesc agent;
+    agent.position = {1000, 1600, 0};
+    agent.maxSpeed = 600.0f;
+    agent.flowField = world.createFlowField(LocomotionDomain::Ground, {12000, 1600, 4000});
+    const AgentId id = world.crowd()->addAgent(agent);
+    const double worst = runWatching(world, kFarViewer, 30.0, [&] {
+        const DVec3 p = world.crowd()->agentPosition(id);
+        return cyskalyr::abs(p.z - std::clamp((p.x - 1600.0) * 0.5, 0.0, 4000.0));
+    });
+    CHECK_MSG(worst < 100.0, "%.0f cm away from the slope", worst);
+    CHECK_MSG(distance(world.crowd()->agentPosition(id), DVec3{12000, 1600, 4000}) < 200.0, "stopped at x %.0f z %.0f",
+              world.crowd()->agentPosition(id).x, world.crowd()->agentPosition(id).z);
+}
+
+// B12: far agents cross tiles that are not resident; they take the macro route and land on the ground again.
+TEST_CASE("CrowdNavigation.FarAgentsCrossUnbuiltTiles") {
+    TriangleMeshProvider geo;
+    addFloor(geo, 0, 0, 16000, 3200);
+    geo.addBox({14400, 1600, 200}, {300, 600, 200}); // in the way, in a built tile
+    geo.build();
+    NavWorld world(crowdWorld(geo));
+    GroundNavMesh& ground = *world.ground();
+    for (const double x : {1600.0, 14400.0}) REQUIRE(ground.buildTileNow(ground.tileAt({x, 1600, 0}, 0)));
+    CrowdAgentDesc agent;
+    agent.position = {1000, 1600, 0};
+    agent.maxSpeed = 600.0f;
+    agent.flowField = world.createFlowField(LocomotionDomain::Ground, {15600, 1600, 0});
+    const AgentId id = world.crowd()->addAgent(agent);
+    const double deepest = runWatching(world, kFarViewer, 40.0, [&] {
+        const DVec3 p = world.crowd()->agentPosition(id);
+        return std::min(300.0 - cyskalyr::abs(p.x - 14400.0), 600.0 - cyskalyr::abs(p.y - 1600.0));
+    });
+    CHECK_MSG(deepest < 200.0, "%.0f cm into the box", deepest);
+    CHECK_MSG(distance(world.crowd()->agentPosition(id), DVec3{15600, 1600, 0}) < 200.0, "stopped at x %.0f y %.0f",
+              world.crowd()->agentPosition(id).x, world.crowd()->agentPosition(id).y);
+}
+
+// B12: an agent off the walkable surface comes back to the nearest point, or says that it is stuck.
+TEST_CASE("CrowdNavigation.LostAgentsComeBack") {
+    TriangleMeshProvider geo;
+    addFloor(geo, 0, 0, 6400, 6400);
+    for (const double z : {75.0, 225.0, 375.0}) geo.addBox({3200, 3200, z}, {200, 200, 75}); // too low to stand inside
+    geo.build();
+    NavWorld world(crowdWorld(geo));
+    world.ground()->buildTilesInRegion(geo.worldBounds());
+    CrowdAgentDesc agent;
+    agent.target = {5500, 3200, 0};
+    agent.position = {3250, 3300, 0}; // inside the block
+    const AgentId inside = world.crowd()->addAgent(agent);
+    agent.position = {60000, 3200, 0}; // where nothing is built
+    const AgentId away = world.crowd()->addAgent(agent);
+    (void)runWatching(world, {3200, 3200, 0}, 30.0, [] { return 0.0; });
+    CHECK_MSG(distance(world.crowd()->agentPosition(inside), DVec3{5500, 3200, 0}) < 200.0, "still at x %.0f y %.0f",
+              world.crowd()->agentPosition(inside).x, world.crowd()->agentPosition(inside).y);
+    CHECK((world.crowd()->agents().flags[inside.value] & AgentFlag_Stuck) == 0);
+    world.crowd()->setViewers(nullptr, 0); // every agent is near
+    for (int i = 0; i < 180; ++i) world.update(kDt);
+    CHECK((world.crowd()->agents().flags[away.value] & AgentFlag_Stuck) != 0);
 }
 
 CYV_TEST_MAIN()

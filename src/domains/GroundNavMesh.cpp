@@ -1077,7 +1077,15 @@ struct GroundNavMesh::Impl {
         sortExt(B);
     }
 
-    void neighborKeys(const TileKey& key, std::vector<TileKey>& out) const {
+    /// Tiles on the four sides of a tile (without allocation: crowd agents locate themselves).
+    struct Sides {
+        std::array<TileKey, 4> keys{};
+        u32 count = 0;
+        [[nodiscard]] const TileKey* begin() const { return keys.data(); }
+        [[nodiscard]] const TileKey* end() const { return keys.data() + count; }
+    };
+    [[nodiscard]] Sides neighborKeys(const TileKey& key) const {
+        Sides out;
         const i32 Ti = static_cast<i32>(space.T(key.level));
         const i32 bi = key.x * Ti, bj = key.z * Ti;
         for (int dir = 0; dir < 4; ++dir) {
@@ -1087,15 +1095,14 @@ struct GroundNavMesh::Impl {
             i32 i2 = 0, j2 = 0;
             space.neighbor(key.level, key.face, bi + lx, bj + lz, dir, f2, i2, j2);
             const TileKey nk = space.tileOfCell(key.level, f2, i2, j2);
-            if (nk != key && std::find(out.begin(), out.end(), nk) == out.end()) out.push_back(nk);
+            if (nk != key && std::find(out.begin(), out.end(), nk) == out.end()) out.keys[out.count++] = nk;
         }
+        return out;
     }
 
     void relinkNeighbors(GroundTile& t) {
         unlinkAll(t);
-        std::vector<TileKey> nks;
-        neighborKeys(t.key, nks);
-        for (const TileKey& nk : nks) {
+        for (const TileKey& nk : neighborKeys(t.key)) {
             if (GroundTile* o = tile(nk)) {
                 unlinkFrom(*o, t.key);
                 linkPair(t, *o);
@@ -1391,9 +1398,7 @@ struct GroundNavMesh::Impl {
             }
         }
         // Neighbouring tiles (point near a border).
-        std::vector<TileKey> nks;
-        neighborKeys(k, nks);
-        for (const auto& nk : nks) {
+        for (const TileKey& nk : neighborKeys(k)) {
             const GroundTile* nt = resident(nk);
             if (!nt) continue;
             const u32 poly = polyAt(*nt, p, maxDist, projected);
@@ -1478,7 +1483,11 @@ bool GroundNavMesh::tileInWorld(const TileKey& key) const {
     return key.x >= impl_->worldTx0 && key.x <= impl_->worldTx1 && key.z >= impl_->worldTz0 && key.z <= impl_->worldTz1;
 }
 
-void GroundNavMesh::neighborTiles(const TileKey& key, std::vector<TileKey>& out) const { impl_->neighborKeys(key, out); }
+void GroundNavMesh::neighborTiles(const TileKey& key, std::vector<TileKey>& out) const {
+    for (const TileKey& k : impl_->neighborKeys(key)) {
+        if (std::find(out.begin(), out.end(), k) == out.end()) out.push_back(k);
+    }
+}
 double GroundNavMesh::tileSize(u8) const { return impl_->cfg.tileSize; }
 u8 GroundNavMesh::maxLevel() const { return impl_->cfg.maxLevel; }
 DVec3 GroundNavMesh::upAt(const DVec3& p) const { return impl_->space.upAtWorld(p); }
@@ -1981,9 +1990,8 @@ void GroundNavMesh::macroEdges(const MacroNodeId& node, bool incoming, std::vect
         if (!ti.exists) return;
         out.push_back({to, static_cast<float>(distance(self.position, ti.position)) + extraCost, flags, obstacle});
     };
-    std::vector<TileKey> nks;
     const TileKey place = node.tile.withLevel(0);
-    I.neighborKeys(place, nks);
+    const Impl::Sides nks = I.neighborKeys(place);
     if (node.isUnknown()) {
         for (const TileKey& nk : nks) {
             if (!tileInWorld(nk)) continue;

@@ -201,6 +201,15 @@ bool FlowField::direction(const DVec3& p, const FineNodeRef& node, DVec3& dir, b
             return true;
         }
     }
+    // Over a tile that is not built (far agents): the macro route through its unknown node.
+    if (!node.valid()) {
+        const TileKey place = domain_.tileAt(p, 0);
+        const auto mit = domain_.bestBuiltLevel(place) == 0xFF ? macro_.find(MacroNodeId{place, kUnknownIsland}) : macro_.end();
+        if (mit != macro_.end()) {
+            dir = normalizeOr((mit->first == goalMacro_ ? goal_ : mit->second.nextPos) - p, DVec3{}, 1e-300);
+            return true;
+        }
+    }
     dir = normalizeOr(goal_ - p, DVec3{}, 1e-300);
     return false;
 }

@@ -29,7 +29,9 @@ Standalone simulators need `prepare()` followed by `updateCrowd(dt)`. Preparatio
 | `Lod2_Far` | Periodic simplified separation. |
 | `Lod3_Analytical` | Analytical advance, without avoidance or spatial-grid membership. |
 
-Set viewers with `setViewers` to select LOD by distance and hysteresis; `AgentLodConfig` places the thresholds at 4000, 12000 and 30000 cm by default. Analytical agents suit distant simulation; they do not offer close-contact collision guarantees.
+Set viewers with `setViewers` to select LOD by distance and hysteresis; `AgentLodConfig` places the thresholds at 4000, 12000 and 30000 cm by default. Analytical agents suit distant simulation: their way is checked on the Ground navmesh 1 frame in 16, so between two checks they may enter a wall by a few steps, and they do not avoid each other.
+
+Crowd agents cross off-mesh links in a straight line (`AgentFlag_OnLink`), in the direction of the link. `AgentFlag_Stuck` marks an agent held for 2 s by walls, holes or obstacles, or without walkable ground around it.
 
 ## Coordinates and determinism {#determinism}
 

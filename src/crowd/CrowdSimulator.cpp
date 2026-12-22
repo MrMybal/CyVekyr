@@ -28,6 +28,9 @@ namespace {
 CYI_COUNTER_DEFINE(activeAgents, "CyVekyr.Crowd.active", "agents");
 CYI_COUNTER_DEFINE(reachedAgents, "CyVekyr.Crowd.reached", "agents");
 
+constexpr u32 kCheckPeriod = 16;     // frames between two checks of a far agent against the navmesh
+constexpr float kStuckSeconds = 2.0f; // without progress before AgentFlag_Stuck
+
 struct Scratch {
     AlignedArray<float> buf[13];
     OrcaLine lines[kMaxOrcaNeighbors];
@@ -78,6 +81,27 @@ struct CrowdSimulator::Impl {
         a.px[i] = static_cast<float>(l.x);
         a.py[i] = static_cast<float>(l.y);
         a.pz[i] = static_cast<float>(l.z);
+    }
+
+    /// Last position of the agent that was checked on the navmesh.
+    [[nodiscard]] DVec3 checked(u32 i) const { return cfg.origin + DVec3{a.cx[i], a.cy[i], a.cz[i]}; }
+    void setChecked(u32 i) {
+        a.cx[i] = a.px[i];
+        a.cy[i] = a.py[i];
+        a.cz[i] = a.pz[i];
+    }
+    void setVelocity(u32 i, const DVec3& v) {
+        a.vx[i] = static_cast<float>(v.x);
+        a.vy[i] = static_cast<float>(v.y);
+        a.vz[i] = static_cast<float>(v.z);
+    }
+    void clearHeld(u32 i) {
+        a.held[i] = 0.0f;
+        a.flags[i] &= static_cast<u8>(~AgentFlag_Stuck);
+    }
+    void addHeld(u32 i, float seconds) {
+        a.held[i] = std::min(a.held[i] + seconds, 1.0e6f);
+        if (a.held[i] >= kStuckSeconds) a.flags[i] |= AgentFlag_Stuck;
     }
 
     /// The up axis turns with the position on a planet. The axis given at creation is kept without a ground domain.
@@ -277,45 +301,99 @@ struct CrowdSimulator::Impl {
         return end;
     }
 
+    /// Walkable point for an agent that is off the navmesh: the floor under or over it, else the closest one
+    /// around it (8 m), else any floor on its vertical (far agents do not know the height of unbuilt tiles).
+    bool settle(const DVec3& p, DVec3& out, FineNodeRef& nd) const {
+        if (ground->bestBuiltLevel(ground->tileAt(p, 0)) == 0xFF) return false;
+        if (ground->sampleSurface(p, 200.0, out, &nd)) return true;
+        for (const double reach : {200.0, 400.0, 800.0}) {
+            NavLocation loc;
+            if (!ground->locate(p, reach, loc)) continue;
+            out = loc.position;
+            nd = loc.node;
+            return true;
+        }
+        return ground->sampleSurface(p, 5000.0, out, &nd);
+    }
+
+    enum class Walk { Moved, Settled, Lost };
+
+    /// Walks from the last checked position to `to`, sliding along walls, holes and obstacles.
+    Walk walk(u32 i, const DVec3& to, bool far, DVec3& result) {
+        const DVec3 base = checked(i);
+        if (far && ground->bestBuiltLevel(ground->tileAt(to, 0)) == 0xFF) { // nothing to check against
+            a.node[i] = FineNodeRef{};
+            result = to;
+            return Walk::Moved;
+        }
+        FineNodeRef nd = a.node[i];
+        if (ground->moveAlongSurface(base, to, nd, result)) {
+            a.node[i] = nd;
+            return Walk::Moved;
+        }
+        result = base;
+        if (!far && (frame + i) % kCheckPeriod != 0) return Walk::Lost;
+        const bool found = settle(far ? to : base, result, nd);
+        a.node[i] = found ? nd : FineNodeRef{};
+        return found ? Walk::Settled : Walk::Lost;
+    }
+
+    void integrateGround(u32 i, float dt, const DVec3& v, const DVec3& from, const DVec3& to) {
+        // Far agents go straight on and are checked now and then, over the whole way since the last check: they meet
+        // the same walls and holes as the near ones. An agent that comes near is checked at once.
+        const bool far = a.lod[i] == static_cast<u8>(AgentLodLevel::Lod3_Analytical);
+        const DVec3 base = checked(i);
+        const double longest = 20.0 * ground->config().cellSize;
+        if (far && (frame + i) % kCheckPeriod != 0 && lengthSquared(to - base) < longest * longest) {
+            setLocal(i, to);
+            setVelocity(i, v);
+            return;
+        }
+        const bool late = far || a.cx[i] != a.px[i] || a.cy[i] != a.py[i] || a.cz[i] != a.pz[i];
+        DVec3 result;
+        const Walk done = walk(i, to, far, result);
+        setLocal(i, result);
+        setChecked(i);
+        const double speed2 = lengthSquared(v), asked2 = lengthSquared(to - base), moved2 = lengthSquared(result - base);
+        const double perSecond = asked2 > 0.0 ? cyskalyr::sqrt(speed2 / asked2) : 0.0; // 1 / time since the last check
+        if (done != Walk::Moved) setVelocity(i, DVec3{});
+        else if (late) setVelocity(i, (result - base) * perSecond);
+        else setVelocity(i, (result - from) * (dt > 0.0f ? 1.0 / dt : 0.0));
+        const double slow = 0.05 * a.maxSpeed[i];
+        if (done == Walk::Lost || (done == Walk::Moved && speed2 > slow * slow && moved2 < 0.01 * asked2)) {
+            addHeld(i, late && perSecond > 0.0 ? static_cast<float>(1.0 / perSecond) : dt);
+        } else {
+            clearHeld(i);
+        }
+    }
+
     void integrate(u32 i, float dt) {
         if (!a.active(i)) return;
         const LocomotionDomain dom = static_cast<LocomotionDomain>(a.domain[i]);
-        const AgentLodLevel lod = static_cast<AgentLodLevel>(a.lod[i]);
         const DVec3 v{a.nvx[i], a.nvy[i], a.nvz[i]};
         const DVec3 from = world(i);
         const DVec3 to = from + v * static_cast<double>(dt);
+        if (dom == LocomotionDomain::Ground && ground && (a.flags[i] & AgentFlag_OnLink) == 0) {
+            integrateGround(i, dt, v, from, to);
+            if (planetary) updateUp(i, world(i));
+            return;
+        }
         DVec3 result = to;
         if ((a.flags[i] & AgentFlag_OnLink) != 0) {
             result = crossLink(i, from, dt);
-        } else if (dom == LocomotionDomain::Ground && ground) {
-            if (lod == AgentLodLevel::Lod3_Analytical) {
-                // Analytical advance; periodic cheap re-snap keeps height and fine node fresh.
-                if (((frame + i) & 15u) == 0) {
-                    DVec3 snapped;
-                    FineNodeRef nd = a.node[i];
-                    if (ground->sampleSurface(to, 200.0, snapped, &nd)) {
-                        result = snapped;
-                        a.node[i] = nd;
-                    }
-                }
-            } else {
-                FineNodeRef nd = a.node[i];
-                ground->moveAlongSurface(from, to, nd, result);
-                a.node[i] = nd;
-            }
+            clearHeld(i);
         } else if (dom == LocomotionDomain::Volumetric3D && svo) {
-            bool unknown = false;
-            if (svo->isBlocked(to, &unknown)) result = from;
+            // An agent caught in a blocked leaf (its tile was rebuilt) may fly out of it.
+            if (svo->isBlocked(to) && !svo->isBlocked(from)) result = from;
             FineNodeRef nd;
             if (svo->leafAt(result, nd)) a.node[i] = nd;
+            if (result == from && lengthSquared(v) > 0.0025 * a.maxSpeed[i] * a.maxSpeed[i]) addHeld(i, dt);
+            else clearHeld(i);
         }
-        const double invDt = dt > 0.0f ? 1.0 / dt : 0.0;
-        const DVec3 actual = (result - from) * invDt;
         setLocal(i, result);
+        setChecked(i);
         if (dom == LocomotionDomain::Ground && planetary) updateUp(i, result);
-        a.vx[i] = static_cast<float>(actual.x);
-        a.vy[i] = static_cast<float>(actual.y);
-        a.vz[i] = static_cast<float>(actual.z);
+        setVelocity(i, (result - from) * (dt > 0.0f ? 1.0 / dt : 0.0));
     }
 
     /// Node ids are void once their tile was rebuilt, re-cut or evicted: finds the node of these agents again.
@@ -328,7 +406,7 @@ struct CrowdSimulator::Impl {
             if (!a.active(i) || a.domain[i] != kind) continue;
             if (a.node[i].valid() && d.tileRevision(a.node[i].tile) <= seen) continue;
             FineNodeRef nd;
-            a.node[i] = locate(world(i), nd) ? nd : FineNodeRef{};
+            a.node[i] = locate(checked(i), nd) ? nd : FineNodeRef{};
         }
         seen = now;
     }
@@ -418,6 +496,8 @@ AgentId CrowdSimulator::addAgent(const CrowdAgentDesc& d) {
         FineNodeRef nd;
         if (impl_->svo->leafAt(d.position, nd)) a.node[i] = nd;
     }
+    impl_->setChecked(i);
+    impl_->clearHeld(i);
     impl_->updateLod(i);
     return AgentId{i};
 }
@@ -439,10 +519,13 @@ void CrowdSimulator::setAgentTarget(AgentId id, const DVec3& t) {
     impl_->a.ty[id.value] = static_cast<float>(tl.y);
     impl_->a.tz[id.value] = static_cast<float>(tl.z);
     impl_->a.flags[id.value] &= static_cast<u8>(~AgentFlag_ReachedGoal);
+    impl_->clearHeld(id.value);
 }
 
 void CrowdSimulator::setAgentFlowField(AgentId id, FlowFieldId f) {
-    if (id.valid() && id.value < impl_->a.count) impl_->a.flowField[id.value] = f;
+    if (!id.valid() || id.value >= impl_->a.count) return;
+    impl_->a.flowField[id.value] = f;
+    impl_->clearHeld(id.value);
 }
 
 void CrowdSimulator::setViewers(const DVec3* v, u32 count) {
@@ -471,11 +554,15 @@ void CrowdSimulator::prepare() {
             NavLocation loc;
             if (s.surface->locate(s.world(i), 150.0, loc)) {
                 s.setLocal(i, loc.position);
+                s.setChecked(i);
+                s.clearHeld(i);
                 s.a.node[i] = loc.node;
                 const Vec3 n = Vec3(loc.normal);
                 s.a.ux[i] = n.x;
                 s.a.uy[i] = n.y;
                 s.a.uz[i] = n.z;
+            } else if (s.a.lod[i] != static_cast<u8>(AgentLodLevel::Lod3_Analytical)) {
+                s.a.flags[i] |= AgentFlag_Stuck; // no surface within reach
             }
         }
     }

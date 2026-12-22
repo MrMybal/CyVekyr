@@ -29,7 +29,9 @@ Un simulateur autonome exige `prepare()` puis `updateCrowd(dt)`. La préparation
 | `Lod2_Far` | Séparation simplifiée périodique. |
 | `Lod3_Analytical` | Avancement analytique, sans évitement ni présence dans la grille. |
 
-Définissez les observateurs avec `setViewers` pour choisir le LOD selon distance et hystérésis ; `AgentLodConfig` place les seuils à 4000, 12000 et 30000 cm par défaut. Les agents analytiques conviennent à la simulation lointaine, sans garantie de collision rapprochée.
+Définissez les observateurs avec `setViewers` pour choisir le LOD selon distance et hystérésis ; `AgentLodConfig` place les seuils à 4000, 12000 et 30000 cm par défaut. Les agents analytiques conviennent à la simulation lointaine : leur trajet est contrôlé sur le navmesh Ground 1 frame sur 16 ; entre deux contrôles ils peuvent entrer de quelques pas dans un mur, et ils ne s’évitent pas entre eux.
+
+Les agents de foule franchissent les liens hors maillage en ligne droite (`AgentFlag_OnLink`), dans le sens du lien. `AgentFlag_Stuck` signale un agent retenu 2 s par un mur, un trou ou un obstacle, ou sans sol praticable autour de lui.
 
 ## Coordonnées et déterminisme {#determinism}
 

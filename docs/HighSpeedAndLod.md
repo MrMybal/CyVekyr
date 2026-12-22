@@ -46,7 +46,7 @@ as `LATENCY note` lines, not failures (`CYVEKYR_STRICT_LATENCY=1` makes them fai
 | `Lod0_Near` | ORCA (2D tangent / 3D) | every frame |
 | `Lod1_Mid` | ORCA | 1 frame in `midPeriod` (2–4), staggered |
 | `Lod2_Far` | separation only | 1 frame in `farPeriod` (8–16) |
-| `Lod3_Analytical` | none, not in the spatial grid | `pos += v·dt`, direction refreshed 1 frame in 8 |
+| `Lod3_Analytical` | none, not in the spatial grid | `pos += v·dt`, direction refreshed 1 frame in 8, way checked on the navmesh 1 frame in 16 |
 
 Levels come from the distance to the closest viewer (`CrowdSimulator::setViewers`) with
 hysteresis, every `updatePeriod` frames; default thresholds 4000 / 12 000 / 30 000 cm.
