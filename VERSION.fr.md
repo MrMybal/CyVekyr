@@ -37,6 +37,14 @@ résultats de foule diffèrent là où l’un des défauts ci-dessous se produis
 - `FlowFieldManager::refreshStale(maxMacroNodes)` ; `processRequests()` garde les demandes au-delà de son
   budget.
 - `DynamicObstacleSet::segmentHit()` n’appelle plus son prédicat dans l’ordre des numéros ; même résultat.
+  Nouvelle fonction `closestHit()`.
+- `ObstacleId` n’est plus un indice : 1, 2, 3… au début, puis un numéro qui n’a jamais servi. Environ
+  4 millions d’obstacles à la fois au plus ; au-delà, `add()` renvoie `kNoObstacle`.
+- `AgentId` a une `generation` à côté de `value`, qui reste l’indice dans `AgentStorage`. `AgentId{indice}`
+  désigne toujours celui qui s’y trouve ; garder l’identifiant entier pour ne pas atteindre son successeur.
+  Nouvelles fonctions `CrowdSimulator::exists()` et `agentAt()`, et `AgentStorage::generation`.
+- `INavKnowledgeView::tileCostMultipliers()` et `dangerRevision()`, avec une version par défaut ;
+  `NavMemoryLayer::dangerRevision()`.
 
 **Portes, caisses et tuiles qui changent**
 
@@ -66,6 +74,16 @@ résultats de foule diffèrent là où l’un des défauts ci-dessous se produis
   un obstacle bloque chaque face qu’il touche, et plus seulement celles dont il couvre le centre.
 - Les virages larges restent hors des murs ; un virage sans place pour son rayon est signalé.
 - `ZoneGraph::findRoute()` donne toutes les voies d’une route qui revient sur la voie de départ.
+- `VolumetricSvo::raycast()` s’arrête à ce que le rayon rencontre en premier, mur, obstacle ou tuile non
+  construite, comme dans les autres domaines : `unknown` ne cache plus un mur situé avant, `obstacle` et
+  `fraction` sont ceux du plus proche.
+
+**Coûts, dangers et mémoire**
+
+- La route macro compte le coût des liens hors maillage et les dangers dont se souvient la vue de la requête ;
+  `MacroPath::cost` les inclut. Entre deux endroits, le lien le moins cher est pris, et non le premier.
+- Les champs de flux créés avec une vue évitent ses dangers et les suivent.
+- De deux témoignages de même date, le plus sûr est gardé : un souvenir qui circule ne s’use plus.
 
 **Foules**
 
@@ -75,12 +93,15 @@ résultats de foule diffèrent là où l’un des défauts ci-dessous se produis
 - Les agents analytiques sont contrôlés sur le navmesh 1 frame sur 16 : ils ne finissent plus dans un mur
   ou au-dessus d’un trou. Environ 60 ns par agent au lieu de 30 sur la même machine.
 - Un agent sous une caisse ou dans une porte qui se ferme en sort ; un agent perdu hors du navmesh y revient.
+- Les agents posés au même point se séparent, dans une direction tirée de leurs numéros.
+- La position et la vitesse d’un agent qui n’existe pas sont nulles.
 
 **Géométrie fixe qui change**
 
 - `INavGeometryProvider::revision()` est enfin suivie : les tuiles qui lisent la géométrie modifiée sont
   reconstruites et restent utilisées en attendant, les limites du monde suivent, les chemins actifs qu’un
-  nouveau mur coupe sont recalculés et les requêtes refusées relancées.
+  nouveau mur coupe sont recalculés et les requêtes refusées relancées. Aussi là où les tuiles étaient
+  évincées quand le mur a été construit.
 
 **Vitesse**
 

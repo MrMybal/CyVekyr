@@ -33,7 +33,15 @@ differ wherever one of the defects below was met.
 - `INavDomain::changedPlacesSince()` (default: anything may have changed). `HpaGraph` cannot be copied any
   more. `HpaGraph::knownConnected()` leaves one-way links out.
 - `FlowFieldManager::refreshStale(maxMacroNodes)`; `processRequests()` keeps the requests beyond its budget.
-- `DynamicObstacleSet::segmentHit()` no longer calls its predicate in the order of the ids; same result.
+- `DynamicObstacleSet::segmentHit()` no longer calls its predicate in the order of the ids; same result. New
+  `closestHit()`.
+- `ObstacleId` is no longer an index: 1, 2, 3... at first, then a number that was never given before. At most
+  about 4 million obstacles at once; `add()` returns `kNoObstacle` beyond.
+- `AgentId` has a `generation` next to `value`, which is still the index in `AgentStorage`. `AgentId{index}`
+  still means whoever is there; store the whole id to be safe from the next owner. New
+  `CrowdSimulator::exists()` and `agentAt()`, `AgentStorage::generation`.
+- `INavKnowledgeView::tileCostMultipliers()` and `dangerRevision()`, with defaults;
+  `NavMemoryLayer::dangerRevision()`.
 
 **Doors, crates and tiles that change**
 
@@ -63,6 +71,15 @@ differ wherever one of the defects below was met.
   every face it touches, not only those whose centre it covers.
 - Wide turns stay out of the walls; a turn without room for its radius is flagged.
 - `ZoneGraph::findRoute()` gives every lane of a route back to the start lane.
+- `VolumetricSvo::raycast()` stops at what the ray meets first, wall, obstacle or unbuilt tile, as in the other
+  domains: `unknown` no longer hides a wall before it, `obstacle` and `fraction` are those of the closest one.
+
+**Costs, dangers and memory**
+
+- The macro route counts the cost of off-mesh links and the dangers that the view of the request remembers;
+  `MacroPath::cost` includes them. Between two places the cheapest link is taken, not the first one.
+- Flow fields made with a view avoid its dangers and follow them.
+- Of two reports of the same time the more certain one is kept: a memory passed round no longer wears out.
 
 **Crowds**
 
@@ -72,12 +89,14 @@ differ wherever one of the defects below was met.
 - Analytical agents are checked on the navmesh 1 frame in 16: they no longer end in a wall or over a hole.
   About 60 ns per agent instead of 30 on the same machine.
 - An agent under a crate or in a closing door steps out of it; one lost off the navmesh comes back to it.
+- Agents on the same point separate, in a direction drawn from their numbers.
+- The position and the velocity of an agent that does not exist are zero.
 
 **Static geometry that changes**
 
 - `INavGeometryProvider::revision()` is followed at last: the tiles that read the changed geometry are built
   again and stay in use meanwhile, the world bounds follow, active paths that a new wall cuts are planned
-  again and refused requests searched again.
+  again and refused requests searched again. Also where the tiles had been evicted when the wall was built.
 
 **Speed**
 
