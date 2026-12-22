@@ -284,4 +284,78 @@ TEST_CASE("DynamicWorld.CrateDroppedOnThePathInvalidatesIt") {
     }
 }
 
+// B4: a flow field ignored the doors that opened or closed after its creation.
+TEST_CASE("DynamicWorld.FlowFieldFollowsDoors") {
+    TriangleMeshProvider geo;
+    addFloor(geo, 6400);
+    addWallWithDoor(geo, true);
+    geo.build();
+    const DVec3 start{2000, 3100, 0}, goal{5400, 3100, 0};
+    for (const bool closes : {true, false}) {
+        for (const bool warm : {false, true}) {
+            NavWorldDesc desc = deterministicWorld(geo);
+            desc.enableCrowd = true;
+            NavWorld world(desc);
+            world.ground()->buildTilesInRegion(geo.worldBounds());
+            const ObstacleId door = world.obstacles().add(doorInWall(closes ? ObstacleState::Open : ObstacleState::Blocked));
+            world.update(1.0 / 60.0);
+            const FlowFieldId field = world.createFlowField(LocomotionDomain::Ground, goal);
+            if (warm) (void)world.flowFields().get(field)->computeAllBuiltTiles();
+            CrowdAgentDesc a;
+            a.position = start;
+            a.flowField = field;
+            const AgentId agent = world.crowd()->addAgent(a);
+
+            world.obstacles().setState(door, closes ? ObstacleState::Blocked : ObstacleState::Open);
+            DVec3 last = world.crowd()->agentPosition(agent);
+            double travelled = 0.0;
+            for (int i = 0; i < 60 * 60 && distance(last, goal) > 150.0; ++i) {
+                world.update(1.0 / 60.0);
+                const DVec3 p = world.crowd()->agentPosition(agent);
+                travelled += distance(p, last);
+                last = p;
+            }
+            CHECK_MSG(distance(last, goal) <= 150.0, "door %s, %s tiles: stopped at (%.0f, %.0f)", closes ? "closed" : "opened",
+                      warm ? "warm" : "lazy", last.x, last.y);
+            const double best = findFinePath(*world.ground(), start, goal).length;
+            CHECK_MSG(travelled < best * 1.35, "door %s, %s tiles: travelled %.0f cm, best path %.0f cm", closes ? "closed" : "opened",
+                      warm ? "warm" : "lazy", travelled, best);
+        }
+    }
+}
+
+// B4: what counts for a field with a view is what the view believes.
+TEST_CASE("DynamicWorld.FlowFieldFollowsBeliefs") {
+    TriangleMeshProvider geo;
+    addFloor(geo, 6400);
+    addWallWithDoor(geo, true);
+    geo.build();
+    NavWorldDesc desc = deterministicWorld(geo);
+    NavWorld world(desc);
+    world.ground()->buildTilesInRegion(geo.worldBounds());
+    const ObstacleId door = world.obstacles().add(doorInWall(ObstacleState::Open));
+    world.update(1.0 / 60.0);
+    NavMemoryLayer memory;
+    memory.setObstacle(door, KnownState::Open, 1.0);
+    LayeredKnowledgeView view(KnowledgeMode::KnownMap_DynamicFog, &world.obstacles());
+    REQUIRE(view.pushLayer(&memory));
+    FlowFieldManager& fields = world.flowFields();
+    const FlowFieldId id = world.createFlowField(LocomotionDomain::Ground, {5400, 3100, 0}, &view);
+    NavLocation from;
+    REQUIRE(world.ground()->locate({2000, 3100, 0}, 200.0, from));
+    const auto remaining = [&] {
+        (void)fields.get(id)->computeAllBuiltTiles();
+        return fields.get(id)->distanceToGoal(from.node);
+    };
+    const float open = remaining();
+
+    world.obstacles().setState(door, ObstacleState::Blocked); // nobody saw it
+    CHECK(fields.refreshStale() == 0);
+    CHECK_NEAR(remaining(), open, 1.0);
+    memory.setObstacle(door, KnownState::Blocked, 2.0); // now somebody did
+    CHECK(fields.refreshStale() == 1);
+    CHECK_MSG(remaining() > open + 2000.0f, "remaining %.0f cm, %.0f cm with the door open", remaining(), open);
+    CHECK(fields.refreshStale() == 0); // up to date
+}
+
 CYV_TEST_MAIN()

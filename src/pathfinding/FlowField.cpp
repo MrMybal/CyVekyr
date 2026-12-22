@@ -9,6 +9,7 @@
 #include <queue>
 
 using cysokl::u32;
+using cysokl::u64;
 using cyskalyr::DVec3;
 
 namespace cyvekyr {
@@ -17,6 +18,17 @@ FlowField::FlowField(const INavDomain& domain, const DVec3& goal, const INavKnow
     : domain_(domain), goal_(goal), view_(view) {}
 
 bool FlowField::blocks(ObstacleId id) const { return id != kNoObstacle && domain_.obstacleBlocks(id, view_); }
+
+u64 FlowField::obstacleStateRevision() const {
+    if (view_ && !view_->isOmniscient()) return 0; // unseen changes do not exist for this field
+    const DynamicObstacleSet* obs = domain_.obstacles();
+    return obs ? obs->stateRevision() : 0;
+}
+
+bool FlowField::stale() const {
+    return domainRevision_ != domain_.revision() || obstacleStateRevision_ != obstacleStateRevision() ||
+           viewRevision_ != (view_ ? view_->revision() : 0);
+}
 
 float FlowField::macroDist(const MacroNodeId& n) const {
     auto it = macro_.find(n);
@@ -29,6 +41,8 @@ void FlowField::computeMacro(u32 maxNodes) {
     macro_.clear();
     tiles_.clear();
     domainRevision_ = domain_.revision();
+    obstacleStateRevision_ = obstacleStateRevision();
+    viewRevision_ = view_ ? view_->revision() : 0;
     goalValid_ = domain_.locateMacro(goal_, goalMacro_);
     NavLocation loc;
     goalNode_ = domain_.locate(goal_, 200.0, loc) ? loc.node : FineNodeRef{};
@@ -81,6 +95,15 @@ bool FlowField::computeTile(const TileKey& tile) {
     TileFlow tf;
     tf.target.assign(maxIdx + 1, DVec3{});
     tf.dist.assign(maxIdx + 1, 3.0e38f);
+    // An agent never enters an island farther from the goal than its own on the macro graph: the pair (macro
+    // distance, fine distance) always decreases, so the field has no loop and no local minimum.
+    std::vector<u32> island(maxIdx + 1, 0);
+    std::vector<float> islandDist(maxIdx + 1, 3.0e38f);
+    for (const FineNodeRef& n : nodes) {
+        const MacroNodeId mn = domain_.macroNodeOf(n);
+        island[n.node] = mn.island;
+        islandDist[n.node] = macroDist(mn);
+    }
     using E = std::pair<float, u32>;
     std::priority_queue<E, std::vector<E>, std::greater<E>> open;
     std::vector<FineEdge> edges;
@@ -94,16 +117,12 @@ bool FlowField::computeTile(const TileKey& tile) {
             any = true;
             continue;
         }
-        const MacroNodeId mn = domain_.macroNodeOf(n);
-        const float dm = macroDist(mn);
         edges.clear();
         domain_.fineNeighbors(n, edges);
-        for (const FineEdge& e : edges) {
-            if (blocks(e.obstacle)) continue;
-            const MacroNodeId me = domain_.macroNodeOf(e.to);
-            if (me == mn) continue;
-            const float d2 = macroDist(me);
-            if (d2 >= 3.0e38f || !(d2 < dm || dm >= 3.0e38f)) continue;
+        for (const FineEdge& e : edges) { // exits; the islands of this tile are linked by the search below
+            if (e.to.tile == tile || blocks(e.obstacle)) continue;
+            const float d2 = macroDist(domain_.macroNodeOf(e.to));
+            if (!(d2 < islandDist[n.node])) continue;
             const float c = e.cost + d2;
             if (c < tf.dist[n.node]) {
                 tf.dist[n.node] = c;
@@ -125,6 +144,7 @@ bool FlowField::computeTile(const TileKey& tile) {
         for (const FineEdge& e : edges) {
             if (e.to.tile != tile || e.to.node > maxIdx) continue;
             if (blocks(e.obstacle)) continue;
+            if (island[e.to.node] != island[u] && !(islandDist[u] < islandDist[e.to.node])) continue;
             const float nd = d + e.cost;
             if (nd < tf.dist[e.to.node]) {
                 tf.dist[e.to.node] = nd;
@@ -232,7 +252,7 @@ u32 FlowFieldManager::refreshStale() {
 
     u32 n = 0;
     for (auto& f : fields_) {
-        if (f->domainRevision() != f->domain().revision()) {
+        if (f->stale()) {
             f->computeMacro();
             ++n;
         }

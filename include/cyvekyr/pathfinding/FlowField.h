@@ -36,6 +36,8 @@ public:
     [[nodiscard]] bool hasTile(const TileKey& tile) const { return tiles_.count(tile) != 0; }
     [[nodiscard]] std::size_t tileCount() const noexcept { return tiles_.size(); }
     [[nodiscard]] cysokl::u64 domainRevision() const noexcept { return domainRevision_; }
+    /// True when the tiles, the obstacle states or what the view believes changed since computeMacro().
+    [[nodiscard]] bool stale() const;
 
     /// Hot path: steering direction for an agent at `p` standing on `node`.
     /// `tileMissing` is set when only the macro fallback was available.
@@ -68,6 +70,9 @@ private:
     std::unordered_map<MacroNodeId, MacroEntry, MacroNodeIdHash> macro_;
     std::unordered_map<TileKey, TileFlow, TileKeyHash> tiles_;
     cysokl::u64 domainRevision_ = 0;
+    cysokl::u64 obstacleStateRevision_ = 0; ///< true states; stays 0 for a field that follows beliefs
+    cysokl::u64 viewRevision_ = 0;
+    [[nodiscard]] cysokl::u64 obstacleStateRevision() const;
 };
 
 class FlowFieldManager {
@@ -87,7 +92,7 @@ public:
     void requestTile(FlowFieldId id, const TileKey& tile) const noexcept;
     /// Processes pending tile requests (deduplicated, canonical order). Returns tiles computed.
     cysokl::u32 processRequests(cysokl::u32 maxTiles = 64);
-    /// Recomputes macro layers of fields whose domain changed. Returns fields refreshed.
+    /// Recomputes the stale fields (tiles, doors or beliefs changed). Returns fields refreshed.
     cysokl::u32 refreshStale();
 
 private:
