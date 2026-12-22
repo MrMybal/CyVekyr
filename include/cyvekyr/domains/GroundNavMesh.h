@@ -99,6 +99,8 @@ public:
     [[nodiscard]] bool locate(const cyskalyr::DVec3& p, double maxDistance, NavLocation& out,
                               cysokl::u8 level = kFinestLevel) const override;
     void fineNeighbors(const FineNodeRef& node, std::vector<FineEdge>& out) const override;
+    void fineIncoming(const FineNodeRef& node, std::vector<FineEdge>& out) const override;
+    [[nodiscard]] bool offMeshHop(const FineNodeRef& from, const FineNodeRef& to, cyskalyr::DVec3& start, cyskalyr::DVec3& end) const override;
     [[nodiscard]] cyskalyr::DVec3 fineNodePosition(const FineNodeRef& node) const override;
     [[nodiscard]] cyskalyr::DVec3 fineNodeNormal(const FineNodeRef& node) const override;
     [[nodiscard]] cyskalyr::DVec3 closestPointOnNode(const FineNodeRef& node, const cyskalyr::DVec3& p) const override;
@@ -111,6 +113,7 @@ public:
     [[nodiscard]] bool locateMacro(const cyskalyr::DVec3& p, MacroNodeId& out) const override;
     [[nodiscard]] MacroNodeId macroNodeOf(const FineNodeRef& node) const override;
     void macroNeighbors(const MacroNodeId& node, std::vector<MacroEdge>& out) const override;
+    void macroIncoming(const MacroNodeId& node, std::vector<MacroEdge>& out) const override;
     [[nodiscard]] MacroNodeInfo macroNodeInfo(const MacroNodeId& node) const override;
     [[nodiscard]] cysokl::u32 macroIslandCount(const TileKey& key) const override;
     [[nodiscard]] bool islandTouches(const TileKey& key, cysokl::u32 island, const TileKey& neighbor) const override;
@@ -123,6 +126,8 @@ public:
     void debugDraw(IDebugDraw& draw, cysokl::u32 flags) const override;
 
 private:
+    void fineEdges(const FineNodeRef& node, bool incoming, std::vector<FineEdge>& out) const;
+    void macroEdges(const MacroNodeId& node, bool incoming, std::vector<MacroEdge>& out) const;
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

@@ -137,6 +137,7 @@ struct CrowdSimulator::Impl {
         a.nvx[i] = a.vx[i];
         a.nvy[i] = a.vy[i];
         a.nvz[i] = a.vz[i];
+        if ((a.flags[i] & AgentFlag_OnLink) != 0) return; // integrate() leads it to the landing point
         // Analytical LOD: pure pos += v * dt; the field direction is refreshed 1 frame in 8.
         if (a.lod[i] == static_cast<u8>(AgentLodLevel::Lod3_Analytical) && ((frame + i) & 7u) != 0) return;
         const DVec3 pw = world(i);
@@ -147,6 +148,19 @@ struct CrowdSimulator::Impl {
             bool missing = false;
             f->direction(pw, a.node[i], dir, missing);
             if (missing && a.node[i].valid()) flows->requestTile(a.flowField[i], a.node[i].tile);
+            DVec3 leave, land;
+            if (f->linkAt(a.node[i], leave, land)) {
+                // Within reach of the link: the agent's radius, and its steps until the next look at the field.
+                const bool analytical = a.lod[i] == static_cast<u8>(AgentLodLevel::Lod3_Analytical);
+                if (distance(pw, leave) <= a.radius[i] + a.maxSpeed[i] * dt * (analytical ? 8.0f : 1.0f)) {
+                    a.flags[i] |= AgentFlag_OnLink;
+                    const DVec3 l = land - cfg.origin;
+                    a.lx[i] = static_cast<float>(l.x);
+                    a.ly[i] = static_cast<float>(l.y);
+                    a.lz[i] = static_cast<float>(l.z);
+                    return;
+                }
+            }
             remaining = distance(pw, f->goal());
         } else {
             const DVec3 t = cfg.origin + DVec3{a.tx[i], a.ty[i], a.tz[i]};
@@ -251,6 +265,18 @@ struct CrowdSimulator::Impl {
         a.nvz[i] = nv.z;
     }
 
+    /// Next position of an agent on an off-mesh link: at full speed, straight to the landing point.
+    DVec3 crossLink(u32 i, const DVec3& from, float dt) {
+        const DVec3 end = cfg.origin + DVec3{a.lx[i], a.ly[i], a.lz[i]};
+        const double left = distance(from, end), step = static_cast<double>(a.maxSpeed[i]) * dt;
+        if (left > step) return from + (end - from) * (step / left);
+        a.flags[i] &= static_cast<u8>(~AgentFlag_OnLink);
+        DVec3 snapped;
+        FineNodeRef nd;
+        a.node[i] = ground && ground->sampleSurface(end, 200.0, snapped, &nd) ? nd : FineNodeRef{};
+        return end;
+    }
+
     void integrate(u32 i, float dt) {
         if (!a.active(i)) return;
         const LocomotionDomain dom = static_cast<LocomotionDomain>(a.domain[i]);
@@ -259,7 +285,9 @@ struct CrowdSimulator::Impl {
         const DVec3 from = world(i);
         const DVec3 to = from + v * static_cast<double>(dt);
         DVec3 result = to;
-        if (dom == LocomotionDomain::Ground && ground) {
+        if ((a.flags[i] & AgentFlag_OnLink) != 0) {
+            result = crossLink(i, from, dt);
+        } else if (dom == LocomotionDomain::Ground && ground) {
             if (lod == AgentLodLevel::Lod3_Analytical) {
                 // Analytical advance; periodic cheap re-snap keeps height and fine node fresh.
                 if (((frame + i) & 15u) == 0) {

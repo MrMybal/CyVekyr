@@ -67,7 +67,7 @@ void FlowField::computeMacro(u32 maxNodes) {
         if (!ui.exists || blocks(ui.obstacle)) continue;
         const DVec3 upos = u == goalMacro_ ? goal_ : ui.position;
         edges.clear();
-        domain_.macroNeighbors(u, edges); // treated as symmetric
+        domain_.macroIncoming(u, edges);
         for (const MacroEdge& e : edges) {
             if (blocks(e.obstacle)) continue;
             const float nd = d + e.cost;
@@ -104,6 +104,12 @@ bool FlowField::computeTile(const TileKey& tile) {
         island[n.node] = mn.island;
         islandDist[n.node] = macroDist(mn);
     }
+    std::vector<FineNodeRef> linkTo(maxIdx + 1); // landing node when the way on is an off-mesh link
+    const auto aim = [&](u32 n, float dist, const FineNodeRef& next, const DVec3& point, const FineEdge& e) {
+        tf.dist[n] = dist;
+        tf.target[n] = point;
+        linkTo[n] = (e.flags & FineEdge_OffMesh) != 0 ? next : FineNodeRef{};
+    };
     using E = std::pair<float, u32>;
     std::priority_queue<E, std::vector<E>, std::greater<E>> open;
     std::vector<FineEdge> edges;
@@ -125,8 +131,7 @@ bool FlowField::computeTile(const TileKey& tile) {
             if (!(d2 < islandDist[n.node])) continue;
             const float c = e.cost + d2;
             if (c < tf.dist[n.node]) {
-                tf.dist[n.node] = c;
-                tf.target[n.node] = domain_.fineNodePosition(e.to);
+                aim(n.node, c, e.to, domain_.fineNodePosition(e.to), e);
                 any = true;
             }
         }
@@ -140,18 +145,26 @@ bool FlowField::computeTile(const TileKey& tile) {
         const FineNodeRef uref{tile, u};
         const DVec3 upos = (goalNode_.valid() && uref == goalNode_) ? goal_ : domain_.fineNodePosition(uref);
         edges.clear();
-        domain_.fineNeighbors(uref, edges);
+        domain_.fineIncoming(uref, edges);
         for (const FineEdge& e : edges) {
             if (e.to.tile != tile || e.to.node > maxIdx) continue;
             if (blocks(e.obstacle)) continue;
             if (island[e.to.node] != island[u] && !(islandDist[u] < islandDist[e.to.node])) continue;
             const float nd = d + e.cost;
             if (nd < tf.dist[e.to.node]) {
-                tf.dist[e.to.node] = nd;
-                tf.target[e.to.node] = upos;
+                aim(e.to.node, nd, uref, upos, e);
                 open.push({nd, e.to.node});
             }
         }
+    }
+    for (u32 n = 0; n <= maxIdx; ++n) {
+        const FineNodeRef from{tile, n};
+        DVec3 start, end;
+        if (!linkTo[n].valid() || !domain_.offMeshHop(from, linkTo[n], start, end)) continue;
+        if (tf.hop.empty()) tf.hop.assign(maxIdx + 1, 0);
+        tf.hops.push_back({domain_.closestPointOnNode(from, start), domain_.closestPointOnNode(linkTo[n], end)});
+        tf.hop[n] = static_cast<u32>(tf.hops.size());
+        tf.target[n] = tf.hops.back().from;
     }
     tiles_[tile] = std::move(tf);
     return true;
@@ -190,6 +203,16 @@ bool FlowField::direction(const DVec3& p, const FineNodeRef& node, DVec3& dir, b
     }
     dir = normalizeOr(goal_ - p, DVec3{}, 1e-300);
     return false;
+}
+
+bool FlowField::linkAt(const FineNodeRef& node, DVec3& from, DVec3& to) const {
+    if (!node.valid()) return false;
+    const auto it = tiles_.find(node.tile);
+    if (it == tiles_.end() || node.node >= it->second.hop.size() || it->second.hop[node.node] == 0) return false;
+    const Hop& h = it->second.hops[it->second.hop[node.node] - 1];
+    from = h.from;
+    to = h.to;
+    return true;
 }
 
 float FlowField::distanceToGoal(const FineNodeRef& node) const {

@@ -15,6 +15,7 @@ enum AgentFlags : cysokl::u8 {
     AgentFlag_Active = 1u << 0,
     AgentFlag_ReachedGoal = 1u << 1,
     AgentFlag_Stuck = 1u << 2,
+    AgentFlag_OnLink = 1u << 3, ///< Crossing an off-mesh link (jump, ladder...) in a straight line to (lx, ly, lz).
 };
 
 struct AgentStorage {
@@ -51,6 +52,7 @@ struct AgentStorage {
     AlignedArray<float> nvx, nvy, nvz; ///< new velocity (double buffer: read old, write new)
     AlignedArray<float> ux, uy, uz;    ///< surface normal / gravity up
     AlignedArray<float> tx, ty, tz;    ///< target (when no flow field)
+    AlignedArray<float> lx, ly, lz;    ///< landing point of the link being crossed
     AlignedArray<float> radius, maxSpeed;
     // Discrete state
     AlignedArray<cysokl::u8> domain; ///< LocomotionDomain
@@ -61,8 +63,8 @@ struct AgentStorage {
     AlignedArray<cysokl::u32> freeList;
 
 private:
-    std::array<AlignedArray<float>*, 17> floatArrays() {
-        return {&px, &py, &pz, &vx, &vy, &vz, &nvx, &nvy, &nvz, &ux, &uy, &uz, &tx, &ty, &tz, &radius, &maxSpeed};
+    std::array<AlignedArray<float>*, 20> floatArrays() {
+        return {&px, &py, &pz, &vx, &vy, &vz, &nvx, &nvy, &nvz, &ux, &uy, &uz, &tx, &ty, &tz, &lx, &ly, &lz, &radius, &maxSpeed};
     }
 };
 

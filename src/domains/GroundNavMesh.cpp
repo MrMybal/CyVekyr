@@ -208,6 +208,8 @@ struct OffAttach {
     u32 link;
     u32 poly;
     bool isStart;
+    /// This end can be left (or, `incoming`, reached) through the link.
+    [[nodiscard]] bool usable(const OffMeshLinkDesc& l, bool incoming) const { return isStart != incoming || l.bidirectional; }
 };
 
 struct GroundTile final : TileBuildData {
@@ -978,7 +980,7 @@ struct GroundNavMesh::Impl {
         // Off-mesh destinations are macro "touches" of the island.
         for (const auto& a : t.offMesh) {
             const OffMeshLinkDesc& l = *links[a.link - 1];
-            if (!a.isStart && !l.bidirectional) continue;
+            if (!a.usable(l, false)) continue;
             const DVec3& other = a.isStart ? l.end : l.start;
             TileKey nk = space.tileOfCell(0, 0, 0, 0);
             {
@@ -1345,12 +1347,17 @@ struct GroundNavMesh::Impl {
         return nullptr;
     }
 
+    /// Cost of a link beyond its length.
+    static float extraCost(const OffMeshLinkDesc& l) {
+        return std::max(0.0f, static_cast<float>(distance(l.start, l.end) * (l.costMultiplier - 1.0)));
+    }
+
     /// Off-mesh hop from (t, poly) to `to` (returns link endpoints if any).
     bool findOffMesh(const GroundTile& t, u32 poly, const FineNodeRef& to, DVec3& from, DVec3& dest) const {
         for (const auto& a : t.offMesh) {
             if (a.poly != poly) continue;
             const OffMeshLinkDesc& l = *links[a.link - 1];
-            if (!a.isStart && !l.bidirectional) continue;
+            if (!a.usable(l, false)) continue;
             const DVec3& other = a.isStart ? l.end : l.start;
             FineNodeRef target;
             if (!locateAt(other, l.radius, t.level, target)) continue;
@@ -1552,7 +1559,16 @@ bool GroundNavMesh::locate(const DVec3& p, double maxDistance, NavLocation& out,
     return true;
 }
 
-void GroundNavMesh::fineNeighbors(const FineNodeRef& node, std::vector<FineEdge>& out) const {
+void GroundNavMesh::fineNeighbors(const FineNodeRef& node, std::vector<FineEdge>& out) const { fineEdges(node, false, out); }
+void GroundNavMesh::fineIncoming(const FineNodeRef& node, std::vector<FineEdge>& out) const { fineEdges(node, true, out); }
+
+bool GroundNavMesh::offMeshHop(const FineNodeRef& from, const FineNodeRef& to, DVec3& start, DVec3& end) const {
+    const GroundTile* t = impl_->tile(from.tile);
+    return t && from.node < t->polys.size() && impl_->findOffMesh(*t, from.node, to, start, end);
+}
+
+/// Only the off-mesh links may have a single direction: the others are the same both ways.
+void GroundNavMesh::fineEdges(const FineNodeRef& node, bool incoming, std::vector<FineEdge>& out) const {
     const GroundTile* t = impl_->tile(node.tile);
     if (!t || node.node >= t->polys.size()) return;
     const u32 p = node.node;
@@ -1571,7 +1587,7 @@ void GroundNavMesh::fineNeighbors(const FineNodeRef& node, std::vector<FineEdge>
     for (const auto& a : t->offMesh) {
         if (a.poly != p) continue;
         const OffMeshLinkDesc& l = *impl_->links[a.link - 1];
-        if (!a.isStart && !l.bidirectional) continue;
+        if (!a.usable(l, incoming)) continue;
         const DVec3& from = a.isStart ? l.start : l.end;
         const DVec3& other = a.isStart ? l.end : l.start;
         FineNodeRef target;
@@ -1951,7 +1967,10 @@ MacroNodeInfo GroundNavMesh::macroNodeInfo(const MacroNodeId& node) const {
     return info;
 }
 
-void GroundNavMesh::macroNeighbors(const MacroNodeId& node, std::vector<MacroEdge>& out) const {
+void GroundNavMesh::macroNeighbors(const MacroNodeId& node, std::vector<MacroEdge>& out) const { macroEdges(node, false, out); }
+void GroundNavMesh::macroIncoming(const MacroNodeId& node, std::vector<MacroEdge>& out) const { macroEdges(node, true, out); }
+
+void GroundNavMesh::macroEdges(const MacroNodeId& node, bool incoming, std::vector<MacroEdge>& out) const {
     const Impl& I = *impl_;
     const MacroNodeInfo self = macroNodeInfo(node);
     auto push = [&](const MacroNodeId& to, u8 flags, ObstacleId obstacle, float extraCost) {
@@ -1976,6 +1995,18 @@ void GroundNavMesh::macroNeighbors(const MacroNodeId& node, std::vector<MacroEdg
             const GroundTile* nt = I.tile(nk.withLevel(L));
             for (u32 i = 0; i < nt->islands.size(); ++i) {
                 if (islandTouches(nt->key, i, place)) push(MacroNodeId{nt->key, i}, MacroEdge_Estimated, nt->islands[i].obstacle, 0.0f);
+            }
+        }
+        // Off-mesh links that end in this unbuilt tile: the island they start from has the edge.
+        for (u32 i = 0; incoming && i < I.links.size(); ++i) {
+            if (!I.links[i]) continue;
+            const OffMeshLinkDesc& l = *I.links[i];
+            for (const bool atStart : {false, true}) {
+                if (!OffAttach{i + 1, 0, atStart}.usable(l, true) || tileAt(atStart ? l.start : l.end, 0) != place) continue;
+                MacroNodeId source;
+                if (locateMacro(atStart ? l.end : l.start, source) && !source.isUnknown()) {
+                    push(source, MacroEdge_OffMesh, macroNodeInfo(source).obstacle, I.extraCost(l));
+                }
             }
         }
         return;
@@ -2015,12 +2046,11 @@ void GroundNavMesh::macroNeighbors(const MacroNodeId& node, std::vector<MacroEdg
     for (const auto& a : t->offMesh) {
         if (t->polys[a.poly].island != node.island) continue;
         const OffMeshLinkDesc& l = *I.links[a.link - 1];
-        if (!a.isStart && !l.bidirectional) continue;
+        if (!a.usable(l, incoming)) continue;
         const DVec3& other = a.isStart ? l.end : l.start;
         MacroNodeId target;
         if (!locateMacro(other, target) || target == node) continue;
-        const float extra = static_cast<float>(distance(l.start, l.end) * (l.costMultiplier - 1.0));
-        push(target, MacroEdge_OffMesh, kNoObstacle, std::max(0.0f, extra));
+        push(target, MacroEdge_OffMesh, kNoObstacle, I.extraCost(l));
     }
 }
 

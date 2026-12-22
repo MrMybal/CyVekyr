@@ -7,6 +7,8 @@
 //  Fine layer  : per tile, lazily: Dijkstra over the tile's fine nodes seeded by the downhill
 //                exits toward the next macro node -> every polygon / face / leaf stores the point
 //                to steer to.
+//  Both layers follow the edges that lead to a node (fineIncoming / macroIncoming): a one-way link
+//  only serves the agents it can carry.
 // One field serves thousands of agents sharing a goal. direction() is const, thread-safe and
 // allocation free; a missing fine tile falls back to the macro layer and is requested through a
 // lock-free ring processed later by FlowFieldManager::processRequests() (outside the hot loop).
@@ -43,6 +45,9 @@ public:
     /// Hot path: steering direction for an agent at `p` standing on `node`.
     /// `tileMissing` is set when only the macro fallback was available.
     bool direction(const cyskalyr::DVec3& p, const FineNodeRef& node, cyskalyr::DVec3& dir, bool& tileMissing) const;
+    /// Off-mesh link that an agent standing on `node` takes next: walkable points where it leaves and lands.
+    /// False when the way on is on foot. direction() steers to `from`. Allocation free.
+    [[nodiscard]] bool linkAt(const FineNodeRef& node, cyskalyr::DVec3& from, cyskalyr::DVec3& to) const;
     /// Remaining distance estimate to the goal (fine if available, else macro), < 0 if unknown.
     [[nodiscard]] float distanceToGoal(const FineNodeRef& node) const;
 
@@ -55,9 +60,14 @@ private:
         float dist = 3.0e38f;
         cyskalyr::DVec3 nextPos{};
     };
+    struct Hop {
+        cyskalyr::DVec3 from{}, to{};
+    };
     struct TileFlow {
         std::vector<cyskalyr::DVec3> target;
         std::vector<float> dist;
+        std::vector<cysokl::u32> hop; ///< per node: 1 + index in hops when the way on is an off-mesh link; empty if none is
+        std::vector<Hop> hops;
     };
     [[nodiscard]] float macroDist(const MacroNodeId& n) const;
     [[nodiscard]] bool blocks(ObstacleId id) const;

@@ -182,6 +182,15 @@ public:
     [[nodiscard]] bool locateFree(const cyskalyr::DVec3& p, double maxDistance, const INavQueryFilter* filter, NavLocation& out,
                                   cysokl::u8 level = kFinestLevel) const;
     virtual void fineNeighbors(const FineNodeRef& node, std::vector<FineEdge>& out) const = 0;
+    /// Edges that lead to `node`: `to` is the node they come from, `obstacle` its tag. The default is
+    /// fineNeighbors(): override it when some links have a single direction. Searches that start from the goal
+    /// (flow fields) follow these.
+    virtual void fineIncoming(const FineNodeRef& node, std::vector<FineEdge>& out) const { fineNeighbors(node, out); }
+    /// Ends of the off-mesh link (FineEdge_OffMesh) that goes from one node to another. False if there is none.
+    [[nodiscard]] virtual bool offMeshHop(const FineNodeRef& /*from*/, const FineNodeRef& /*to*/, cyskalyr::DVec3& /*start*/,
+                                          cyskalyr::DVec3& /*end*/) const {
+        return false;
+    }
     [[nodiscard]] virtual cyskalyr::DVec3 fineNodePosition(const FineNodeRef& node) const = 0;
     [[nodiscard]] virtual cyskalyr::DVec3 fineNodeNormal(const FineNodeRef& node) const = 0;
     /// Point of the node closest to `p` (default: its centre).
@@ -209,6 +218,8 @@ public:
     [[nodiscard]] virtual bool locateMacro(const cyskalyr::DVec3& p, MacroNodeId& out) const = 0;
     [[nodiscard]] virtual MacroNodeId macroNodeOf(const FineNodeRef& node) const = 0;
     virtual void macroNeighbors(const MacroNodeId& node, std::vector<MacroEdge>& out) const = 0;
+    /// Edges that lead to `node`, like fineIncoming().
+    virtual void macroIncoming(const MacroNodeId& node, std::vector<MacroEdge>& out) const { macroNeighbors(node, out); }
     [[nodiscard]] virtual MacroNodeInfo macroNodeInfo(const MacroNodeId& node) const = 0;
     /// Number of islands at the finest built level of this place (0 if unbuilt).
     [[nodiscard]] virtual cysokl::u32 macroIslandCount(const TileKey& key) const = 0;
