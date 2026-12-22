@@ -489,6 +489,12 @@ DVec3 SurfaceNavGraph::fineNodeNormal(const FineNodeRef& node) const {
     const SurfaceChunk* ch = impl_->chunk(node.tile);
     return ch && node.node < ch->faces.size() ? ch->faces[node.node].n : DVec3{0, 0, 1};
 }
+DVec3 SurfaceNavGraph::closestPointOnNode(const FineNodeRef& node, const DVec3& p) const {
+    const SurfaceChunk* ch = impl_->chunk(node.tile);
+    if (!ch || node.node >= ch->faces.size()) return DVec3{};
+    const SFace& f = ch->faces[node.node];
+    return cyskalyr::closestPoint(cyskalyr::DTriangle{f.v[0], f.v[1], f.v[2]}, p);
+}
 ObstacleId SurfaceNavGraph::fineNodeObstacle(const FineNodeRef& node) const {
     const SurfaceChunk* ch = impl_->chunk(node.tile);
     return ch && node.node < ch->faces.size() ? ch->faceObstacle[node.node] : kNoObstacle;

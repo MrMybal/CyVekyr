@@ -173,6 +173,17 @@ void smoothMixedPath(const INavDomain& domain, const ISearchGraph& graph, const 
     }
 }
 
+void prependEscape(const INavDomain& domain, const NavLocation& agent, std::vector<NavWaypoint>& path) {
+    if (path.empty() || distance(agent.position, path.front().position) < 1e-4) return;
+    NavWaypoint w;
+    w.position = agent.position;
+    w.normal = agent.normal;
+    w.node = agent.node;
+    w.obstacle = domain.fineNodeObstacle(agent.node);
+    w.tangentForward = normalizeOr(projectOnPlane(path.front().position - w.position, w.normal), w.tangentForward, 1e-300);
+    path.insert(path.begin(), w);
+}
+
 void FineSearch::begin(const FineSearchParams& params) {
     p_ = params;
     nodes_.clear();
@@ -348,8 +359,11 @@ FinePathResult findFinePath(const INavDomain& domain, const DVec3& start, const 
     CYI_SCOPE("CyVekyr.findFinePath");
 
     FinePathResult r;
-    NavLocation ls, lg;
-    if (!domain.locate(start, locateRadius, ls) || !domain.locate(goal, locateRadius, lg)) return r;
+    NavLocation agent, ls, lg;
+    if (!domain.locate(start, locateRadius, agent) || !domain.locateFree(start, locateRadius, filter, ls) ||
+        !domain.locate(goal, locateRadius, lg)) {
+        return r;
+    }
     DomainSearchGraph graph(domain, filter);
     FineSearch search;
     FineSearchParams p;
@@ -365,6 +379,7 @@ FinePathResult findFinePath(const INavDomain& domain, const DVec3& start, const 
     r.found = true;
     r.corridor = search.corridor();
     domain.smoothPath(r.corridor, ls.position, lg.position, r.waypoints, filter);
+    prependEscape(domain, agent, r.waypoints);
     r.length = waypointsLength(r.waypoints);
     return r;
 }

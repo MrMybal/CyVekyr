@@ -224,6 +224,55 @@ bool INavDomain::lineOfSight(const DVec3& a, const DVec3& b, const INavQueryFilt
     return !hit.blocked && !hit.unknown;
 }
 
+bool INavDomain::locateFree(const DVec3& p, double maxDistance, const INavQueryFilter* filter, NavLocation& out) const {
+    if (!locate(p, maxDistance, out)) return false;
+    const ObstacleId covering = fineNodeObstacle(out.node);
+    if (covering == kNoObstacle || !obstacleBlocks(covering, filter)) return true;
+    const DynamicObstacleSet* set = obstacles();
+    if (!set) return false;
+    const DVec3 from = out.position;
+    const double depth = set->signedDistance(covering, from);
+    const double reach = maxDistance + std::max(0.0, -depth);
+    std::vector<FineNodeRef> nodes;
+    fineNodesInBox(DAabb::fromCenterExtents(from, {reach, reach, reach}), out.node.tile.level, nodes);
+    struct Exit {
+        double d2;
+        FineNodeRef node;
+        DVec3 point;
+    };
+    std::vector<Exit> exits;
+    for (const FineNodeRef& n : nodes) {
+        const ObstacleId o = fineNodeObstacle(n);
+        if (o != kNoObstacle && obstacleBlocks(o, filter)) continue;
+        const DVec3 q = closestPointOnNode(n, from);
+        const double d2 = lengthSquared(q - from);
+        if (d2 <= reach * reach) exits.push_back({d2, n, q});
+    }
+    std::sort(exits.begin(), exits.end(), [](const Exit& a, const Exit& b) { return a.d2 != b.d2 ? a.d2 < b.d2 : a.node < b.node; });
+    /// The covering obstacle lets the agent back out; every other one keeps the caller's verdict.
+    struct LeavingFilter final : INavQueryFilter {
+        const INavDomain* domain = nullptr;
+        const INavQueryFilter* base = nullptr;
+        ObstacleId leaving = kNoObstacle;
+        [[nodiscard]] bool obstacleBlocks(ObstacleId id) const override { return id != leaving && domain->obstacleBlocks(id, base); }
+    } leaving;
+    leaving.domain = this;
+    leaving.base = filter;
+    leaving.leaving = covering;
+    for (const Exit& e : exits) {
+        bool outward = true;
+        for (int k = 1; k <= 8 && outward; ++k) {
+            outward = set->signedDistance(covering, lerp(from, e.point, k / 8.0)) >= depth - 1.0; // 1 cm of tolerance
+        }
+        if (!outward || !lineOfSight(from, e.point, &leaving)) continue;
+        out.node = e.node;
+        out.position = e.point;
+        out.normal = fineNodeNormal(e.node);
+        return true;
+    }
+    return false;
+}
+
 bool INavDomain::obstacleBlocks(ObstacleId id, const INavQueryFilter* filter) const {
     if (id == kNoObstacle) return false;
     if (filter) return filter->obstacleBlocks(id);

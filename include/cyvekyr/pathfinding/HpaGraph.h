@@ -74,6 +74,10 @@ public:
     /// Maps a macro node to what `view` believes: islands of unexplored tiles become the unknown node.
     [[nodiscard]] MacroNodeId beliefNode(const MacroNodeId& node, const INavKnowledgeView* view) const;
     [[nodiscard]] bool tileKnown(const TileKey& tile, const INavKnowledgeView* view) const;
+    /// Node an agent standing at `from` (in `node`) leaves from: an island covered by an obstacle that `view`
+    /// blocks is replaced by the free island it can back out to within `reach` cm (INavDomain::locateFree).
+    [[nodiscard]] MacroNodeId departureNode(const cyskalyr::DVec3& from, const MacroNodeId& node, const INavKnowledgeView* view,
+                                            double reach = 200.0) const;
 
     /// Incremental macro A*.
     class Search {

@@ -63,6 +63,7 @@ struct Req {
     bool searchDone = false;
     bool windowGoal = false;
     TileKey exitTile{};
+    NavLocation agentLoc; ///< the agent itself; startLoc is where the search starts (they differ against an obstacle)
     NavLocation startLoc, goalLoc;
     std::vector<MacroNodeId> banned;
     double windowDist = 0.0;
@@ -237,10 +238,22 @@ struct AnytimePathfinder::Impl {
                 if (!cellKnown(r.s.agentPos)) {
                     r.startLoc.node = unknownCellRef(d->memoryCellAt(r.s.agentPos));
                     r.startLoc.position = r.s.agentPos;
+                    r.agentLoc = r.startLoc;
                     located = true;
                 }
-                for (double rad = lr; rad <= lr * 8.0 && !located; rad *= 2.0) located = d->locate(r.s.agentPos, rad, r.startLoc);
-                if (!located) return onRefineFailure(r);
+                bool enclosed = false;
+                for (double rad = lr; rad <= lr * 8.0 && !located; rad *= 2.0) {
+                    if (!d->locate(r.s.agentPos, rad, r.agentLoc)) continue;
+                    located = true;
+                    enclosed = !d->locateFree(r.s.agentPos, rad, view, r.startLoc);
+                }
+                if (!located) return account(onRefineFailure(r));
+                if (enclosed) { // an obstacle covers the agent and leaves it no way out
+                    r.s.stage = PathStage::Failed;
+                    r.s.feasibility = FeasibilityState::DefinitelyBlocked;
+                    ++r.s.version;
+                    return account(JobResult::Done);
+                }
                 if (r.windowGoal) {
                     located = false;
                     if (!cellKnown(r.s.desc.goal)) {
@@ -304,6 +317,7 @@ struct AnytimePathfinder::Impl {
                 const auto& corr = r.fine.corridor();
                 const DVec3 end = r.windowGoal ? r.goalLoc.position : r.graph->position(corr.back());
                 smoothMixedPath(*d, *r.graph, corr, r.startLoc.position, end, wps, r.s.desc.view);
+                prependEscape(*d, r.agentLoc, wps);
                 r.corridorObstacles.clear();
                 for (const FineNodeRef& n : corr) {
                     if (isUnknownCellRef(n)) continue;

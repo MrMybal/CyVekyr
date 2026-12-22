@@ -159,9 +159,19 @@ public:
 
     // ---- Fine graph ---------------------------------------------------------------------------
     [[nodiscard]] virtual bool locate(const cyskalyr::DVec3& p, double maxDistance, NavLocation& out) const = 0;
+    /// locate() for an agent about to leave `p`. When an obstacle that `filter` blocks covers the point (a crate
+    /// dropped against the agent, a door closed on it), `out` is the nearest free point the agent can back out to
+    /// in a straight line: never through static geometry, never deeper into that obstacle, hence never to the
+    /// other side of a closed door. False when there is none.
+    [[nodiscard]] bool locateFree(const cyskalyr::DVec3& p, double maxDistance, const INavQueryFilter* filter, NavLocation& out) const;
     virtual void fineNeighbors(const FineNodeRef& node, std::vector<FineEdge>& out) const = 0;
     [[nodiscard]] virtual cyskalyr::DVec3 fineNodePosition(const FineNodeRef& node) const = 0;
     [[nodiscard]] virtual cyskalyr::DVec3 fineNodeNormal(const FineNodeRef& node) const = 0;
+    /// Point of the node closest to `p` (default: its centre).
+    [[nodiscard]] virtual cyskalyr::DVec3 closestPointOnNode(const FineNodeRef& node, const cyskalyr::DVec3& p) const {
+        (void)p;
+        return fineNodePosition(node);
+    }
     [[nodiscard]] virtual ObstacleId fineNodeObstacle(const FineNodeRef& node) const = 0;
     virtual void fineNodesInBox(const cyskalyr::DAabb& box, cysokl::u8 level, std::vector<FineNodeRef>& out) const = 0;
     /// Converts a fine corridor into waypoints (funnel / edge relaxation / LOS pruning). `filter` is the

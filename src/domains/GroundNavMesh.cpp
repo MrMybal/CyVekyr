@@ -1532,6 +1532,24 @@ DVec3 GroundNavMesh::fineNodeNormal(const FineNodeRef& node) const {
     return t && node.node < t->polys.size() ? t->polys[node.node].up : DVec3{0, 0, 1};
 }
 
+DVec3 GroundNavMesh::closestPointOnNode(const FineNodeRef& node, const DVec3& p) const {
+    const GroundTile* t = impl_->tile(node.tile);
+    if (!t || node.node >= t->polys.size()) return DVec3{};
+    const Poly& poly = t->polys[node.node];
+    u8 f = t->face;
+    double u = 0, v = 0, h = 0;
+    impl_->space.toCell(p, t->level, f, u, v, h);
+    // A quarter of a cell inside the border: the point belongs to this polygon, not to its neighbour.
+    const double lu = std::clamp(u - t->baseI, poly.x0 + 0.25, poly.x1 - 0.25);
+    const double lv = std::clamp(v - t->baseJ, poly.z0 + 0.25, poly.z1 - 0.25);
+    const u32 c = t->cell(cyskalyr::floorToInt(lu), cyskalyr::floorToInt(lv));
+    for (u32 s = 0; s < t->count[c]; ++s) {
+        const Span& sp = t->spans[c * K + s];
+        if (sp.poly == node.node) return impl_->cellPoint(*t, lu, lv, sp.floor);
+    }
+    return poly.center;
+}
+
 ObstacleId GroundNavMesh::fineNodeObstacle(const FineNodeRef& node) const {
     const GroundTile* t = impl_->tile(node.tile);
     return t && node.node < t->polys.size() ? t->polys[node.node].obstacle : kNoObstacle;

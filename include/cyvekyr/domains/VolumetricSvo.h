@@ -60,6 +60,7 @@ public:
     void fineNeighbors(const FineNodeRef& node, std::vector<FineEdge>& out) const override;
     [[nodiscard]] cyskalyr::DVec3 fineNodePosition(const FineNodeRef& node) const override;
     [[nodiscard]] cyskalyr::DVec3 fineNodeNormal(const FineNodeRef& node) const override;
+    [[nodiscard]] cyskalyr::DVec3 closestPointOnNode(const FineNodeRef& node, const cyskalyr::DVec3& p) const override;
     [[nodiscard]] ObstacleId fineNodeObstacle(const FineNodeRef& node) const override;
     void fineNodesInBox(const cyskalyr::DAabb& box, cysokl::u8 level, std::vector<FineNodeRef>& out) const override;
     void smoothPath(const std::vector<FineNodeRef>& corridor, const cyskalyr::DVec3& start, const cyskalyr::DVec3& goal,

@@ -86,6 +86,10 @@ void smoothMixedPath(const INavDomain& domain, const ISearchGraph& graph, const 
                      const cyskalyr::DVec3& start, const cyskalyr::DVec3& goal, std::vector<NavWaypoint>& out,
                      const INavQueryFilter* filter = nullptr);
 
+/// Puts the agent's own position back in front of a path that starts at the free point found by
+/// INavDomain::locateFree() (no-op when both are the same point).
+void prependEscape(const INavDomain& domain, const NavLocation& agent, std::vector<NavWaypoint>& path);
+
 enum class SearchStatus : cysokl::u8 { Idle, Running, Found, Failed };
 
 struct FineSearchParams {

@@ -7,6 +7,7 @@
 #include "cyvekyr/domains/DynamicObstacle.h"
 #include "cyvekyr/geometry/NavGeometryProvider.h"
 #include "cyvekyr/pathfinding/FineSearch.h"
+#include "cyvekyr/world/NavWorld.h"
 
 #include <cyskalyr/core/Math.h>
 
@@ -36,6 +37,40 @@ int blockedSegments(const INavDomain& domain, const std::vector<NavWaypoint>& w,
     int n = 0;
     for (std::size_t i = 1; i < w.size(); ++i) n += domain.lineOfSight(w[i - 1].position, w[i].position, filter) ? 0 : 1;
     return n;
+}
+
+/// Square floor [0, size]^2 at z = 0.
+void addFloor(TriangleMeshProvider& geo, double size) {
+    geo.addQuad({0, 0, 0}, {size, 0, 0}, {size, size, 0}, {0, size, 0}, 4, 4);
+}
+
+/// Wall at x = 3200 with a 200 cm gap at y 3000..3200, closed by a door; `second` opens another gap at y 5600..6000.
+void addWallWithDoor(TriangleMeshProvider& geo, bool second) {
+    geo.addBox({3200, 1500, 150}, {50, 1500, 150});
+    if (second) {
+        geo.addBox({3200, 4400, 150}, {50, 1200, 150});
+        geo.addBox({3200, 6200, 150}, {50, 200, 150});
+    } else {
+        geo.addBox({3200, 4800, 150}, {50, 1600, 150});
+    }
+}
+
+ObstacleDesc doorInWall(ObstacleState state) {
+    ObstacleDesc d;
+    d.center = {3200, 3100, 100};
+    d.halfExtents = {60, 120, 100};
+    d.state = state;
+    return d;
+}
+
+/// Runs a request to its end (Complete / Refined / Failed).
+const PathState* runRequest(NavWorld& world, PathRequestId id, int maxFrames = 200) {
+    for (int i = 0; i < maxFrames; ++i) {
+        world.update(1.0 / 60.0);
+        const PathState* s = world.pathfinder().get(id);
+        if (s->stage == PathStage::Complete || s->stage == PathStage::Refined || s->stage == PathStage::Failed) break;
+    }
+    return world.pathfinder().get(id);
 }
 
 } // namespace
@@ -72,6 +107,80 @@ TEST_CASE("DynamicWorld.SvoSmoothingRespectsClosedDoor") {
     const FinePathResult believed = findFinePath(svo, start, goal, &believesOpen);
     REQUIRE(believed.found);
     CHECK_NEAR(believed.length, 4400.0, 1.0);
+}
+
+// B2: a crate against the agent cut its island off; the estimate said "blocked, certain" and the request failed
+// without any search.
+TEST_CASE("DynamicWorld.CrateNextToAgentDoesNotRefuseThePath") {
+    TriangleMeshProvider geo;
+    addFloor(geo, 6400);
+    geo.build();
+    NavWorldDesc desc;
+    desc.geometry = &geo;
+    NavWorld world(desc);
+    world.ground()->buildTilesInRegion(geo.worldBounds());
+    ObstacleDesc crate;
+    crate.center = {1090, 1000, 60}; // its edge is 40 cm from the agent
+    crate.halfExtents = {50, 50, 60};
+    world.obstacles().add(crate);
+    world.update(1.0 / 60.0);
+
+    const DVec3 start{1000, 1000, 0}, goal{5000, 5000, 0};
+    const FastEstimateResult e = world.quickProbe(start, goal, AgentProfile{});
+    CHECK_MSG(e.state == FeasibilityState::LikelyPassable, "%s (confidence %.2f)", toString(e.state), static_cast<double>(e.confidence));
+    PathRequestDesc rq;
+    rq.start = start;
+    rq.goal = goal;
+    rq.profile.refineWindowTiles = 8;
+    const PathState* s = runRequest(world, world.requestPath(rq));
+    REQUIRE(s->stage == PathStage::Complete);
+    CHECK(distance(s->refined.front().position, start) < 1.0);
+    CHECK(distance(s->refined.back().position, goal) < 50.0);
+    CHECK_MSG(waypointsLength(s->refined) < 5900.0, "length %.0f cm", waypointsLength(s->refined));
+    // Past the step out of the crate's margin, nothing touches it.
+    for (std::size_t i = 2; i < s->refined.size(); ++i) {
+        CHECK(!world.ground()->raycast(s->refined[i - 1].position, s->refined[i].position, nullptr, 4096).blocked);
+    }
+    const FinePathResult fine = findFinePath(*world.ground(), start, goal);
+    CHECK(fine.found && distance(fine.waypoints.front().position, start) < 1.0);
+}
+
+// B2 (counterpart): the margin of a closed door spans both of its sides; an agent standing in it must not walk out
+// on the other side.
+TEST_CASE("DynamicWorld.AgentAgainstClosedDoorStaysOnItsSide") {
+    for (const bool second : {false, true}) {
+        TriangleMeshProvider geo;
+        addFloor(geo, 6400);
+        addWallWithDoor(geo, second);
+        geo.build();
+        NavWorldDesc desc;
+        desc.geometry = &geo;
+        NavWorld world(desc);
+        world.ground()->buildTilesInRegion(geo.worldBounds());
+        world.obstacles().add(doorInWall(ObstacleState::Blocked));
+        world.update(1.0 / 60.0);
+        const DVec3 start{3120, 3100, 0}, goal{5400, 3100, 0}; // 20 cm from the door panel
+
+        const FastEstimateResult e = world.quickProbe(start, goal, AgentProfile{});
+        PathRequestDesc rq;
+        rq.start = start;
+        rq.goal = goal;
+        rq.profile.refineWindowTiles = 8;
+        const PathState* s = runRequest(world, world.requestPath(rq));
+        const FinePathResult fine = findFinePath(*world.ground(), start, goal);
+        if (!second) {
+            CHECK(e.state == FeasibilityState::DefinitelyBlocked);
+            CHECK_MSG(e.confidence < 0.99f, "a door may open: confidence %.2f", static_cast<double>(e.confidence));
+            CHECK(s->stage == PathStage::Failed);
+            CHECK_MSG(!fine.found, "length %.0f cm through the closed door", fine.length);
+            continue;
+        }
+        CHECK(e.state == FeasibilityState::LikelyPassable);
+        REQUIRE(s->stage == PathStage::Complete);
+        REQUIRE(fine.found);
+        CHECK_MSG(waypointsLength(s->refined) > 5000.0, "length %.0f cm", waypointsLength(s->refined));
+        CHECK_MSG(fine.length > 5000.0, "length %.0f cm", fine.length);
+    }
 }
 
 CYV_TEST_MAIN()

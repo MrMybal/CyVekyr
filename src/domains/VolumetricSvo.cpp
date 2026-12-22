@@ -552,6 +552,13 @@ DVec3 VolumetricSvo::fineNodePosition(const FineNodeRef& node) const {
     return t && node.node < t->leaves.size() ? t->leafCenter(node.node) : DVec3{};
 }
 DVec3 VolumetricSvo::fineNodeNormal(const FineNodeRef&) const { return {0, 0, 1}; }
+DVec3 VolumetricSvo::closestPointOnNode(const FineNodeRef& node, const DVec3& p) const {
+    const SvoTile* t = impl_->tile(node.tile);
+    if (!t || node.node >= t->leaves.size()) return DVec3{};
+    // Slightly inside: the point belongs to this leaf, not to its neighbour.
+    const DAabb b = cyskalyr::inflated(t->nodeBox(t->nodes[t->leaves[node.node]]), -0.05 * t->unit);
+    return (cyskalyr::min)((cyskalyr::max)(p, b.lower), b.upper);
+}
 ObstacleId VolumetricSvo::fineNodeObstacle(const FineNodeRef& node) const {
     const SvoTile* t = impl_->tile(node.tile);
     return t && node.node < t->leaves.size() ? impl_->leafObstacle(*t, node.node) : kNoObstacle;

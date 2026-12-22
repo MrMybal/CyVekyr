@@ -35,6 +35,14 @@ MacroNodeId HpaGraph::beliefNode(const MacroNodeId& node, const INavKnowledgeVie
     return node;
 }
 
+MacroNodeId HpaGraph::departureNode(const DVec3& from, const MacroNodeId& node, const INavKnowledgeView* view, double reach) const {
+    if (node.isUnknown() || !tileKnown(node.tile, view)) return node;
+    const ObstacleId o = domain_.macroNodeInfo(node).obstacle;
+    if (o == kNoObstacle || !domain_.obstacleBlocks(o, view)) return node;
+    NavLocation free;
+    return domain_.locateFree(from, reach, view, free) ? domain_.macroNodeOf(free.node) : node;
+}
+
 namespace {
 struct Dsu {
     std::vector<u32> p;
@@ -148,6 +156,7 @@ void HpaGraph::Search::begin(const HpaGraph& graph, const MacroSearchParams& par
         status_ = SearchStatusMacro::Failed;
         return;
     }
+    s = graph.departureNode(params.start, s, params.view);
     startNode_ = graph.beliefNode(s, params.view);
     goalNode_ = graph.beliefNode(t, params.view);
     NodeData& d = nodes_[startNode_];
@@ -328,9 +337,16 @@ FastEstimateResult quickPassabilityProbe(const INavDomain& domain, const HpaGrap
             return done(FeasibilityState::DefinitelyBlocked, knowStatic ? 0.95f : 0.8f, EstimateReason::GoalInsideSolid, 0.0);
         }
     }
-    // O(1) connectivity components (meso level).
-    if (hpa && startOk && knowStatic && hpa->definitelyDisconnected(ms, mg, omni)) {
-        return done(FeasibilityState::DefinitelyBlocked, omni ? 1.0f : 0.95f, EstimateReason::DisconnectedComponents, 0.0);
+    // O(1) connectivity components (meso level). Only the static map gives certainty: an obstacle can open or
+    // move, so a cut it causes stays below the confidence that refuses a request without any search.
+    if (hpa && startOk && knowStatic) {
+        ms = hpa->departureNode(from, ms, view, opt.goalSnapRadius);
+        if (hpa->definitelyDisconnected(ms, mg, false)) {
+            return done(FeasibilityState::DefinitelyBlocked, omni ? 1.0f : 0.95f, EstimateReason::DisconnectedComponents, 0.0);
+        }
+        if (omni && hpa->definitelyDisconnected(ms, mg, true)) {
+            return done(FeasibilityState::DefinitelyBlocked, 0.9f, EstimateReason::DisconnectedComponents, 0.0);
+        }
     }
     // Unknown / unstreamed territory along the straight line.
     bool unbuilt = false, unknown = false;
