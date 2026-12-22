@@ -363,7 +363,7 @@ TEST_CASE("Geometry.PathsOverEvictedTiles") {
     for (const LocomotionDomain kind : {LocomotionDomain::Ground, LocomotionDomain::Volumetric3D}) {
         const bool air = kind == LocomotionDomain::Volumetric3D;
         const double h = air ? 3000.0 : 0.0;
-        for (const bool wall : {false}) {
+        for (const bool wall : {false, true}) {
             ChangingGeometry geo;
             for (TriangleMeshProvider* g : {&geo.with, &geo.without}) {
                 addFloor(*g, 0, 0, 25590, 6390, 0.0);

@@ -187,7 +187,7 @@ public:
     /// Appends (sorted) the resident tiles built from geometry that has changed since. They stay in use until
     /// commitTile() replaces them; the TileStreamer builds them again.
     virtual void outdatedTiles(std::vector<TileKey>& out) const { (void)out; }
-    /// Bumped when resident tiles are replaced after such a change, or when the world bounds change: a finished path
+    /// Bumped when a tile is built where the geometry has changed, or when the world bounds change: a finished path
     /// may now cross a wall, a destination that was out of reach may not be any more.
     [[nodiscard]] virtual cysokl::u64 staticRevision() const { return 0; }
     /// Without a streamer: syncGeometry(), then builds the outdated tiles on this thread. Returns their number.

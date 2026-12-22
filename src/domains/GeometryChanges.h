@@ -25,6 +25,9 @@ public:
         const cysokl::u64 now = provider_.revision();
         const bool known = provider_.changedRegionsSince(seen_, regions);
         seen_ = now;
+        everywhere_ = everywhere_ || !known || changed_.size() + regions.size() > kMaxRegions;
+        if (everywhere_) changed_.clear();
+        else changed_.insert(changed_.end(), regions.begin(), regions.end());
         marked = 0;
         for (const auto& [key, tile] : tiles) {
             if (tile->geometryRevision == now || (known && !meets(regions, tile->geometryRead))) continue;
@@ -35,7 +38,8 @@ public:
 
     /// A build that started before the last change may already be out of date.
     void committed(const TileBuildData& tile) {
-        replaced_ += outdated_.erase(tile.key);
+        // Also a tile that was not resident when its geometry changed.
+        if (outdated_.erase(tile.key) != 0 || everywhere_ || meets(changed_, tile.geometryRead)) ++replaced_;
         if (tile.geometryRevision >= seen_) return;
         std::vector<cyskalyr::DAabb> regions;
         if (!provider_.changedRegionsSince(tile.geometryRevision, regions) || meets(regions, tile.geometryRead)) outdated_.insert(tile.key);
@@ -57,6 +61,9 @@ private:
     cysokl::u64 seen_;
     cysokl::u64 replaced_ = 0;
     std::set<TileKey> outdated_;
+    static constexpr std::size_t kMaxRegions = 256;
+    std::vector<cyskalyr::DAabb> changed_; ///< every region that changed, unless `everywhere_`
+    bool everywhere_ = false;
 };
 
 } // namespace cyvekyr
