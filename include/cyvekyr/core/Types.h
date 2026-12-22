@@ -36,11 +36,13 @@ inline constexpr cysokl::u32 kLocomotionDomainCount = 3;
 }
 
 struct AgentId {
-    cysokl::u32 value = 0xFFFFFFFFu;
+    cysokl::u32 value = 0xFFFFFFFFu; ///< Index in AgentStorage, used again once the agent is removed.
+    cysokl::u32 generation = 0;      ///< Tells the agents of an index apart. 0: whichever is there.
     [[nodiscard]] constexpr bool valid() const { return value != 0xFFFFFFFFu; }
-    constexpr bool operator==(const AgentId& o) const { return value == o.value; }
+    constexpr bool operator==(const AgentId& o) const = default;
 };
 
+/// Not an index: see DynamicObstacleSet::add().
 using ObstacleId = cysokl::u32;
 inline constexpr ObstacleId kNoObstacle = 0;
 using PathRequestId = cysokl::u32;

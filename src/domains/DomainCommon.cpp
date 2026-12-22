@@ -73,54 +73,58 @@ ObstacleId DynamicObstacleSet::add(const ObstacleDesc& desc) {
     s.desc = desc;
     s.desc.rotation = cyskalyr::normalizeOr(desc.rotation, cyskalyr::DQuat::identity(), 0.0);
     s.bounds = bounds(s.desc);
-    s.alive = true;
-    // Reuse the first free slot (ids stay small and deterministic).
-    ObstacleId id = static_cast<ObstacleId>(slots_.size() + 1);
     if (free_.empty()) {
-        slots_.push_back(std::move(s));
-    } else {
-        std::pop_heap(free_.begin(), free_.end(), std::greater<>{});
-        id = free_.back();
-        free_.pop_back();
-        slots_[id - 1] = std::move(s);
+        if (slots_.size() + 1 >= kNextOwner) return kNoObstacle;
+        slots_.emplace_back();
+        free_.push_back(static_cast<ObstacleId>(slots_.size()));
     }
+    // The free slot that was used the least (ids are deterministic).
+    std::pop_heap(free_.begin(), free_.end(), std::greater<>{});
+    const ObstacleId id = free_.back();
+    free_.pop_back();
+    s.id = id;
+    slots_[slotOf(id)] = std::move(s);
     insertLeaf(id);
     ++count_;
     ++revision_;
-    dirty_.push_back({revision_, changeRevision(), slots_[id - 1].bounds});
+    dirty_.push_back({revision_, changeRevision(), slots_[slotOf(id)].bounds});
     return id;
 }
 
 bool DynamicObstacleSet::remove(ObstacleId id) {
-    if (id == kNoObstacle || id > slots_.size() || !slots_[id - 1].alive) return false;
-    slots_[id - 1].alive = false;
+    Slot* s = slot(id);
+    if (!s) return false;
     removeLeaf(id);
-    free_.push_back(id);
-    std::push_heap(free_.begin(), free_.end(), std::greater<>{});
+    s->id = kNoObstacle;
+    if (id <= ~kNextOwner) { // else every number of this slot was given: it is not used any more
+        free_.push_back(id + kNextOwner);
+        std::push_heap(free_.begin(), free_.end(), std::greater<>{});
+    }
     --count_;
     ++revision_;
-    dirty_.push_back({revision_, changeRevision(), slots_[id - 1].bounds});
+    dirty_.push_back({revision_, changeRevision(), s->bounds});
     return true;
 }
 
 bool DynamicObstacleSet::setState(ObstacleId id, ObstacleState st) {
-    if (id == kNoObstacle || id > slots_.size() || !slots_[id - 1].alive) return false;
-    if (slots_[id - 1].desc.state != st) {
-        slots_[id - 1].desc.state = st;
+    Slot* s = slot(id);
+    if (!s) return false;
+    if (s->desc.state != st) {
+        s->desc.state = st;
         ++stateRevision_;
         if (stateDirty_.size() >= kMaxStateHistory) {
             const std::size_t half = kMaxStateHistory / 2;
             trimmedChange_ = std::max(trimmedChange_, stateDirty_[half - 1].change);
             stateDirty_.erase(stateDirty_.begin(), stateDirty_.begin() + static_cast<std::ptrdiff_t>(half));
         }
-        stateDirty_.push_back({revision_, changeRevision(), slots_[id - 1].bounds});
+        stateDirty_.push_back({revision_, changeRevision(), s->bounds});
     }
     return true;
 }
 
 bool DynamicObstacleSet::setTransform(ObstacleId id, const DVec3& center, const DQuat& rotation) {
-    if (id == kNoObstacle || id > slots_.size() || !slots_[id - 1].alive) return false;
-    Slot& s = slots_[id - 1];
+    if (!slot(id)) return false;
+    Slot& s = *slot(id);
     const DAabb old = s.bounds;
     s.desc.center = center;
     s.desc.rotation = cyskalyr::normalizeOr(rotation, cyskalyr::DQuat::identity(), 0.0);
@@ -134,8 +138,8 @@ bool DynamicObstacleSet::setTransform(ObstacleId id, const DVec3& center, const 
 }
 
 const ObstacleDesc* DynamicObstacleSet::get(ObstacleId id) const {
-    if (id == kNoObstacle || id > slots_.size() || !slots_[id - 1].alive) return nullptr;
-    return &slots_[id - 1].desc;
+    const Slot* s = slot(id);
+    return s ? &s->desc : nullptr;
 }
 
 bool DynamicObstacleSet::blocks(ObstacleId id) const {
@@ -154,8 +158,8 @@ double DynamicObstacleSet::signedDistance(ObstacleId id, const DVec3& p) const {
 }
 
 DAabb DynamicObstacleSet::bounds(ObstacleId id) const {
-    if (id == kNoObstacle || id > slots_.size() || !slots_[id - 1].alive) return DAabb{};
-    return slots_[id - 1].bounds;
+    const Slot* s = slot(id);
+    return s ? s->bounds : DAabb{};
 }
 
 // ---- Tree of boxes: insertion next to the box that grows the least, rotations that keep it balanced ----
@@ -187,12 +191,12 @@ u32 DynamicObstacleSet::newNode() {
 }
 
 void DynamicObstacleSet::insertLeaf(ObstacleId id) {
-    const DAabb& own = slots_[id - 1].bounds;
+    const DAabb& own = slots_[slotOf(id)].bounds;
     if (!cyskalyr::overlaps(own, own)) return; // not a number: nothing meets it, and it must not hide the others
     const u32 leaf = newNode();
-    nodes_[leaf].box = slots_[id - 1].bounds;
+    nodes_[leaf].box = slots_[slotOf(id)].bounds;
     nodes_[leaf].lowest = id;
-    slots_[id - 1].leaf = leaf;
+    slots_[slotOf(id)].leaf = leaf;
     if (root_ == kNone) {
         root_ = leaf;
         return;
@@ -223,10 +227,10 @@ void DynamicObstacleSet::insertLeaf(ObstacleId id) {
 }
 
 void DynamicObstacleSet::removeLeaf(ObstacleId id) {
-    const u32 leaf = slots_[id - 1].leaf;
+    const u32 leaf = slots_[slotOf(id)].leaf;
     if (leaf == kNone) return;
     const u32 parent = nodes_[leaf].parent;
-    slots_[id - 1].leaf = kNone;
+    slots_[slotOf(id)].leaf = kNone;
     const auto release = [&](u32 n) {
         nodes_[n].parent = freeNode_;
         freeNode_ = n;
@@ -298,13 +302,13 @@ void DynamicObstacleSet::query(const DAabb& region, std::vector<ObstacleId>& out
 
 bool DynamicObstacleSet::touches(ObstacleId id, const DAabb& box, double inflate) const {
     const ObstacleDesc* d = get(id);
-    return d && cyskalyr::overlaps(slots_[id - 1].bounds, cyskalyr::inflated(box, inflate)) &&
+    return d && cyskalyr::overlaps(slots_[slotOf(id)].bounds, cyskalyr::inflated(box, inflate)) &&
            signedDistance(*d, box.center()) <= length(box.extents()) + inflate;
 }
 
 ObstacleId DynamicObstacleSet::firstOverlapping(const DAabb& box, double inflate, bool onlyBlocking) const {
     return lowestHit(cyskalyr::inflated(box, inflate), [&](ObstacleId id) {
-        return !(onlyBlocking && slots_[id - 1].desc.state == ObstacleState::Open) && touches(id, box, inflate);
+        return !(onlyBlocking && slots_[slotOf(id)].desc.state == ObstacleState::Open) && touches(id, box, inflate);
     });
 }
 
@@ -336,9 +340,11 @@ void DynamicObstacleSet::trimDirtyHistory(u64 revision) {
 }
 
 void DynamicObstacleSet::ids(std::vector<ObstacleId>& out) const {
-    for (std::size_t i = 0; i < slots_.size(); ++i) {
-        if (slots_[i].alive) out.push_back(static_cast<ObstacleId>(i + 1));
+    const std::ptrdiff_t first = static_cast<std::ptrdiff_t>(out.size());
+    for (const Slot& s : slots_) {
+        if (s.id != kNoObstacle) out.push_back(s.id);
     }
+    std::sort(out.begin() + first, out.end());
 }
 
 // ---------------------------------------------------------------------------------------------

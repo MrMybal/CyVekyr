@@ -12,6 +12,8 @@
 #include "cyvekyr/domains/VolumetricSvo.h"
 #include "cyvekyr/domains/ZoneGraph.h"
 #include "cyvekyr/geometry/GravityField.h"
+#include "cyvekyr/memory/KnowledgeView.h"
+#include "cyvekyr/memory/NavMemory.h"
 #include "cyvekyr/pathfinding/FineSearch.h"
 #include "cyvekyr/streaming/NavInvoker.h"
 #include "cyvekyr/streaming/TileStreamer.h"
@@ -22,6 +24,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <set>
 #include <thread>
 #include <utility>
 
@@ -504,11 +507,46 @@ TEST_CASE("Obstacles.FindingThemDoesNotReadThemAll") {
     CHECK_MSG(us[1] < us[0] * 25.0, "%.2f us with 10 000 obstacles, %.2f us with 100", us[1], us[0]);
 }
 
+// B19: the number of a door that is gone was given to the next one, with all that agents remember of it.
+TEST_CASE("Obstacles.NumbersAreNotUsedAgain") {
+    DynamicObstacleSet set;
+    ObstacleDesc d;
+    const ObstacleId first = set.add(d);
+    CHECK(first == 1);
+    NavMemoryLayer memory;
+    LayeredKnowledgeView view(KnowledgeMode::KnownMap_DynamicFog, &set);
+    REQUIRE(view.pushLayer(&memory));
+    (void)memory.setObstacle(first, KnownState::Blocked, 1.0);
+    CHECK(set.remove(first));
+    d.center = {9000, 0, 0};
+    d.state = ObstacleState::Open;
+    const ObstacleId second = set.add(d);
+    CHECK_MSG(second != first && !view.obstacleBlocks(second), "door %u never seen, believed closed like door %u", second, first);
+    // Those who still hold the old number do not reach the new door.
+    CHECK(!set.exists(first) && set.get(first) == nullptr && !set.blocks(first));
+    CHECK(!set.setState(first, ObstacleState::Blocked) && !set.setTransform(first, {}, {}) && !set.remove(first));
+    CHECK(set.exists(second) && set.state(second) == ObstacleState::Open && set.size() == 1);
+
+    // However long the game lasts; what is looked up stays small, whatever was removed.
+    std::set<ObstacleId> given{first, second};
+    ObstacleId last = second;
+    u32 slots = 0;
+    for (int i = 0; i < 20000; ++i) {
+        REQUIRE(set.remove(last));
+        last = set.add(d);
+        REQUIRE(last != kNoObstacle && given.insert(last).second);
+        slots = std::max(slots, last & ((1u << 22) - 1));
+        CHECK(set.firstOverlapping(DAabb({8990, -10, -10}, {9010, 10, 10}), 0.0) == last);
+    }
+    CHECK_MSG(slots < 40, "%u slots for one obstacle at a time", slots);
+}
+
 // O2: the same obstacles as when they were all read, whatever was added, moved and removed before.
 TEST_CASE("Obstacles.FindingThemMissesNone") {
     PseudoRandom random;
     DynamicObstacleSet set;
     std::vector<ObstacleId> live, got, expected;
+    std::set<ObstacleId> given;
     const auto shape = [&](ObstacleDesc& d) {
         d.shape = static_cast<ObstacleShape>(static_cast<u8>(random(2.999)));
         d.center = {random(20000), random(20000), random(3000)};
@@ -524,10 +562,8 @@ TEST_CASE("Obstacles.FindingThemMissesNone") {
         ObstacleDesc d;
         shape(d);
         if (live.size() < 20 || (what < 4.0 && live.size() < 400)) {
-            ObstacleId lowest = 1; // the first free one
-            while (std::binary_search(live.begin(), live.end(), lowest)) ++lowest;
             const ObstacleId id = set.add(d);
-            CHECK(id == lowest);
+            CHECK(id != kNoObstacle && given.insert(id).second); // a number that no other obstacle ever had
             live.insert(std::lower_bound(live.begin(), live.end(), id), id);
         } else if (what < 6.0) {
             const std::size_t i = static_cast<std::size_t>(random(static_cast<double>(live.size())));

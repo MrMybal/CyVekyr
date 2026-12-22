@@ -38,6 +38,9 @@ struct AgentStorage {
         (void)flowField.resize(capacity);
         node.reserve(capacity);
         (void)node.resize(capacity);
+        generation.reserve(capacity);
+        (void)generation.resize(capacity);
+        generation.fill(0);
         freeList.reserve(capacity);
         (void)freeList.resize(0);
     }
@@ -63,6 +66,7 @@ struct AgentStorage {
     AlignedArray<cysokl::u8> flags;
     AlignedArray<cysokl::u16> flowField;
     AlignedArray<FineNodeRef> node; ///< current fine node (Ground poly, SVO leaf, Surface face)
+    AlignedArray<cysokl::u32> generation; ///< AgentId::generation of the last agent added here, 0 before the first
     AlignedArray<cysokl::u32> freeList;
 
 private:

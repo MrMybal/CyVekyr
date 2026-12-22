@@ -547,12 +547,22 @@ AgentId CrowdSimulator::addAgent(const CrowdAgentDesc& d) {
     impl_->setChecked(i);
     impl_->clearHeld(i);
     impl_->updateLod(i);
-    return AgentId{i};
+    if (++a.generation[i] == 0) a.generation[i] = 1; // 0 means any
+    return AgentId{i, a.generation[i]};
+}
+
+bool CrowdSimulator::exists(AgentId id) const {
+    const AgentStorage& a = impl_->a;
+    return id.value < a.count && a.active(id.value) && (id.generation == 0 || id.generation == a.generation[id.value]);
+}
+
+AgentId CrowdSimulator::agentAt(u32 index) const {
+    return exists(AgentId{index}) ? AgentId{index, impl_->a.generation[index]} : AgentId{};
 }
 
 bool CrowdSimulator::removeAgent(AgentId id) {
     AgentStorage& a = impl_->a;
-    if (!id.valid() || id.value >= a.count || !a.active(id.value)) return false;
+    if (!exists(id)) return false;
     a.flags[id.value] = 0;
     const std::size_t n = a.freeList.size();
     (void)a.freeList.resize(n + 1);
@@ -561,7 +571,7 @@ bool CrowdSimulator::removeAgent(AgentId id) {
 }
 
 void CrowdSimulator::setAgentTarget(AgentId id, const DVec3& t) {
-    if (!id.valid() || id.value >= impl_->a.count) return;
+    if (!exists(id)) return;
     const DVec3 tl = t - impl_->cfg.origin;
     impl_->a.tx[id.value] = static_cast<float>(tl.x);
     impl_->a.ty[id.value] = static_cast<float>(tl.y);
@@ -571,7 +581,7 @@ void CrowdSimulator::setAgentTarget(AgentId id, const DVec3& t) {
 }
 
 void CrowdSimulator::setAgentFlowField(AgentId id, FlowFieldId f) {
-    if (!id.valid() || id.value >= impl_->a.count) return;
+    if (!exists(id)) return;
     impl_->a.flowField[id.value] = f;
     impl_->clearHeld(id.value);
 }
@@ -679,11 +689,14 @@ u64 CrowdSimulator::stateHash64() const {
 }
 
 const AgentStorage& CrowdSimulator::agents() const noexcept { return impl_->a; }
-DVec3 CrowdSimulator::agentPosition(AgentId id) const { return impl_->world(id.value); }
+DVec3 CrowdSimulator::agentPosition(AgentId id) const { return exists(id) ? impl_->world(id.value) : DVec3{}; }
 DVec3 CrowdSimulator::agentVelocity(AgentId id) const {
+    if (!exists(id)) return {};
     return {impl_->a.vx[id.value], impl_->a.vy[id.value], impl_->a.vz[id.value]};
 }
-AgentLodLevel CrowdSimulator::agentLod(AgentId id) const { return static_cast<AgentLodLevel>(impl_->a.lod[id.value]); }
+AgentLodLevel CrowdSimulator::agentLod(AgentId id) const {
+    return exists(id) ? static_cast<AgentLodLevel>(impl_->a.lod[id.value]) : AgentLodLevel::Lod3_Analytical;
+}
 const CrowdStats& CrowdSimulator::stats() const noexcept { return impl_->stats; }
 const CrowdConfig& CrowdSimulator::config() const noexcept { return impl_->cfg; }
 

@@ -118,7 +118,8 @@ CyVekyr's kernels as it caps CySkalyr's.
   `NavInvokerRef { cysokl::u32 id; }`.
 - Systems order per frame: perception → `NavWorld::update` (streaming, paths, crowd) → copy
   `crowd()->agentPosition/Velocity` into transforms (or drive character controllers).
-- Crowd agents are dense SoA indices (`AgentId`), stable until `removeAgent`; capacity is fixed in
+- `AgentId::value` is a dense SoA index, used again after `removeAgent`; `AgentId::generation` keeps an
+  old id from reaching the next agent (store both; `agentAt(index)` gives the id back). Capacity is fixed in
   `CrowdConfig::capacity` (no allocation in the hot loop).
 
 ### Cyphys (physics)

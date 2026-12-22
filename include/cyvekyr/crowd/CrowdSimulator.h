@@ -78,7 +78,11 @@ public:
     [[nodiscard]] SimdLevel simdLevel() const noexcept;
 
     AgentId addAgent(const CrowdAgentDesc& desc);
+    /// Afterwards `id` reaches nobody, even once its index is used again. The other functions ignore such an id.
     bool removeAgent(AgentId id);
+    [[nodiscard]] bool exists(AgentId id) const;
+    /// The agent at an index of agents(), an invalid id if there is none.
+    [[nodiscard]] AgentId agentAt(cysokl::u32 index) const;
     void setAgentTarget(AgentId id, const cyskalyr::DVec3& target);
     void setAgentFlowField(AgentId id, FlowFieldId field);
     void setViewers(const cyskalyr::DVec3* viewers, cysokl::u32 count);
@@ -88,6 +92,7 @@ public:
 
     [[nodiscard]] cysokl::u64 stateHash64() const;
     [[nodiscard]] const AgentStorage& agents() const noexcept;
+    /// Zero if the agent does not exist.
     [[nodiscard]] cyskalyr::DVec3 agentPosition(AgentId id) const;
     [[nodiscard]] cyskalyr::DVec3 agentVelocity(AgentId id) const;
     [[nodiscard]] AgentLodLevel agentLod(AgentId id) const;

@@ -36,6 +36,8 @@ struct ObstacleDesc {
 
 class DynamicObstacleSet {
 public:
+    /// The first ones are 1, 2, 3... A number is never given twice: agents may remember an obstacle that is gone.
+    /// Returns kNoObstacle beyond about 4 million obstacles at once (or 4 billion one after the other).
     ObstacleId add(const ObstacleDesc& desc);
     bool remove(ObstacleId id);
     bool setState(ObstacleId id, ObstacleState state);
@@ -85,9 +87,18 @@ private:
     struct Slot {
         ObstacleDesc desc;
         cyskalyr::DAabb bounds;
-        cysokl::u32 leaf = kNone; ///< in nodes_, none when the bounds are not numbers
-        bool alive = false;
+        cysokl::u32 leaf = kNone;    ///< in nodes_, none when the bounds are not numbers
+        ObstacleId id = kNoObstacle; ///< the obstacle that is here, if any
     };
+    // An id is the slot + 1, and above it the number of obstacles that were in this slot before.
+    static constexpr cysokl::u32 kSlotBits = 22;
+    static constexpr ObstacleId kNextOwner = 1u << kSlotBits;
+    [[nodiscard]] static constexpr cysokl::u32 slotOf(ObstacleId id) { return (id & (kNextOwner - 1)) - 1; }
+    [[nodiscard]] const Slot* slot(ObstacleId id) const {
+        const cysokl::u32 s = slotOf(id);
+        return s < slots_.size() && slots_[s].id == id ? &slots_[s] : nullptr;
+    }
+    [[nodiscard]] Slot* slot(ObstacleId id) { return const_cast<Slot*>(static_cast<const DynamicObstacleSet*>(this)->slot(id)); }
     /// Balanced tree of boxes over the obstacles alive: looking for those near a place does not read them all.
     struct Node {
         cyskalyr::DAabb box;
@@ -111,8 +122,8 @@ private:
         cyskalyr::DAabb region;
     };
     static constexpr std::size_t kMaxStateHistory = 1024; ///< State changes kept when nobody trims.
-    std::vector<Slot> slots_; ///< index = id - 1
-    std::vector<ObstacleId> free_;  ///< ids to use again, as a heap: the lowest one first
+    std::vector<Slot> slots_; ///< index = slotOf(id)
+    std::vector<ObstacleId> free_;  ///< next ids of the free slots, as a heap: the lowest one first
     std::vector<Node> nodes_;
     cysokl::u32 root_ = kNone;
     cysokl::u32 freeNode_ = kNone;  ///< first of a list linked by `parent`
@@ -155,7 +166,7 @@ ObstacleId DynamicObstacleSet::segmentHit(const cyskalyr::DVec3& a, const cyskal
     return lowestHit(seg, [&](ObstacleId id) {
         if (!blocking(id)) return false;
         // Sphere tracing along the segment.
-        const ObstacleDesc& desc = slots_[id - 1].desc;
+        const ObstacleDesc& desc = slots_[slotOf(id)].desc;
         double t = 0.0;
         for (int it = 0; it < 64 && t <= len; ++it) {
             const cyskalyr::DVec3 p = len > 0.0 ? lerp(a, b, t / len) : a;

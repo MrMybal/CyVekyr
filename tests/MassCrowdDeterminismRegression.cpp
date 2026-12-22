@@ -206,6 +206,35 @@ TEST_CASE("Crowd.OrcaKernelsAndTangentPlane") {
     CHECK(v.x >= 50.0f - 1e-2f && length(v) <= 200.0f + 1e-2f);
 }
 
+// B19: whoever kept the number of an agent that is gone drove the next one to be created.
+TEST_CASE("Crowd.OldAgentNumbersReachNobody") {
+    CrowdConfig cfg;
+    cfg.capacity = 4;
+    CrowdSimulator c(cfg);
+    CrowdAgentDesc d;
+    d.position = {100, 200, 0};
+    d.target = d.position;
+    const AgentId first = c.addAgent(d);
+    CHECK(first.valid() && first.value == 0 && c.exists(first));
+    CHECK(c.removeAgent(first));
+    CHECK(!c.exists(first) && !c.removeAgent(first));
+    d.position = d.target = {5000, 6000, 0};
+    const AgentId second = c.addAgent(d);
+    CHECK(second.value == first.value); // still an index in the storage
+    CHECK(!(second == first) && c.exists(second) && !c.exists(first));
+    c.setAgentTarget(first, {9000, 9000, 0});
+    c.setAgentFlowField(first, 7);
+    CHECK(c.agents().tx[second.value] == 5000.0f && c.agents().flowField[second.value] == kNoFlowField);
+    CHECK(distance(c.agentPosition(second), d.position) < 1.0);
+    CHECK(length(c.agentPosition(first)) == 0.0 && length(c.agentVelocity(first)) == 0.0);
+    CHECK(!c.removeAgent(first) && c.exists(second));
+    // By index: whoever is there.
+    CHECK(c.agentAt(0) == second && !c.agentAt(1).valid() && !c.agentAt(99).valid());
+    CHECK(distance(c.agentPosition(AgentId{0}), d.position) < 1.0);
+    CHECK(length(c.agentPosition(AgentId{})) == 0.0);
+    CHECK(c.removeAgent(AgentId{0}) && !c.agentAt(0).valid());
+}
+
 TEST_CASE("Crowd.FlowFieldReachesGoalAroundObstacles") {
     TriangleMeshProvider geo;
     geo.addQuad({0, 0, 0}, {9600, 0, 0}, {9600, 9600, 0}, {0, 9600, 0}, 4, 4);
