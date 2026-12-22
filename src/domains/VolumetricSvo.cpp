@@ -8,6 +8,7 @@
 #include <cyskalyr/geom/Intersections.h>
 #include <cyskalyr/geom/Triangle.h>
 #include "domains/Grid3D.h"
+#include "domains/TileRevisions.h"
 
 #include <algorithm>
 #include <array>
@@ -95,6 +96,7 @@ struct VolumetricSvo::Impl {
     const DynamicObstacleSet* obstacles;
     std::unordered_map<TileKey, std::unique_ptr<SvoTile>, TileKeyHash> tiles;
     u64 revision = 1;
+    TileRevisions tileRevisions;
     u64 obstacleRevisionSeen = 0;
     DAabb world;
 
@@ -460,6 +462,7 @@ void VolumetricSvo::builtTiles(std::vector<TileKey>& out) const {
     std::sort(out.begin(), out.end());
 }
 u64 VolumetricSvo::revision() const { return impl_->revision; }
+u64 VolumetricSvo::tileRevision(const TileKey& key) const { return impl_->tileRevisions.last(key); }
 
 std::unique_ptr<TileBuildData> VolumetricSvo::buildTile(const TileKey& key) const {
     CYI_SCOPE("CyVekyr.VolumetricSvo.buildTile");
@@ -476,7 +479,7 @@ void VolumetricSvo::commitTile(std::unique_ptr<TileBuildData> data) {
     SvoTile* raw = t.get();
     impl_->tiles[key] = std::move(t);
     impl_->relink(*raw);
-    ++impl_->revision;
+    impl_->tileRevisions.changed(key, ++impl_->revision);
 }
 
 void VolumetricSvo::evictTile(const TileKey& key) {
@@ -484,7 +487,7 @@ void VolumetricSvo::evictTile(const TileKey& key) {
     if (!t) return;
     impl_->unlinkAll(*t);
     impl_->tiles.erase(key);
-    ++impl_->revision;
+    impl_->tileRevisions.evicted(key, ++impl_->revision);
 }
 
 u64 VolumetricSvo::obstacleRevisionSynced() const { return impl_->obstacleRevisionSeen; }
@@ -595,8 +598,12 @@ void VolumetricSvo::fineNodesInBox(const DAabb& box, u8 level, std::vector<FineN
     }
 }
 
-void VolumetricSvo::smoothPath(const std::vector<FineNodeRef>& corridor, const DVec3& start, const DVec3& goal,
+bool VolumetricSvo::smoothPath(const std::vector<FineNodeRef>& corridor, const DVec3& start, const DVec3& goal,
                                std::vector<NavWaypoint>& out, const INavQueryFilter* filter) const {
+    for (const FineNodeRef& n : corridor) {
+        const SvoTile* t = impl_->tile(n.tile);
+        if (!t || n.node >= t->leaves.size()) return false;
+    }
     std::vector<DVec3> pts;
     pts.push_back(start);
     for (std::size_t i = 1; i + 1 < corridor.size(); ++i) pts.push_back(fineNodePosition(corridor[i]));
@@ -622,6 +629,7 @@ void VolumetricSvo::smoothPath(const std::vector<FineNodeRef>& corridor, const D
         if (k + 1 == pruned.size()) w.flags = Waypoint_Goal;
         out.push_back(w);
     }
+    return true;
 }
 
 bool VolumetricSvo::lineOfSight(const DVec3& a, const DVec3& b, const INavQueryFilter* filter) const {

@@ -151,6 +151,8 @@ void HpaGraph::Search::begin(const HpaGraph& graph, const MacroSearchParams& par
     while (!open_.empty()) open_.pop();
     path_ = MacroPath{};
     order_ = 0;
+    domainRevision_ = graph.domain_.revision();
+    restarts_ = 0;
     MacroNodeId s, t;
     if (!graph.domain_.locateMacro(params.start, s) || !graph.domain_.locateMacro(params.goal, t)) {
         status_ = SearchStatusMacro::Failed;
@@ -241,10 +243,30 @@ void HpaGraph::Search::finish(const MacroNodeId& end) {
     status_ = SearchStatusMacro::Found;
 }
 
+bool HpaGraph::Search::outdated() {
+    const INavDomain& d = g_->domain_;
+    if (d.revision() == domainRevision_) return false;
+    for (const auto& [n, data] : nodes_) {
+        if (d.tileRevision(n.tile) > domainRevision_) return true;
+    }
+    domainRevision_ = d.revision();
+    return false;
+}
+
 SearchStatusMacro HpaGraph::Search::step(u32 maxExpansions) {
     CYI_SCOPE("CyVekyr.HpaGraph.Search.step");
 
     if (status_ != SearchStatusMacro::Running) return status_;
+    if (outdated()) {
+        MacroSearchParams again = p_;
+        again.banned.erase(std::remove_if(again.banned.begin(), again.banned.end(), [&](const MacroNodeId& n) {
+            return g_->domain_.tileRevision(n.tile) > domainRevision_; // that island may not exist any more
+        }), again.banned.end());
+        const u32 restarts = restarts_ + 1;
+        begin(*g_, again);
+        restarts_ = restarts;
+        if (status_ != SearchStatusMacro::Running) return status_;
+    }
     for (u32 it = 0; it < maxExpansions; ++it) {
         if (open_.empty() || nodes_.size() > p_.maxNodes) {
             status_ = SearchStatusMacro::Failed;
@@ -282,7 +304,8 @@ SearchStatusMacro HpaGraph::Search::step(u32 maxExpansions) {
 SearchStatusMacro HpaGraph::Search::stepUntil(std::chrono::steady_clock::time_point deadline, u32 checkEvery) {
     while (status_ == SearchStatusMacro::Running) {
         step(checkEvery);
-        if (std::chrono::steady_clock::now() >= deadline) break;
+        // Something moves in these tiles on every frame: finish within this slice rather than never.
+        if (std::chrono::steady_clock::now() >= deadline && restarts_ < kMaxRestarts) break;
     }
     return status_;
 }

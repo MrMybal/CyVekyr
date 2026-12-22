@@ -67,6 +67,7 @@ struct CrowdSimulator::Impl {
     u32 viewerCount = 0;
     CrowdStats stats;
     u32 frame = 0;
+    u64 groundRevision = 0, svoRevision = 0; ///< the nodes of the agents are valid up to these revisions
 
     [[nodiscard]] DVec3 world(u32 i) const {
         return cfg.origin + DVec3{a.px[i], a.py[i], a.pz[i]};
@@ -278,6 +279,21 @@ struct CrowdSimulator::Impl {
         a.vz[i] = static_cast<float>(actual.z);
     }
 
+    /// Node ids are void once their tile was rebuilt, re-cut or evicted: finds the node of these agents again.
+    template <class Locate>
+    void refreshNodes(const INavDomain& d, u64& seen, const Locate& locate) {
+        const u64 now = d.revision();
+        if (now == seen) return;
+        const u8 kind = static_cast<u8>(d.kind());
+        for (u32 i = 0; i < a.count; ++i) {
+            if (!a.active(i) || a.domain[i] != kind) continue;
+            if (a.node[i].valid() && d.tileRevision(a.node[i].tile) <= seen) continue;
+            FineNodeRef nd;
+            a.node[i] = locate(world(i), nd) ? nd : FineNodeRef{};
+        }
+        seen = now;
+    }
+
     void updateLod(u32 i) {
         if (!a.active(i)) return;
         if (viewerCount == 0) {
@@ -302,9 +318,15 @@ CrowdSimulator::CrowdSimulator(const CrowdConfig& config, IJobSystem* jobs) : im
 
 CrowdSimulator::~CrowdSimulator() = default;
 
-void CrowdSimulator::setGround(const GroundNavMesh* g) noexcept { impl_->ground = g; }
+void CrowdSimulator::setGround(const GroundNavMesh* g) noexcept {
+    impl_->ground = g;
+    impl_->groundRevision = 0;
+}
 void CrowdSimulator::setSurface(const SurfaceNavGraph* s) noexcept { impl_->surface = s; }
-void CrowdSimulator::setVolumetric(const VolumetricSvo* s) noexcept { impl_->svo = s; }
+void CrowdSimulator::setVolumetric(const VolumetricSvo* s) noexcept {
+    impl_->svo = s;
+    impl_->svoRevision = 0;
+}
 void CrowdSimulator::setFlowFields(FlowFieldManager* f) noexcept { impl_->flows = f; }
 void CrowdSimulator::setSimdLevel(SimdLevel level) noexcept { impl_->simd = resolveSimdLevel(level); }
 SimdLevel CrowdSimulator::simdLevel() const noexcept { return impl_->simd; }
@@ -395,6 +417,13 @@ void CrowdSimulator::prepare() {
         s.flows->refreshStale();
         s.flows->processRequests();
     }
+    if (s.ground) {
+        s.refreshNodes(*s.ground, s.groundRevision, [&](const DVec3& p, FineNodeRef& nd) {
+            DVec3 snapped;
+            return s.ground->sampleSurface(p, 200.0, snapped, &nd);
+        });
+    }
+    if (s.svo) s.refreshNodes(*s.svo, s.svoRevision, [&](const DVec3& p, FineNodeRef& nd) { return s.svo->leafAt(p, nd); });
     if (s.surface) {
         for (u32 i = 0; i < s.a.count; ++i) {
             if (!s.a.active(i) || s.a.domain[i] != static_cast<u8>(LocomotionDomain::Surface)) continue;

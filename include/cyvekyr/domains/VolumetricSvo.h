@@ -52,6 +52,7 @@ public:
     [[nodiscard]] std::size_t builtTileCount() const override;
     void builtTiles(std::vector<TileKey>& out) const override;
     [[nodiscard]] cysokl::u64 revision() const override;
+    [[nodiscard]] cysokl::u64 tileRevision(const TileKey& key) const override;
     [[nodiscard]] std::unique_ptr<TileBuildData> buildTile(const TileKey& key) const override;
     void commitTile(std::unique_ptr<TileBuildData> data) override;
     void evictTile(const TileKey& key) override;
@@ -64,7 +65,7 @@ public:
     [[nodiscard]] cyskalyr::DVec3 closestPointOnNode(const FineNodeRef& node, const cyskalyr::DVec3& p) const override;
     [[nodiscard]] ObstacleId fineNodeObstacle(const FineNodeRef& node) const override;
     void fineNodesInBox(const cyskalyr::DAabb& box, cysokl::u8 level, std::vector<FineNodeRef>& out) const override;
-    void smoothPath(const std::vector<FineNodeRef>& corridor, const cyskalyr::DVec3& start, const cyskalyr::DVec3& goal,
+    [[nodiscard]] bool smoothPath(const std::vector<FineNodeRef>& corridor, const cyskalyr::DVec3& start, const cyskalyr::DVec3& goal,
                     std::vector<NavWaypoint>& out, const INavQueryFilter* filter = nullptr) const override;
     [[nodiscard]] bool supportsAnyAngle() const override { return true; }
     [[nodiscard]] bool lineOfSight(const cyskalyr::DVec3& a, const cyskalyr::DVec3& b, const INavQueryFilter* filter) const override;

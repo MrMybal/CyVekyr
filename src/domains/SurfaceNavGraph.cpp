@@ -11,6 +11,7 @@
 #include <cyskalyr/geom/Triangle.h>
 #include "cyvekyr/geometry/GravityField.h"
 #include "domains/Grid3D.h"
+#include "domains/TileRevisions.h"
 
 #include <algorithm>
 #include <chrono>
@@ -118,6 +119,7 @@ struct SurfaceNavGraph::Impl {
     std::unordered_map<EKey, std::vector<FineNodeRef>, EKeyHash> registry;
     mutable std::unordered_map<TileKey, bool, TileKeyHash> presence;
     u64 revision = 1;
+    TileRevisions tileRevisions;
     u64 obstacleRevisionSeen = 0;
     DAabb world;
     double cosMax = 0.0;
@@ -412,6 +414,7 @@ void SurfaceNavGraph::builtTiles(std::vector<TileKey>& out) const {
     std::sort(out.begin(), out.end());
 }
 u64 SurfaceNavGraph::revision() const { return impl_->revision; }
+u64 SurfaceNavGraph::tileRevision(const TileKey& key) const { return impl_->tileRevisions.last(key); }
 
 std::unique_ptr<TileBuildData> SurfaceNavGraph::buildTile(const TileKey& key) const {
     CYI_SCOPE("CyVekyr.SurfaceNavGraph.buildTile");
@@ -430,7 +433,7 @@ void SurfaceNavGraph::commitTile(std::unique_ptr<TileBuildData> data) {
     SurfaceChunk* raw = ch.get();
     impl_->chunks[key] = std::move(ch);
     impl_->registerChunk(*raw);
-    ++impl_->revision;
+    impl_->tileRevisions.changed(key, ++impl_->revision);
 }
 
 void SurfaceNavGraph::evictTile(const TileKey& key) {
@@ -438,7 +441,7 @@ void SurfaceNavGraph::evictTile(const TileKey& key) {
     if (!c) return;
     impl_->unregisterChunk(*c);
     impl_->chunks.erase(key);
-    ++impl_->revision;
+    impl_->tileRevisions.evicted(key, ++impl_->revision);
 }
 
 u64 SurfaceNavGraph::obstacleRevisionSynced() const { return impl_->obstacleRevisionSeen; }
@@ -457,6 +460,7 @@ u32 SurfaceNavGraph::syncObstacles() {
         if (!hit) continue;
         impl_->tagObstacles(*c);
         impl_->buildIslands(*c);
+        impl_->tileRevisions.changed(k, impl_->revision + 1);
         ++n;
     }
     if (n) ++impl_->revision;
@@ -512,7 +516,7 @@ void SurfaceNavGraph::fineNodesInBox(const DAabb& box, u8, std::vector<FineNodeR
     std::sort(out.begin(), out.end());
 }
 
-void SurfaceNavGraph::smoothPath(const std::vector<FineNodeRef>& corridor, const DVec3& start, const DVec3& goal,
+bool SurfaceNavGraph::smoothPath(const std::vector<FineNodeRef>& corridor, const DVec3& start, const DVec3& goal,
                                  std::vector<NavWaypoint>& out, const INavQueryFilter*) const {
     // No shortcut here: every crossing stays on the edges of the corridor, which the search already filtered.
     struct Cross {
@@ -522,7 +526,7 @@ void SurfaceNavGraph::smoothPath(const std::vector<FineNodeRef>& corridor, const
     std::vector<Cross> cr;
     for (std::size_t i = 0; i + 1 < corridor.size(); ++i) {
         const SurfaceChunk* ch = impl_->chunk(corridor[i].tile);
-        if (!ch) continue;
+        if (!ch || corridor[i].node >= ch->faces.size()) return false;
         bool found = false;
         impl_->forLinks(*ch, corridor[i].node, [&](const SLink& l) {
             if (found || l.to != corridor[i + 1]) return;
@@ -530,6 +534,7 @@ void SurfaceNavGraph::smoothPath(const std::vector<FineNodeRef>& corridor, const
             const DVec3 n = normalizeOr(fineNodeNormal(corridor[i]) + fineNodeNormal(corridor[i + 1]), fineNodeNormal(corridor[i]), 1e-300);
             cr.push_back({l.a, l.b, (l.a + l.b) * 0.5, n});
         });
+        if (!found) return false;
     }
     // Geodesic relaxation: each crossing point minimises |prev - p| + |p - next| on its edge
     // (closed form by unfolding both neighbours around the edge line).
@@ -575,6 +580,7 @@ void SurfaceNavGraph::smoothPath(const std::vector<FineNodeRef>& corridor, const
                                                : (i > 0 ? out[i].position - out[i - 1].position : DVec3{1, 0, 0});
         out[i].tangentForward = normalizeOr(projectOnPlane(dir, out[i].normal), out[i].tangentForward, 1e-300);
     }
+    return true;
 }
 
 NavRaycastHit SurfaceNavGraph::raycast(const DVec3& a, const DVec3& b, const INavQueryFilter* filter,

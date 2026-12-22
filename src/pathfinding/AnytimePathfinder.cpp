@@ -78,6 +78,8 @@ struct Req {
     bool cut = false;          ///< the refined path crosses an obstacle: never keep it when the replan fails
     bool staticFailure = false; ///< refused on the static map: no obstacle change can help
     bool retryPending = false; ///< failed, and something changed since
+    u64 searchObstacles = 0, searchView = 0; ///< obstacle and view revisions the current plan started with
+    u32 searchesAgain = 0;     ///< plans dropped in a row because the world changed while they were searched
     u32 retryIn = 0, retryDelay = 0; ///< steps before the next retry (doubles up to 16 while it keeps failing)
 };
 } // namespace
@@ -168,6 +170,38 @@ struct AnytimePathfinder::Impl {
         r.exitTile = d.tileAt(carrot, L);
     }
 
+    /// The current plan starts now: remembers what the world and the agent's knowledge look like.
+    void stampSearch(Req& r) const {
+        const DynamicObstacleSet* obs = domainOf(r)->obstacles();
+        r.searchObstacles = obs ? obs->changeRevision() : 0;
+        r.searchView = r.s.desc.view ? r.s.desc.view->revision() : 0;
+    }
+    [[nodiscard]] bool worldChangedSinceSearch(const Req& r) const {
+        const DynamicObstacleSet* obs = domainOf(r)->obstacles();
+        return (obs && obs->changeRevision() != r.searchObstacles) || (r.s.desc.view && r.s.desc.view->revision() != r.searchView);
+    }
+
+    /// The world changed under a sliced search: its result means nothing, plan again. A few times in a row, the
+    /// next search runs in one slice whatever the budget (something moves there on every frame).
+    static constexpr u32 kMaxSearchesAgain = 8;
+    [[nodiscard]] static bool inOneSlice(const Req& r) { return r.searchesAgain >= kMaxSearchesAgain; }
+    static void searchAgain(Req& r) {
+        ++r.searchesAgain;
+        r.s.stage = PathStage::Estimated;
+        r.macroBegun = false;
+    }
+
+    /// Tiles of the macro route changed since it was found: its islands may not exist any more.
+    [[nodiscard]] static bool macroOutdated(Req& r, const INavDomain& d) {
+        if (d.revision() == r.macroRevision) return false;
+        if (r.s.macro.usesUnknown) return true; // territory streamed since
+        for (const MacroNodeId& n : r.s.macro.nodes) {
+            if (d.tileRevision(n.tile) > r.macroRevision) return true;
+        }
+        r.macroRevision = d.revision();
+        return false;
+    }
+
     JobResult stepReq(Req& r, PathQueue::Clock::time_point deadline) {
         const auto t0 = PathQueue::Clock::now();
         INavDomain* d = domainOf(r);
@@ -190,6 +224,7 @@ struct AnytimePathfinder::Impl {
                     mp.view = r.s.desc.view;
                     mp.unknownCostMultiplier = r.s.desc.profile.unknownAreaCostMultiplier;
                     mp.banned = r.banned;
+                    stampSearch(r);
                     r.macroSearch.begin(*hpa, mp);
                     r.macroBegun = true;
                 }
@@ -220,8 +255,7 @@ struct AnytimePathfinder::Impl {
                     if (PathQueue::Clock::now() >= deadline) return account(JobResult::Yield);
                     break;
                 }
-                // The macro route crossed territory that has been streamed since: refresh it.
-                if (r.s.macro.usesUnknown && d->revision() != r.macroRevision) {
+                if (macroOutdated(r, *d)) {
                     r.s.stage = PathStage::Estimated;
                     r.macroBegun = false;
                     break;
@@ -309,6 +343,7 @@ struct AnytimePathfinder::Impl {
                     r.goalLoc.position = fp.goalPos;
                 }
                 if (!r.unrestricted) fp.allowedTiles = tiles;
+                stampSearch(r);
                 r.fine.begin(fp);
                 r.fineBegun = true;
                 r.searchDone = false;
@@ -317,20 +352,38 @@ struct AnytimePathfinder::Impl {
             }
             case PathStage::Refining: {
                 if (!r.searchDone) {
-                    const SearchStatus st = r.fine.stepUntil(deadline);
+                    const SearchStatus st = inOneSlice(r) ? r.fine.run() : r.fine.stepUntil(deadline);
                     if (st == SearchStatus::Running) return account(JobResult::Yield);
-                    if (st != SearchStatus::Found) return onRefineFailure(r);
+                    if (st != SearchStatus::Found) {
+                        if (st != SearchStatus::Outdated && !worldChangedSinceSearch(r)) return account(onRefineFailure(r));
+                        searchAgain(r);
+                        return account(JobResult::Yield);
+                    }
                     r.searchDone = true;
                     // Smoothing gets a fresh slice if this one is nearly spent.
-                    if (PathQueue::Clock::now() + std::chrono::microseconds(150) >= deadline) return account(JobResult::Yield);
+                    if (!inOneSlice(r) && PathQueue::Clock::now() + std::chrono::microseconds(150) >= deadline) return account(JobResult::Yield);
+                }
+                if (r.fine.checkOutdated()) {
+                    searchAgain(r);
+                    return account(JobResult::Yield);
                 }
                 std::vector<NavWaypoint> wps;
                 const auto& corr = r.fine.corridor();
                 const DVec3 end = r.windowGoal ? r.goalLoc.position : r.graph->position(corr.back());
-                smoothMixedPath(*d, *r.graph, corr, r.startLoc.position, end, wps, r.s.desc.view);
+                if (!smoothMixedPath(*d, *r.graph, corr, r.startLoc.position, end, wps, r.s.desc.view)) {
+                    searchAgain(r);
+                    return account(JobResult::Yield);
+                }
                 const std::size_t before = wps.size();
                 prependEscape(*d, r.agentLoc, wps);
-                r.escapes = wps.size() != before;
+                const bool escapes = wps.size() != before;
+                // A door that closed during the search: the nodes expanded before it know nothing of it.
+                if (worldChangedSinceSearch(r) && pathCut(r, *d, wps, escapes, nullptr)) {
+                    searchAgain(r);
+                    return account(JobResult::Yield);
+                }
+                r.escapes = escapes;
+                r.searchesAgain = 0;
                 r.cut = false;
                 r.unrestricted = false;
                 r.retryDelay = r.retryIn = 0;
@@ -365,6 +418,8 @@ struct AnytimePathfinder::Impl {
             r.s.refined.clear();
             r.s.refinedReachesGoal = false;
         }
+        r.searchesAgain = 0;
+        if (worldChangedSinceSearch(r)) r.retryPending = true; // refused on what is already an old state
         ++r.s.version;
     }
 
@@ -375,10 +430,10 @@ struct AnytimePathfinder::Impl {
         requeue(r);
     }
 
-    /// True if an obstacle that the request's view blocks cuts the refined path ahead of the agent. `regions`
+    /// True if an obstacle that the request's view blocks cuts the path `w` ahead of the agent. `regions`
     /// limits the test to the segments near them (nullptr: every segment).
-    bool pathCut(const Req& r, const INavDomain& d, const std::vector<DAabb>* regions) const {
-        const auto& w = r.s.refined;
+    bool pathCut(const Req& r, const INavDomain& d, const std::vector<NavWaypoint>& w, bool escapes,
+                 const std::vector<DAabb>* regions) const {
         const DynamicObstacleSet* obs = d.obstacles();
         if (w.size() < 2 || !obs || obs->size() == 0) return false;
         std::size_t seg = 1;
@@ -399,7 +454,7 @@ struct AnytimePathfinder::Impl {
         const double margin = d.tileSize(0) * 0.25; // generous: beyond any agent radius
         std::vector<ObstacleId> near;
         for (std::size_t i = seg; i < w.size(); ++i) {
-            if (i == 1 && r.escapes) continue;
+            if (i == 1 && escapes) continue;
             if (w[i - 1].flags & Waypoint_OffMeshLink) continue;
             const DVec3 a = i == seg ? at : w[i - 1].position;
             DAabb box;
@@ -466,11 +521,14 @@ struct AnytimePathfinder::Impl {
             return;
         }
         if (!knowledge && !world) return;
-        bool invalid = false;
-        if (!r.s.refinedReachesGoal) { // the macro route still leads the way beyond the refined window
-            for (ObstacleId o : r.s.macro.obstacles) invalid = invalid || d->obstacleBlocks(o, view);
+        // A plan being searched checks itself when it ends; only the path still being followed is at stake here.
+        const bool searching = r.s.stage != PathStage::Refined && r.s.stage != PathStage::Complete;
+        bool routeCut = false;
+        if (searching ? r.s.stage != PathStage::Estimated : !r.s.refinedReachesGoal) {
+            // The macro route leads the way beyond the refined window.
+            for (ObstacleId o : r.s.macro.obstacles) routeCut = routeCut || d->obstacleBlocks(o, view);
         }
-        invalid = invalid || pathCut(r, *d, regions);
+        bool invalid = !r.cut && pathCut(r, *d, r.s.refined, r.escapes, regions);
         bool revealed = false;
         const auto& w = r.s.refined;
         for (std::size_t i = 0; i < w.size() && !invalid && knowledge; ++i) {
@@ -483,13 +541,14 @@ struct AnytimePathfinder::Impl {
                 if (hit.blocked) invalid = true;
             }
         }
-        if (invalid) {
+        if (invalid || routeCut) {
             r.s.flags |= PathFlag_PathInvalidatedByDiscovery | PathFlag_Replanned;
             ++r.s.replans;
-            r.attempts = 0;
             r.cut = true;
-            r.banned.clear();
             ++r.s.version;
+            if (searching && !routeCut) return;
+            r.attempts = 0;
+            r.banned.clear();
             restart(r);
         } else if (revealed && (r.s.stage == PathStage::Refined || r.s.stage == PathStage::Complete)) {
             restart(r); // quiet incremental re-plan with the new knowledge
@@ -500,7 +559,7 @@ struct AnytimePathfinder::Impl {
         ++r.s.replans;
         ++r.attempts;
         r.s.flags |= PathFlag_Replanned;
-        if (r.attempts <= cfg.maxReplans && domainOf(r)->revision() != r.macroRevision) {
+        if (r.attempts <= cfg.maxReplans && macroOutdated(r, *domainOf(r))) {
             r.s.stage = PathStage::Estimated; // tiles changed since the macro: plain replan
             r.macroBegun = false;
             return JobResult::Yield;

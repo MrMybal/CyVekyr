@@ -35,6 +35,7 @@ public:
     cysokl::u32 computeAllBuiltTiles();
     [[nodiscard]] bool hasTile(const TileKey& tile) const { return tiles_.count(tile) != 0; }
     [[nodiscard]] std::size_t tileCount() const noexcept { return tiles_.size(); }
+    void computedTiles(std::vector<TileKey>& out) const; ///< Appended in canonical order.
     [[nodiscard]] cysokl::u64 domainRevision() const noexcept { return domainRevision_; }
     /// True when the tiles, the obstacle states or what the view believes changed since computeMacro().
     [[nodiscard]] bool stale() const;
@@ -92,7 +93,8 @@ public:
     void requestTile(FlowFieldId id, const TileKey& tile) const noexcept;
     /// Processes pending tile requests (deduplicated, canonical order). Returns tiles computed.
     cysokl::u32 processRequests(cysokl::u32 maxTiles = 64);
-    /// Recomputes the stale fields (tiles, doors or beliefs changed). Returns fields refreshed.
+    /// Recomputes the stale fields (tiles, doors or beliefs changed). Returns fields refreshed. The fine tiles
+    /// they had are queued for the next processRequests().
     cysokl::u32 refreshStale();
 
 private:
@@ -101,6 +103,7 @@ private:
         TileKey tile;
     };
     std::vector<std::unique_ptr<FlowField>> fields_;
+    std::vector<Request> refreshed_; ///< fine tiles to compute again after refreshStale()
     std::unique_ptr<Request[]> ring_;
     cysokl::u32 ringCapacity_ = 0;
     mutable std::atomic<cysokl::u32> ringCount_{0};

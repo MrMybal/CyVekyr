@@ -157,6 +157,12 @@ bool FlowField::computeTile(const TileKey& tile) {
     return true;
 }
 
+void FlowField::computedTiles(std::vector<TileKey>& out) const {
+    const auto first = static_cast<std::ptrdiff_t>(out.size());
+    for (const auto& [k, t] : tiles_) out.push_back(k);
+    std::sort(out.begin() + first, out.end());
+}
+
 u32 FlowField::computeAllBuiltTiles() {
     std::vector<TileKey> keys;
     domain_.builtTiles(keys);
@@ -229,7 +235,9 @@ u32 FlowFieldManager::processRequests(u32 maxTiles) {
 
     const u32 n = std::min(ringCount_.load(), ringCapacity_);
     std::vector<std::pair<FlowFieldId, TileKey>> reqs;
-    reqs.reserve(n);
+    reqs.reserve(n + refreshed_.size());
+    for (const Request& r : refreshed_) reqs.emplace_back(r.id, r.tile);
+    refreshed_.clear();
     for (u32 i = 0; i < n; ++i) reqs.emplace_back(ring_[i].id, ring_[i].tile);
     ringCount_.store(0);
     std::sort(reqs.begin(), reqs.end(), [](const auto& a, const auto& b) {
@@ -251,11 +259,15 @@ u32 FlowFieldManager::refreshStale() {
     CYI_SCOPE("CyVekyr.FlowFieldManager.refreshStale");
 
     u32 n = 0;
-    for (auto& f : fields_) {
-        if (f->stale()) {
-            f->computeMacro();
-            ++n;
-        }
+    std::vector<TileKey> tiles;
+    for (std::size_t i = 0; i < fields_.size(); ++i) {
+        FlowField& f = *fields_[i];
+        if (!f.stale()) continue;
+        tiles.clear();
+        f.computedTiles(tiles);
+        f.computeMacro();
+        for (const TileKey& t : tiles) refreshed_.push_back(Request{static_cast<FlowFieldId>(i + 1), t});
+        ++n;
     }
     return n;
 }

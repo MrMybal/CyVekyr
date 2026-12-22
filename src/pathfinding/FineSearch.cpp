@@ -8,6 +8,7 @@
 #include "cyvekyr/geometry/GravityField.h"
 
 using cysokl::u32;
+using cysokl::u64;
 using cysokl::i64;
 using cyskalyr::DVec3;
 using cyskalyr::DAabb;
@@ -121,14 +122,11 @@ bool KnowledgeSearchGraph::lineOfSight(const DVec3& a, const DVec3& b) const {
     return true;
 }
 
-void smoothMixedPath(const INavDomain& domain, const ISearchGraph& graph, const std::vector<FineNodeRef>& corridor,
+bool smoothMixedPath(const INavDomain& domain, const ISearchGraph& graph, const std::vector<FineNodeRef>& corridor,
                      const DVec3& start, const DVec3& goal, std::vector<NavWaypoint>& out, const INavQueryFilter* filter) {
     bool anyUnknown = false;
     for (const auto& n : corridor) anyUnknown = anyUnknown || isUnknownCellRef(n);
-    if (!anyUnknown) {
-        domain.smoothPath(corridor, start, goal, out, filter);
-        return;
-    }
+    if (!anyUnknown) return domain.smoothPath(corridor, start, goal, out, filter);
     DVec3 cursor = start;
     std::vector<NavWaypoint> tmp;
     NavWaypoint first;
@@ -156,7 +154,10 @@ void smoothMixedPath(const INavDomain& domain, const ISearchGraph& graph, const 
                                          corridor.begin() + static_cast<std::ptrdiff_t>(j + 1));
             const DVec3 runEnd = last ? goal : domain.fineNodePosition(corridor[j]);
             tmp.clear();
-            domain.smoothPath(run, cursor, runEnd, tmp, filter);
+            if (!domain.smoothPath(run, cursor, runEnd, tmp, filter)) {
+                out.clear();
+                return false;
+            }
             for (std::size_t k = 0; k < tmp.size(); ++k) {
                 if (distance(out.back().position, tmp[k].position) < 1e-4) continue;
                 tmp[k].flags &= ~static_cast<u32>(Waypoint_Goal);
@@ -171,6 +172,7 @@ void smoothMixedPath(const INavDomain& domain, const ISearchGraph& graph, const 
         out[i].tangentForward =
             normalizeOr(projectOnPlane(out[i + 1].position - out[i].position, out[i].normal), out[i].tangentForward, 1e-300);
     }
+    return true;
 }
 
 void prependEscape(const INavDomain& domain, const NavLocation& agent, std::vector<NavWaypoint>& path) {
@@ -193,6 +195,10 @@ void FineSearch::begin(const FineSearchParams& params) {
     expanded_ = 0;
     reachedGoal_ = false;
     endCost_ = 0.0;
+    tiles_.clear();
+    lastTile_ = TileKey{};
+    lastTile_.level = 0xFF;
+    graphRevision_ = p_.graph ? p_.graph->revision() : 0;
     best_ = params.startNode;
     bestH_ = 1e300;
     if (!p_.graph || !p_.startNode.valid()) {
@@ -203,7 +209,24 @@ void FineSearch::begin(const FineSearchParams& params) {
     s.g = 0.0;
     s.parent = p_.startNode;
     open_.push({h(p_.startNode), order_++, p_.startNode});
+    enterTile(p_.startNode);
     status_ = SearchStatus::Running;
+}
+
+bool FineSearch::checkOutdated() {
+    if (status_ == SearchStatus::Outdated) return true;
+    if (!p_.graph || status_ == SearchStatus::Idle) return false;
+    const u64 now = p_.graph->revision();
+    if (now == graphRevision_) return false;
+    for (const TileKey& t : tiles_) {
+        if (p_.graph->tileRevision(t) <= graphRevision_) continue;
+        corridor_.clear();
+        reachedGoal_ = false;
+        status_ = SearchStatus::Outdated;
+        return true;
+    }
+    graphRevision_ = now;
+    return false;
 }
 
 bool FineSearch::allowed(const FineNodeRef& n) const {
@@ -257,7 +280,7 @@ void FineSearch::finish(const FineNodeRef& end, bool found) {
 SearchStatus FineSearch::step(u32 maxExpansions) {
     CYI_SCOPE("CyVekyr.FineSearch.step");
 
-    if (status_ != SearchStatus::Running) return status_;
+    if (status_ != SearchStatus::Running || checkOutdated()) return status_;
     const bool anyAngle = p_.graph->anyAngle();
     for (u32 it = 0; it < maxExpansions; ++it) {
         if (open_.empty() || nodes_.size() > p_.maxNodes) {
@@ -314,6 +337,7 @@ SearchStatus FineSearch::step(u32 maxExpansions) {
         const FineNodeRef parentOfCur = c.parent;
         for (const FineEdge& e : edges_) {
             if (!allowed(e.to)) continue;
+            enterTile(e.to);
             NodeData& nd = nodes_[e.to];
             if (nd.closed) continue;
             double g;
@@ -376,9 +400,9 @@ FinePathResult findFinePath(const INavDomain& domain, const DVec3& start, const 
     search.run();
     r.expanded = search.expandedCount();
     if (search.status() != SearchStatus::Found || !search.reachedGoalNode()) return r;
-    r.found = true;
     r.corridor = search.corridor();
-    domain.smoothPath(r.corridor, ls.position, lg.position, r.waypoints, filter);
+    if (!domain.smoothPath(r.corridor, ls.position, lg.position, r.waypoints, filter)) return r;
+    r.found = true;
     prependEscape(domain, agent, r.waypoints);
     r.length = waypointsLength(r.waypoints);
     return r;

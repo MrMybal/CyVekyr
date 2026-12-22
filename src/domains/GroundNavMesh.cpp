@@ -4,6 +4,7 @@
 #include "cyvekyr/domains/GroundNavMesh.h"
 
 #include "cyvekyr/domains/DynamicObstacle.h"
+#include "domains/TileRevisions.h"
 #include <cyskalyr/core/Math.h>
 #include <cyskalyr/core/Angle.h>
 #include <cyskalyr/geom/Triangle.h>
@@ -295,6 +296,7 @@ struct GroundNavMesh::Impl {
     std::unordered_map<TileKey, std::unique_ptr<GroundTile>, TileKeyHash> tiles;
     std::vector<std::optional<OffMeshLinkDesc>> links;
     u64 revision = 1;
+    TileRevisions tileRevisions;
     u64 obstacleRevisionSeen = 0;
     double lastCutMs = 0.0;
     DAabb world;
@@ -1374,6 +1376,7 @@ bool GroundNavMesh::removeOffMeshLink(u32 id) {
     for (auto& [k, t] : impl_->tiles) {
         impl_->buildIslands(*t);
         impl_->attachOffMesh(*t);
+        impl_->tileRevisions.changed(k, impl_->revision + 1);
     }
     ++impl_->revision;
     return true;
@@ -1426,6 +1429,7 @@ void GroundNavMesh::builtTiles(std::vector<TileKey>& out) const {
     std::sort(out.begin(), out.end());
 }
 u64 GroundNavMesh::revision() const { return impl_->revision; }
+u64 GroundNavMesh::tileRevision(const TileKey& key) const { return impl_->tileRevisions.last(key); }
 
 std::unique_ptr<TileBuildData> GroundNavMesh::buildTile(const TileKey& key) const {
     CYI_SCOPE("CyVekyr.GroundNavMesh.buildTile");
@@ -1443,7 +1447,7 @@ void GroundNavMesh::commitTile(std::unique_ptr<TileBuildData> data) {
     GroundTile* raw = t.get();
     impl_->tiles[key] = std::move(t);
     impl_->relinkNeighbors(*raw);
-    ++impl_->revision;
+    impl_->tileRevisions.changed(key, ++impl_->revision);
 }
 
 void GroundNavMesh::evictTile(const TileKey& key) {
@@ -1451,7 +1455,7 @@ void GroundNavMesh::evictTile(const TileKey& key) {
     if (!t) return;
     impl_->unlinkAll(*t);
     impl_->tiles.erase(key);
-    ++impl_->revision;
+    impl_->tileRevisions.evicted(key, ++impl_->revision);
 }
 
 u64 GroundNavMesh::obstacleRevisionSynced() const { return impl_->obstacleRevisionSeen; }
@@ -1479,6 +1483,7 @@ u32 GroundNavMesh::syncObstacles() {
     for (GroundTile* t : affected) impl_->rebuildDerived(*t);
     for (GroundTile* t : affected) impl_->relinkNeighbors(*t);
     if (!affected.empty()) ++impl_->revision;
+    for (const GroundTile* t : affected) impl_->tileRevisions.changed(t->key, impl_->revision);
     impl_->lastCutMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return static_cast<u32>(affected.size());
 }
@@ -1602,7 +1607,7 @@ void GroundNavMesh::fineNodesInBox(const DAabb& box, u8 level, std::vector<FineN
     }
 }
 
-void GroundNavMesh::smoothPath(const std::vector<FineNodeRef>& corridor, const DVec3& start, const DVec3& goal,
+bool GroundNavMesh::smoothPath(const std::vector<FineNodeRef>& corridor, const DVec3& start, const DVec3& goal,
                                std::vector<NavWaypoint>& out, const INavQueryFilter* filter) const {
     const auto& sp = impl_->space;
     auto emit = [&](const DVec3& p, u32 flags) {
@@ -1666,9 +1671,13 @@ void GroundNavMesh::smoothPath(const std::vector<FineNodeRef>& corridor, const D
         portals.clear();
     };
     portals.push_back({segStart, segStart});
+    const auto outdated = [&out] {
+        out.clear();
+        return false;
+    };
     for (std::size_t i = 0; i + 1 < corridor.size(); ++i) {
         const GroundTile* t = impl_->tile(corridor[i].tile);
-        if (!t) continue;
+        if (!t || corridor[i].node >= t->polys.size()) return outdated();
         const Link* l = impl_->findLink(*t, corridor[i].node, corridor[i + 1]);
         if (l) {
             const DVec3 ca = t->polys[corridor[i].node].center;
@@ -1689,6 +1698,8 @@ void GroundNavMesh::smoothPath(const std::vector<FineNodeRef>& corridor, const D
             out.back().flags |= Waypoint_OffMeshLink;
             portals.push_back({dest, dest});
             emit(dest, Waypoint_None);
+        } else {
+            return outdated();
         }
     }
     runFunnel(goal);
@@ -1762,6 +1773,7 @@ void GroundNavMesh::smoothPath(const std::vector<FineNodeRef>& corridor, const D
             out[i].obstacle = fineNodeObstacle(ref);
         }
     }
+    return true;
 }
 
 NavRaycastHit GroundNavMesh::raycast(const DVec3& a, const DVec3& b, const INavQueryFilter* filter,

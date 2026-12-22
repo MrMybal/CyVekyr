@@ -79,7 +79,8 @@ public:
     [[nodiscard]] MacroNodeId departureNode(const cyskalyr::DVec3& from, const MacroNodeId& node, const INavKnowledgeView* view,
                                             double reach = 200.0) const;
 
-    /// Incremental macro A*.
+    /// Incremental macro A*. Starts again by itself when a tile it has entered was rebuilt, re-cut or evicted
+    /// between two steps (island ids are void); after 8 such restarts stepUntil() ignores its deadline once.
     class Search {
     public:
         void begin(const HpaGraph& graph, const MacroSearchParams& params);
@@ -109,7 +110,9 @@ public:
         [[nodiscard]] cyskalyr::DVec3 pos(const MacroNodeId& n) const;
         void finish(const MacroNodeId& end);
         [[nodiscard]] bool isUnknownForView(const MacroNodeId& n) const;
+        [[nodiscard]] bool outdated();
 
+        static constexpr cysokl::u32 kMaxRestarts = 8;
         const HpaGraph* g_ = nullptr;
         MacroSearchParams p_{};
         MacroNodeId startNode_{}, goalNode_{};
@@ -120,6 +123,8 @@ public:
         MacroPath path_;
         SearchStatusMacro status_ = SearchStatusMacro::Idle;
         cysokl::u64 order_ = 0;
+        cysokl::u64 domainRevision_ = 0; ///< the tiles of nodes_ are unchanged up to this revision
+        cysokl::u32 restarts_ = 0;
     };
 
     /// Synchronous macro query.

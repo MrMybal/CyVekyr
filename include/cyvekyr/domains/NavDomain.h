@@ -145,6 +145,12 @@ public:
     virtual void builtTiles(std::vector<TileKey>& out) const = 0;
     /// Bumped on every commit / evict / cut.
     [[nodiscard]] virtual cysokl::u64 revision() const = 0;
+    /// Value of revision() when the data of this place (key.level ignored) last changed: commit, re-cut or
+    /// eviction. The node and island ids read before that change are void. Default: any change may be this one.
+    [[nodiscard]] virtual cysokl::u64 tileRevision(const TileKey& key) const {
+        (void)key;
+        return revision();
+    }
 
     // ---- Streaming (buildTile is thread-safe and pure; commit/evict on the owning thread) -----
     [[nodiscard]] virtual std::unique_ptr<TileBuildData> buildTile(const TileKey& key) const = 0;
@@ -179,7 +185,9 @@ public:
     virtual void fineNodesInBox(const cyskalyr::DAabb& box, cysokl::u8 level, std::vector<FineNodeRef>& out) const = 0;
     /// Converts a fine corridor into waypoints (funnel / edge relaxation / LOS pruning). `filter` is the
     /// one the corridor was searched with (nullptr => truth): a shortcut never crosses an obstacle it blocks.
-    virtual void smoothPath(const std::vector<FineNodeRef>& corridor, const cyskalyr::DVec3& start, const cyskalyr::DVec3& goal,
+    /// False, `out` left empty: two nodes that follow each other are no longer linked (tiles re-cut or evicted
+    /// since the search), so the corridor must be searched again.
+    [[nodiscard]] virtual bool smoothPath(const std::vector<FineNodeRef>& corridor, const cyskalyr::DVec3& start, const cyskalyr::DVec3& goal,
                             std::vector<NavWaypoint>& out, const INavQueryFilter* filter = nullptr) const = 0;
     /// Any-angle search support (Lazy Theta*).
     [[nodiscard]] virtual bool supportsAnyAngle() const { return false; }

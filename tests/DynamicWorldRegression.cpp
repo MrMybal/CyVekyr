@@ -3,8 +3,10 @@
 
 #include "TestHarness.h"
 
-#include "cyvekyr/domains/VolumetricSvo.h"
 #include "cyvekyr/domains/DynamicObstacle.h"
+#include "cyvekyr/domains/GroundNavMesh.h"
+#include "cyvekyr/domains/VolumetricSvo.h"
+#include "cyvekyr/geometry/GravityField.h"
 #include "cyvekyr/geometry/NavGeometryProvider.h"
 #include "cyvekyr/memory/KnowledgeView.h"
 #include "cyvekyr/pathfinding/FineSearch.h"
@@ -356,6 +358,155 @@ TEST_CASE("DynamicWorld.FlowFieldFollowsBeliefs") {
     CHECK(fields.refreshStale() == 1);
     CHECK_MSG(remaining() > open + 2000.0f, "remaining %.0f cm, %.0f cm with the door open", remaining(), open);
     CHECK(fields.refreshStale() == 0); // up to date
+}
+
+namespace {
+
+/// Floor with five walls, each open at the other end than the one before: the route zigzags through all of them.
+void addZigzag(TriangleMeshProvider& geo) {
+    addFloor(geo, 6400);
+    for (int i = 0; i < 5; ++i) geo.addBox({1000.0 + i * 1000.0, (i & 1) ? 2700.0 : 3700.0, 150}, {50, 2700, 150});
+    geo.build();
+}
+
+/// Segments that cross a wall, whatever the obstacles.
+int segmentsThroughWalls(const INavDomain& domain, const std::vector<NavWaypoint>& w) {
+    struct NoObstacle final : INavQueryFilter {
+        bool obstacleBlocks(ObstacleId) const override { return false; }
+    } noObstacle;
+    return blockedSegments(domain, w, &noObstacle);
+}
+
+} // namespace
+
+// B6: a search spread over several frames kept the node ids it had read before an obstacle re-cut the tiles, and
+// the smoothing skipped the links it no longer found: straight segments through the walls.
+TEST_CASE("DynamicWorld.SlicedSearchSurvivesObstacleCuts") {
+    TriangleMeshProvider geo;
+    addZigzag(geo);
+    const UniformGravity gravity({0, 0, 1});
+    const DVec3 start{400, 400, 0}, goal{6000, 6000, 0};
+    int outdated = 0;
+    for (const cysokl::u32 slice : {20u, 60u, 120u, 200u}) {
+        for (int pos = 0; pos < 6; ++pos) {
+            DynamicObstacleSet obstacles;
+            GroundNavMesh ground(geo, gravity, {}, &obstacles);
+            ground.buildTilesInRegion(geo.worldBounds());
+            const DomainSearchGraph graph(ground);
+            FineSearch search;
+            const auto begin = [&] {
+                NavLocation a, b;
+                REQUIRE(ground.locate(start, 200.0, a) && ground.locate(goal, 200.0, b));
+                FineSearchParams p;
+                p.graph = &graph;
+                p.startNode = a.node;
+                p.startPos = a.position;
+                p.goalNode = b.node;
+                p.goalPos = b.position;
+                search.begin(p);
+            };
+            begin();
+            if (search.step(slice) != SearchStatus::Running) continue;
+            ObstacleDesc crate;
+            crate.center = {500.0 + pos * 1000.0, 3200.0 + (pos % 3) * 150.0, 60};
+            crate.halfExtents = {60, 60, 60};
+            obstacles.add(crate);
+            REQUIRE(ground.syncObstacles() > 0);
+            if (search.run() == SearchStatus::Outdated) {
+                ++outdated;
+                begin();
+                (void)search.run();
+            }
+            REQUIRE(search.status() == SearchStatus::Found);
+            std::vector<NavWaypoint> w;
+            REQUIRE(ground.smoothPath(search.corridor(), start, goal, w));
+            CHECK_MSG(blockedSegments(ground, w) == 0, "slice %u, crate %d: %d segment(s) through a wall or the crate", slice, pos,
+                      blockedSegments(ground, w));
+
+            // The corridor of a finished search ages the same way: refused, never patched up.
+            crate.center.y += 300.0;
+            obstacles.add(crate);
+            REQUIRE(ground.syncObstacles() > 0);
+            CHECK(search.checkOutdated());
+            CHECK(search.status() == SearchStatus::Outdated);
+        }
+    }
+    CHECK(outdated > 0);
+}
+
+// B6: same defect seen from the requests, while a crate moves through the tiles on every frame.
+TEST_CASE("DynamicWorld.MovingCrateDuringTheSearch") {
+    TriangleMeshProvider geo;
+    addZigzag(geo);
+    NavWorldDesc desc = deterministicWorld(geo);
+    desc.pathBudgetMs = 0.01; // a slice expands only a few nodes per frame
+    desc.pathfinding.sliceMs = 0.01;
+    NavWorld world(desc);
+    world.ground()->buildTilesInRegion(geo.worldBounds());
+    ObstacleDesc crate;
+    crate.halfExtents = {60, 60, 60};
+    crate.center = {1500, 3200, 60};
+    const ObstacleId id = world.obstacles().add(crate);
+    world.update(1.0 / 60.0);
+    int bad = 0, plans = 0;
+    for (int k = 0; k < 8; ++k) {
+        PathRequestDesc rq;
+        rq.start = {400, 400.0 + k * 200.0, 0};
+        rq.goal = {6000, 6000, 0};
+        rq.profile.refineWindowTiles = 20;
+        const PathRequestId path = world.requestPath(rq);
+        const PathState* s = world.pathfinder().get(path);
+        int frame = 0;
+        for (; frame < 400 && s->stage != PathStage::Complete; ++frame) {
+            crate.center.x = 1500.0 + ((frame * 90) % 4000);
+            crate.center.y = 3200.0 + ((frame * 37) % 900);
+            (void)world.obstacles().setTransform(id, crate.center, crate.rotation);
+            world.update(1.0 / 60.0);
+        }
+        CHECK_MSG(s->stage == PathStage::Complete, "request %d: stage %d after %d frames", k, static_cast<int>(s->stage), frame);
+        plans += static_cast<int>(s->refinements);
+        bad += segmentsThroughWalls(*world.ground(), s->refined);
+        world.pathfinder().cancel(path);
+    }
+    CHECK_MSG(bad == 0, "%d segment(s) through the walls in %d plans", bad, plans);
+}
+
+// B6, same defect in the crowd: the polygon an agent stands on is a node id too. After a re-cut it named another
+// polygon, whose direction the agent followed for one frame, hence on every frame while a crate moves nearby.
+TEST_CASE("DynamicWorld.CrowdAgentKeepsItsWayWhileTilesChange") {
+    TriangleMeshProvider geo;
+    addZigzag(geo);
+    double travelled[2] = {0.0, 0.0};
+    for (const bool moving : {false, true}) {
+        NavWorldDesc desc = deterministicWorld(geo);
+        desc.enableCrowd = true;
+        NavWorld world(desc);
+        world.ground()->buildTilesInRegion(geo.worldBounds());
+        ObstacleDesc crate;
+        crate.halfExtents = {60, 60, 60};
+        crate.center = {200, 200, 60};
+        const ObstacleId id = world.obstacles().add(crate);
+        world.update(1.0 / 60.0);
+        const DVec3 goal{2500, 1000, 0};
+        CrowdAgentDesc a;
+        a.position = {700, 1200, 0};
+        a.maxSpeed = 300.0f;
+        a.flowField = world.createFlowField(LocomotionDomain::Ground, goal);
+        const AgentId agent = world.crowd()->addAgent(a);
+        DVec3 last = world.crowd()->agentPosition(agent);
+        for (int i = 0; i < 60 * 60 && distance(last, goal) > 150.0; ++i) {
+            if (moving) { // in the tile of the agent, away from its way
+                crate.center = {150.0 + (i * 7) % 200, 150.0 + (i * 13) % 400, 60};
+                (void)world.obstacles().setTransform(id, crate.center, crate.rotation);
+            }
+            world.update(1.0 / 60.0);
+            const DVec3 p = world.crowd()->agentPosition(agent);
+            travelled[moving] += distance(p, last);
+            last = p;
+        }
+        CHECK_MSG(distance(last, goal) <= 150.0, "crate %s: stopped at (%.0f, %.0f)", moving ? "moving" : "still", last.x, last.y);
+    }
+    CHECK_MSG(travelled[1] < travelled[0] * 1.05, "travelled %.0f cm, %.0f cm when nothing moves", travelled[1], travelled[0]);
 }
 
 CYV_TEST_MAIN()
