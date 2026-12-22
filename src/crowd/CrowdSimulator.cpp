@@ -57,6 +57,7 @@ struct CrowdSimulator::Impl {
     IJobSystem* jobs = nullptr;
     SimdLevel simd = SimdLevel::Scalar;
     const GroundNavMesh* ground = nullptr;
+    bool planetary = false; ///< the up axis of the ground depends on the position
     const SurfaceNavGraph* surface = nullptr;
     const VolumetricSvo* svo = nullptr;
     FlowFieldManager* flows = nullptr;
@@ -77,6 +78,15 @@ struct CrowdSimulator::Impl {
         a.px[i] = static_cast<float>(l.x);
         a.py[i] = static_cast<float>(l.y);
         a.pz[i] = static_cast<float>(l.z);
+    }
+
+    /// The up axis turns with the position on a planet. The axis given at creation is kept without a ground domain.
+    void updateUp(u32 i, const DVec3& w) {
+        if (!ground) return;
+        const Vec3 up = Vec3(ground->upAt(w));
+        a.ux[i] = up.x;
+        a.uy[i] = up.y;
+        a.uz[i] = up.z;
     }
 
     /// K nearest neighbours of the same domain (canonical order: distance, then index).
@@ -274,6 +284,7 @@ struct CrowdSimulator::Impl {
         const double invDt = dt > 0.0f ? 1.0 / dt : 0.0;
         const DVec3 actual = (result - from) * invDt;
         setLocal(i, result);
+        if (dom == LocomotionDomain::Ground && planetary) updateUp(i, result);
         a.vx[i] = static_cast<float>(actual.x);
         a.vy[i] = static_cast<float>(actual.y);
         a.vz[i] = static_cast<float>(actual.z);
@@ -320,6 +331,7 @@ CrowdSimulator::~CrowdSimulator() = default;
 
 void CrowdSimulator::setGround(const GroundNavMesh* g) noexcept {
     impl_->ground = g;
+    impl_->planetary = g && g->isPlanetary();
     impl_->groundRevision = 0;
 }
 void CrowdSimulator::setSurface(const SurfaceNavGraph* s) noexcept { impl_->surface = s; }
@@ -373,6 +385,7 @@ AgentId CrowdSimulator::addAgent(const CrowdAgentDesc& d) {
             impl_->setLocal(i, snapped);
             a.node[i] = nd;
         }
+        impl_->updateUp(i, d.position);
     } else if (d.domain == LocomotionDomain::Volumetric3D && impl_->svo) {
         FineNodeRef nd;
         if (impl_->svo->leafAt(d.position, nd)) a.node[i] = nd;
