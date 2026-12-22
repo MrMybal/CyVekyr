@@ -40,6 +40,27 @@ int blockedSegments(const INavDomain& domain, const std::vector<NavWaypoint>& w)
     return n;
 }
 
+/// Slope of 11 degrees on a patch around +X of a planet of radius R: height R + 0.2 (y + half).
+struct PlanetPatch {
+    double R;
+    double half = 4000.0;
+    [[nodiscard]] DVec3 at(double y, double z) const {
+        const DVec3 d = cyskalyr::normalize(DVec3{R, y, z});
+        return d * (R + (y + half) * 0.2);
+    }
+    void addTo(TriangleMeshProvider& geo) const {
+        constexpr int n = 32;
+        const auto p = [&](int i, int j) { return at(-half + 2.0 * half * i / n, -half + 2.0 * half * j / n); };
+        for (int j = 0; j < n; ++j) {
+            for (int i = 0; i < n; ++i) {
+                const DVec3 a = p(i, j), b = p(i + 1, j), c = p(i + 1, j + 1), d = p(i, j + 1);
+                geo.addTriangle(a, b, c); // y then z: the normal points to +X
+                geo.addTriangle(a, c, d);
+            }
+        }
+    }
+};
+
 } // namespace
 
 // B5: locate() only knew level 0, so a request for a coarser level always failed.
@@ -177,6 +198,37 @@ TEST_CASE("GroundScale.TallBuilding") {
         CHECK_MSG(up.found, "no way up to floor %d", f);
         CHECK(blockedSegments(ground, up.waypoints) == 0);
         if (up.found) CHECK_NEAR(up.waypoints.back().position.z, f * kStorey, 5.0);
+    }
+}
+
+// B9: heights were distances to the centre stored as floats, 64 cm apart at the radius of the Earth.
+TEST_CASE("GroundScale.EarthSizedPlanet") {
+    for (const double R : {1.0e6, 1.0e8, 6.371e8, 7.0e9}) {
+        const PlanetPatch patch{R};
+        TriangleMeshProvider geo;
+        patch.addTo(geo);
+        geo.build();
+        const RadialGravity gravity({0, 0, 0}, R);
+        GroundNavMesh ground(geo, gravity);
+        ground.buildTilesInRegion(DAabb({R - 1500, -3500, -3500}, {R + 4000, 3500, 3500}));
+        int found = 0, total = 0;
+        double worst = 0.0;
+        for (double y = -3000; y <= 3000; y += 61) {
+            for (double z = -3000; z <= 3000; z += 173) {
+                DVec3 out;
+                ++total;
+                if (!ground.sampleSurface(patch.at(y, z), 150.0, out)) continue;
+                ++found;
+                worst = std::max(worst, cyskalyr::abs(length(out) - length(patch.at(y, z))));
+            }
+        }
+        CHECK_MSG(found == total, "R %.3g cm: %d points of %d", R, found, total);
+        CHECK_MSG(worst < 15.0, "R %.3g cm: height error %.1f cm", R, worst); // a cell of 50 cm climbs 10 cm
+        const DVec3 a = patch.at(-2500, -2000), b = patch.at(2500, 2000);
+        const FinePathResult path = findFinePath(ground, a, b);
+        CHECK_MSG(path.found, "R %.3g cm: no path", R);
+        CHECK(blockedSegments(ground, path.waypoints) == 0);
+        CHECK_MSG(path.found && path.length < distance(a, b) * 1.05, "R %.3g cm: length %.0f for %.0f", R, path.length, distance(a, b));
     }
 }
 

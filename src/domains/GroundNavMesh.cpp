@@ -51,6 +51,8 @@ const FaceAxes kFaces[6] = {
 };
 
 /// Planar or cube-sphere cell space. Cell (i, j) of level L covers continuous coords [i,i+1)x[j,j+1).
+/// Heights h are relative to the planar origin or to the surface radius: spans store them as floats, which are
+/// 64 cm apart at the distance from the centre of the Earth to its surface.
 struct CellSpace {
     bool sphere = false;
     DVec3 origin{};
@@ -91,8 +93,9 @@ struct CellSpace {
             return;
         }
         const DVec3 rel = p - center;
-        h = length(rel);
-        const DVec3 dir = h > 0.0 ? rel / h : DVec3{0.0, 0.0, 1.0};
+        const double dist = length(rel);
+        h = dist - radius;
+        const DVec3 dir = dist > 0.0 ? rel / dist : DVec3{0.0, 0.0, 1.0};
         if (face == 0xFF) face = bestFace(dir);
         const FaceAxes& fa = kFaces[face];
         const double n = std::max(dot(dir, fa.n), 1e-6);
@@ -112,7 +115,7 @@ struct CellSpace {
             const double c = cs(L);
             return origin + R * (u * c) + F * (v * c) + U * h;
         }
-        return center + dirAt(face, u, v, L) * h;
+        return center + dirAt(face, u, v, L) * (radius + h);
     }
     [[nodiscard]] DVec3 up(u8 face, double u, double v, u8 L) const { return sphere ? dirAt(face, u, v, L) : U; }
     [[nodiscard]] DVec3 upAtWorld(const DVec3& p) const {
@@ -326,8 +329,8 @@ struct GroundNavMesh::Impl {
             space.radius = rg.surfaceRadius();
             space.tilesPerFace =
                 static_cast<u32>(std::max(1.0, cyskalyr::round(cyskalyr::Constants<double>::pi * 0.5 * space.radius / cfg.tileSize)));
-            space.hMin = std::max(space.radius * 0.25, space.radius + cfg.radialMinAltitude);
-            space.hMax = space.radius + cfg.radialMaxAltitude;
+            space.hMin = std::max(space.radius * -0.75, cfg.radialMinAltitude);
+            space.hMax = cfg.radialMaxAltitude;
         } else {
             const TangentFrame tf = makeTangentFrame(gravity.up(cfg.origin), cfg.forwardHint);
             space.origin = cfg.origin;
@@ -1933,7 +1936,7 @@ MacroNodeInfo GroundNavMesh::macroNodeInfo(const MacroNodeId& node) const {
     if (node.isUnknown()) {
         info.exists = tileInWorld(node.tile.withLevel(0));
         const u32 T = impl_->space.T(0);
-        const double h = impl_->space.sphere ? impl_->space.radius : std::clamp(0.0, impl_->space.hMin, impl_->space.hMax);
+        const double h = impl_->space.sphere ? 0.0 : std::clamp(0.0, impl_->space.hMin, impl_->space.hMax);
         info.position = impl_->space.toWorld(node.tile.face, (node.tile.x + 0.5) * T, (node.tile.z + 0.5) * T, h, 0);
         info.built = false;
         return info;
