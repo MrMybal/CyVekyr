@@ -18,6 +18,14 @@ differ wherever one of the defects below was met.
   `revision()` and `tileRevision()`.
 - `DynamicObstacleSet::changeRevision()` and `changedRegionsSince()` (geometry and states);
   `HpaGraph::departureNode()`; `FlowField::stale()` and `computedTiles()`.
+- `INavDomain::locate()` and `locateFree()` take a level, `kFinestLevel` (the finest one resident) by
+  default: a class that derives from `INavDomain` has to add the parameter. New `fineIncoming()`,
+  `macroIncoming()` and `offMeshHop()`, with defaults. `FlowField::linkAt()`;
+  `DynamicObstacleSet::touches()`.
+- `AgentFlag_OnLink`, `AgentFlag_Leaving`; `AgentFlag_Stuck` is now set. `AgentStorage` has more arrays.
+- `applyTurnRadius()` with a domain, `Waypoint_TightTurn`, `PathFlag_TightTurns`;
+  `SurfaceNavConfig::maxFaceSize`.
+- New obstacles in flight count after `syncObstacles()`, as on the ground (`NavWorld::update()` calls it).
 
 **Doors, crates and tiles that change**
 
@@ -34,6 +42,28 @@ differ wherever one of the defects below was met.
 - A search spread over several frames is planned again when its tiles change, instead of returning
   segments through walls. After 8 plans dropped in a row the next one runs in one slice, even beyond
   the frame budget.
+
+**Scale, planets, surfaces and flight**
+
+- Requests, raycasts and `sampleSurface()` work where only a coarser level is resident, and across
+  levels; drones too.
+- No limit on the floors of a building (4 per column before). Heights of planetary tiles are measured
+  from the surface: no more missing ground on a planet of the size of the Earth. Planetary paths differ
+  from 0.2.3 by rounding.
+- A small obstacle in flight closes the air around it, not the whole leaf of an empty tile.
+- Surface: triangles with an edge over `maxFaceSize` (400 cm) are split at build; an obstacle blocks
+  every face it touches, not only those whose centre it covers.
+- Wide turns stay out of the walls; a turn without room for its radius is flagged.
+- `ZoneGraph::findRoute()` gives every lane of a route back to the start lane.
+
+**Crowds**
+
+- The up axis of ground agents follows the planet. With a ground domain, `CrowdAgentDesc::up` is not used
+  for them any more.
+- Agents take off-mesh links, in the direction of the link only.
+- Analytical agents are checked on the navmesh 1 frame in 16: they no longer end in a wall or over a hole.
+  About 60 ns per agent instead of 30 on the same machine.
+- An agent under a crate or in a closing door steps out of it; one lost off the navmesh comes back to it.
 
 ## Changes since 0.2.2 (dependency update)
 

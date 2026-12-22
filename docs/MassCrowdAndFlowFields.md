@@ -32,6 +32,8 @@ An agent within reach of an off-mesh link crosses it in a straight line at full 
 (`AgentFlag_OnLink`, landing point in `lx, ly, lz`: play the jump or the ladder from there).
 `AgentFlag_Stuck` marks an agent held for 2 s by walls, holes or obstacles (not by the crowd), or
 with no walkable ground around it; it clears when the agent moves or gets another goal.
+When an obstacle lands on an agent or a door closes on it, `prepare()` gives it the closest free place on
+its side (`AgentFlag_Leaving`); it goes there first, then follows its goal again.
 
 Guarantees checked by `MassCrowdDeterminismRegression` on 20 000 ground agents (two crossing
 streams) + 2 000 drones over 90 frames:

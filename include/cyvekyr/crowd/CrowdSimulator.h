@@ -11,8 +11,8 @@
 //   4. LOD reassignment every few frames.
 // Every agent's result depends only on the previous frame state and canonical neighbour order:
 // stateHash64() is identical for 1 or N threads and for Scalar or any SIMD level.
-// prepare() (outside the hot loop) processes flow-field tile requests and re-projects Surface
-// agents; it may allocate.
+// prepare() (outside the hot loop) processes flow-field tile requests, re-projects Surface agents and
+// leads out those that an obstacle has just covered; it may allocate.
 
 #include "cyvekyr/core/Cpu.h"
 #include "cyvekyr/core/JobSystem.h"

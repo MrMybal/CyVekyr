@@ -15,7 +15,8 @@ from pathlib import Path
 from _common import CYNGINE, ROOT, die, find_tool, publish, run
 
 TESTS = ("Contracts", "ThreeDomainsRegression", "StreamingAndObstaclesRegression", "FrameAndUnitInvarianceRegression",
-         "FastEstimateAndLodRegression", "NavigationMemoryRegression", "MassCrowdDeterminismRegression")
+         "FastEstimateAndLodRegression", "NavigationMemoryRegression", "MassCrowdDeterminismRegression",
+         "GroundScaleRegression", "CrowdNavigationRegression", "DynamicWorldRegression", "EdgeCasesRegression")
 
 
 def adb() -> str:

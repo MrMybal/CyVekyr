@@ -4,7 +4,8 @@
 //  Lod0_Near       : fine navigation + ORCA every frame + full kinematic constraints.
 //  Lod1_Mid        : flow field / corridor + ORCA amortised (1 frame in midPeriod).
 //  Lod2_Far        : flow field macro / lanes + simplified separation (1 frame in farPeriod).
-//  Lod3_Analytical : pure analytical advance pos += v * dt along the field (~10 ns / agent).
+//  Lod3_Analytical : analytical advance pos += v * dt along the field, checked on the Ground navmesh
+//                    1 frame in 16 (~60 ns / agent).
 // Updates are staggered by agent index so the per-frame cost stays flat; levels are reassigned
 // every updatePeriod frames from the distance to the closest viewer, with hysteresis.
 

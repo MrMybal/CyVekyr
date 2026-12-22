@@ -19,6 +19,15 @@ résultats de foule diffèrent là où l’un des défauts ci-dessous se produis
   `ISearchGraph` a deux fonctions facultatives, `revision()` et `tileRevision()`.
 - `DynamicObstacleSet::changeRevision()` et `changedRegionsSince()` (géométrie et états) ;
   `HpaGraph::departureNode()` ; `FlowField::stale()` et `computedTiles()`.
+- `INavDomain::locate()` et `locateFree()` prennent un niveau, `kFinestLevel` (le plus fin présent) par
+  défaut : une classe dérivée de `INavDomain` doit ajouter ce paramètre. Nouvelles fonctions
+  `fineIncoming()`, `macroIncoming()` et `offMeshHop()`, avec une version par défaut.
+  `FlowField::linkAt()` ; `DynamicObstacleSet::touches()`.
+- `AgentFlag_OnLink`, `AgentFlag_Leaving` ; `AgentFlag_Stuck` est maintenant posé. `AgentStorage` a plus
+  de tableaux.
+- `applyTurnRadius()` avec un domaine, `Waypoint_TightTurn`, `PathFlag_TightTurns` ;
+  `SurfaceNavConfig::maxFaceSize`.
+- Un nouvel obstacle en vol compte après `syncObstacles()`, comme au sol (`NavWorld::update()` l’appelle).
 
 **Portes, caisses et tuiles qui changent**
 
@@ -35,6 +44,28 @@ résultats de foule diffèrent là où l’un des défauts ci-dessous se produis
 - Une recherche étalée sur plusieurs images est reprise quand ses tuiles changent, au lieu de renvoyer des
   segments à travers les murs. Après 8 reprises de suite, la suivante s’exécute d’un trait, même au-delà du
   budget de l’image.
+
+**Échelle, planètes, surfaces et vol**
+
+- Les requêtes, les lancers de rayon et `sampleSurface()` fonctionnent là où seul un niveau plus grossier
+  est présent, et d’un niveau à l’autre ; les drones aussi.
+- Plus de limite au nombre d’étages d’un immeuble (4 par colonne avant). Les hauteurs des tuiles
+  planétaires partent de la surface : plus de sol manquant sur une planète de la taille de la Terre. Les
+  chemins planétaires diffèrent de la 0.2.3 par des arrondis.
+- Un petit obstacle en vol ferme l’air autour de lui, pas toute la feuille d’une tuile vide.
+- Surface : les triangles dont une arête dépasse `maxFaceSize` (400 cm) sont découpés à la construction ;
+  un obstacle bloque chaque face qu’il touche, et plus seulement celles dont il couvre le centre.
+- Les virages larges restent hors des murs ; un virage sans place pour son rayon est signalé.
+- `ZoneGraph::findRoute()` donne toutes les voies d’une route qui revient sur la voie de départ.
+
+**Foules**
+
+- L’axe vertical des agents au sol suit la planète. Avec un domaine Ground, `CrowdAgentDesc::up` ne leur
+  sert plus.
+- Les agents prennent les liens hors maillage, dans le sens du lien seulement.
+- Les agents analytiques sont contrôlés sur le navmesh 1 frame sur 16 : ils ne finissent plus dans un mur
+  ou au-dessus d’un trou. Environ 60 ns par agent au lieu de 30 sur la même machine.
+- Un agent sous une caisse ou dans une porte qui se ferme en sort ; un agent perdu hors du navmesh y revient.
 
 ## Changements depuis la 0.2.2 (mise à jour des dépendances)
 

@@ -21,7 +21,7 @@ radius plus 4 800 cm.
 | --- | --- | --- |
 | 0 | at `request()` | `quickPassabilityProbe`: state, confidence, distance, initial direction |
 | 1 | first slices | HPA* macro route: islands + optimistic unknown nodes; freespace jumps through unstreamed territory |
-| 2 | next slices, sliding | fine search on the next `refineWindowTiles` tiles (+ lateral margin) toward the exact node under the window's carrot; Funnel / edge relaxation / Lazy Theta*; corner arcs for `minTurnRadius` |
+| 2 | next slices, sliding | fine search on the next `refineWindowTiles` tiles (+ lateral margin) toward the exact node under the window's carrot; Funnel / edge relaxation / Lazy Theta*; corner arcs for `minTurnRadius`, made smaller where they would touch a wall (`Waypoint_TightTurn`) |
 
 Everything runs inside `step(budgetMs)` through `PathQueue` (priority + round-robin, jobs receive
 deadlines; jobs blocked on streaming *wait* instead of spinning). Missing window tiles are requested

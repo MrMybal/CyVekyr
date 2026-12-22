@@ -14,7 +14,7 @@ sourceRevision: 1
 
 `UniformGravity` vaut par défaut +Z vers le haut et 981 cm/s² ; elle fournit un repère plan. `RadialGravity` utilise un tuilage cube-sphère autour du centre planétaire et des repères tangents entre les faces. Les chemins suivent relief et courbure planétaire. Seuls les triangles dont la face avant regarde vers le haut, dans la limite de pente, sont praticables.
 
-Utilisez des liens hors maillage pour sauts, échelles, ascenseurs et portes, avec sens et multiplicateurs de coût. Votre contrôleur réalise l’action associée.
+Utilisez des liens hors maillage pour sauts, échelles, ascenseurs et portes, avec sens et multiplicateurs de coût. Votre contrôleur réalise l’action associée ; les agents de foule traversent en ligne droite.
 
 ## Surface {#surface}
 

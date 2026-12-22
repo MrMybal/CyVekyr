@@ -26,9 +26,11 @@ surface (relief, planet curvature). The cube-sphere mapping uses CySkalyr's exac
 so a planetary tile builds about 15 % slower than before the port to CySkalyr.
 
 **Levels.** Level L uses `cellSize·2^L`; high-speed invokers request coarse levels. The macro graph
-uses the finest level built at each place; fine refinement uses `AgentProfile::resolutionLevel`.
+uses the finest level built at each place; fine refinement uses `AgentProfile::resolutionLevel`, or the
+best level resident there. Raycasts and crowd moves go from one level to another.
 
 **Off-mesh links** (`addOffMeshLink`): jumps, ladders, lifts, doors; one- or two-way, cost multiplier.
+Paths and flow fields use them in their direction only.
 
 **Obstacle cutting** (`DynamicObstacleSet` + `syncObstacles`): re-tag + re-polygonise the affected
 tiles only (no re-voxelisation), ~0.1–0.2 ms per tile. Changing only the *state* (door opened,
@@ -41,7 +43,9 @@ inside).
 Every triangle of a 3D chunk (1600 cm by default) is a candidate face whatever its orientation. A
 face is kept if it has `agentHeight` (50 cm by default) of clearance along its normal. Faces
 connect through welded shared edges when the angle between their normals is ≤ `maxDihedralDeg`
-(95–120° lets an agent go floor → wall → ceiling).
+(95–120° lets an agent go floor → wall → ceiling). Edges longer than `maxFaceSize` (400 cm by default)
+are cut in the middle, the same way on both sides, so a hull of a few huge triangles works too. An
+obstacle blocks every face it touches.
 Chunks stitch through a global edge registry. Waypoints come from a geodesic edge relaxation
 (closed-form unfolding) and carry `normal` and `tangentForward` for feet / wheel alignment.
 ORCA for Surface agents runs in the tangent plane of the face normal.

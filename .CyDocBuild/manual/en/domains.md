@@ -14,7 +14,7 @@ revision: 1
 
 `UniformGravity` defaults to +Z up and 981 cm/s²; it supplies a planar frame. `RadialGravity` uses cube-sphere tiling around the planet center and tangent frames across cube faces. Paths follow relief and planetary curvature. Only triangles whose front faces up within the slope limit are walkable.
 
-Use off-mesh links for jumps, ladders, lifts and doors, with direction and cost multipliers. Your movement controller performs the linked action.
+Use off-mesh links for jumps, ladders, lifts and doors, with direction and cost multipliers. Your movement controller performs the linked action; crowd agents cross in a straight line.
 
 ## Surface {#surface}
 
