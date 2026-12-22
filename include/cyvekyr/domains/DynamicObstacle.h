@@ -66,7 +66,12 @@ public:
     [[nodiscard]] cysokl::u64 stateRevision() const noexcept { return stateRevision_; }
     /// Regions touched by geometry changes after `sinceRevision` (old and new bounds).
     void dirtyRegionsSince(cysokl::u64 sinceRevision, std::vector<cyskalyr::DAabb>& out) const;
-    /// Drops dirty history older than `revision` (call once every consumer caught up).
+    /// Bumped by every change, geometry or state.
+    [[nodiscard]] cysokl::u64 changeRevision() const noexcept { return revision_ + stateRevision_; }
+    /// Regions touched by geometry OR state changes after `sinceChange` (a changeRevision()). False when that
+    /// history is gone (trimmed): assume that anything may have changed.
+    [[nodiscard]] bool changedRegionsSince(cysokl::u64 sinceChange, std::vector<cyskalyr::DAabb>& out) const;
+    /// Drops dirty history older than `revision`, state changes included (call once every consumer caught up).
     void trimDirtyHistory(cysokl::u64 revision);
 
     [[nodiscard]] std::size_t size() const noexcept { return count_; }
@@ -80,14 +85,18 @@ private:
         bool alive = false;
     };
     struct Dirty {
-        cysokl::u64 revision;
+        cysokl::u64 revision; ///< revision() after the change
+        cysokl::u64 change;   ///< changeRevision() after the change
         cyskalyr::DAabb region;
     };
+    static constexpr std::size_t kMaxStateHistory = 1024; ///< State changes kept when nobody trims.
     std::vector<Slot> slots_; ///< index = id - 1
-    std::vector<Dirty> dirty_;
+    std::vector<Dirty> dirty_;      ///< geometry changes
+    std::vector<Dirty> stateDirty_; ///< state changes
     std::size_t count_ = 0;
     cysokl::u64 revision_ = 0;
     cysokl::u64 stateRevision_ = 0;
+    cysokl::u64 trimmedChange_ = 0; ///< Changes up to this one are no longer in the history.
 };
 
 template <typename BlockingFn>

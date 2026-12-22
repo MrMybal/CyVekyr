@@ -111,7 +111,6 @@ void NavWorld::update(double dt) {
         INavDomain* d = s.domain(static_cast<LocomotionDomain>(i));
         if (d) s.stats.tilesCut += d->syncObstacles();
     }
-    s.obstacles.trimDirtyHistory(s.obstacles.revision());
     // Connectivity components: rebuilt only after the domain changed (amortised).
     for (u32 i = 0; i < kLocomotionDomainCount; ++i) {
         INavDomain* d = s.domain(static_cast<LocomotionDomain>(i));
@@ -131,6 +130,7 @@ void NavWorld::update(double dt) {
         s.crowd->updateCrowd(static_cast<float>(dt));
     }
     s.stats.crowdMs = msSince(t);
+    s.obstacles.trimDirtyHistory(s.obstacles.revision()); // every consumer has seen the changes of this frame
     CYI_COUNTER_SET(tilesCut, s.stats.tilesCut);
     CYI_VALUE_SET(pathTime, s.stats.pathMs);
     CYI_VALUE_SET(streamingTime, s.stats.streamingMs);

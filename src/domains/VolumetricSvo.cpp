@@ -487,6 +487,8 @@ void VolumetricSvo::evictTile(const TileKey& key) {
     ++impl_->revision;
 }
 
+u64 VolumetricSvo::obstacleRevisionSynced() const { return impl_->obstacleRevisionSeen; }
+
 u32 VolumetricSvo::syncObstacles() {
     CYI_SCOPE("CyVekyr.VolumetricSvo.syncObstacles");
 

@@ -202,6 +202,8 @@ float LayeredKnowledgeView::cellCostMultiplier(LocomotionDomain domain, const Me
 u64 LayeredKnowledgeView::revision() const {
     u64 h = hashCombine(localRevision_, static_cast<u64>(mode_));
     for (u32 i = 0; i < count_; ++i) h = hashCombine(h, layers_[i]->revision() * 1315423911ull + i);
+    // An omniscient view sees doors open and close, and obstacles come and go, as they happen.
+    if (mode_ == KnowledgeMode::Omniscient && truth_) h = hashCombine(h, truth_->changeRevision());
     return h;
 }
 

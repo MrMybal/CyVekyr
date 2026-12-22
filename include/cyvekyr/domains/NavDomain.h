@@ -156,6 +156,9 @@ public:
     cysokl::u32 buildTilesInRegion(const cyskalyr::DAabb& region, cysokl::u8 level = 0);
     /// Re-cuts tiles touched by obstacle geometry changes. Returns tiles re-cut.
     virtual cysokl::u32 syncObstacles() { return 0; }
+    /// Obstacle geometry revision the resident data accounts for: DynamicObstacleSet::revision() at the last
+    /// syncObstacles().
+    [[nodiscard]] virtual cysokl::u64 obstacleRevisionSynced() const;
 
     // ---- Fine graph ---------------------------------------------------------------------------
     [[nodiscard]] virtual bool locate(const cyskalyr::DVec3& p, double maxDistance, NavLocation& out) const = 0;

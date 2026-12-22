@@ -6,6 +6,7 @@
 #include "cyvekyr/domains/VolumetricSvo.h"
 #include "cyvekyr/domains/DynamicObstacle.h"
 #include "cyvekyr/geometry/NavGeometryProvider.h"
+#include "cyvekyr/memory/KnowledgeView.h"
 #include "cyvekyr/pathfinding/FineSearch.h"
 #include "cyvekyr/world/NavWorld.h"
 
@@ -63,6 +64,14 @@ ObstacleDesc doorInWall(ObstacleState state) {
     return d;
 }
 
+/// World whose tiles are built in update(), on this thread: the same frames on every run.
+NavWorldDesc deterministicWorld(const TriangleMeshProvider& geo) {
+    NavWorldDesc d;
+    d.geometry = &geo;
+    d.streaming.deterministic = true;
+    return d;
+}
+
 /// Runs a request to its end (Complete / Refined / Failed).
 const PathState* runRequest(NavWorld& world, PathRequestId id, int maxFrames = 200) {
     for (int i = 0; i < maxFrames; ++i) {
@@ -115,8 +124,7 @@ TEST_CASE("DynamicWorld.CrateNextToAgentDoesNotRefuseThePath") {
     TriangleMeshProvider geo;
     addFloor(geo, 6400);
     geo.build();
-    NavWorldDesc desc;
-    desc.geometry = &geo;
+    const NavWorldDesc desc = deterministicWorld(geo);
     NavWorld world(desc);
     world.ground()->buildTilesInRegion(geo.worldBounds());
     ObstacleDesc crate;
@@ -153,8 +161,7 @@ TEST_CASE("DynamicWorld.AgentAgainstClosedDoorStaysOnItsSide") {
         addFloor(geo, 6400);
         addWallWithDoor(geo, second);
         geo.build();
-        NavWorldDesc desc;
-        desc.geometry = &geo;
+        NavWorldDesc desc = deterministicWorld(geo);
         NavWorld world(desc);
         world.ground()->buildTilesInRegion(geo.worldBounds());
         world.obstacles().add(doorInWall(ObstacleState::Blocked));
@@ -180,6 +187,100 @@ TEST_CASE("DynamicWorld.AgentAgainstClosedDoorStaysOnItsSide") {
         REQUIRE(fine.found);
         CHECK_MSG(waypointsLength(s->refined) > 5000.0, "length %.0f cm", waypointsLength(s->refined));
         CHECK_MSG(fine.length > 5000.0, "length %.0f cm", fine.length);
+    }
+}
+
+// B3: a path that was complete when a door closed stayed complete, without any flag, through the closed door.
+TEST_CASE("DynamicWorld.DoorClosingInvalidatesThePath") {
+    for (const bool second : {false, true}) {
+        for (const bool withView : {false, true}) {
+            TriangleMeshProvider geo;
+            addFloor(geo, 6400);
+            addWallWithDoor(geo, second);
+            geo.build();
+            const NavWorldDesc desc = deterministicWorld(geo);
+            NavWorld world(desc);
+            world.ground()->buildTilesInRegion(geo.worldBounds());
+            const ObstacleId door = world.obstacles().add(doorInWall(ObstacleState::Open));
+            world.update(1.0 / 60.0);
+            const LayeredKnowledgeView omniscient(KnowledgeMode::Omniscient, &world.obstacles());
+            PathRequestDesc rq;
+            rq.start = {1000, 3100, 0};
+            rq.goal = {5400, 3100, 0};
+            rq.profile.refineWindowTiles = 8;
+            if (withView) rq.view = &omniscient;
+            const PathRequestId id = world.requestPath(rq);
+            const PathState* s = runRequest(world, id);
+            REQUIRE(s->stage == PathStage::Complete);
+            CHECK_NEAR(waypointsLength(s->refined), 4400.0, 50.0);
+
+            world.obstacles().setState(door, ObstacleState::Blocked);
+            for (int i = 0; i < 30; ++i) world.update(1.0 / 60.0);
+            CHECK_MSG(s->flags & PathFlag_PathInvalidatedByDiscovery, "stage %d, view %d", static_cast<int>(s->stage), withView);
+            if (second) {
+                CHECK(s->stage == PathStage::Complete);
+                CHECK(blockedSegments(*world.ground(), s->refined) == 0);
+                CHECK_MSG(waypointsLength(s->refined) > 5000.0, "length %.0f cm", waypointsLength(s->refined));
+            } else {
+                CHECK(s->stage == PathStage::Failed);
+                CHECK(s->refined.empty()); // nothing left to follow into the door
+            }
+
+            // The door opens again: a refused request is searched again.
+            world.obstacles().setState(door, ObstacleState::Open);
+            for (int i = 0; i < 30; ++i) world.update(1.0 / 60.0);
+            CHECK(s->stage == PathStage::Complete);
+            CHECK(blockedSegments(*world.ground(), s->refined) == 0);
+        }
+    }
+}
+
+// B3, same defect: a crate dropped on the path, in every domain that cuts or tests obstacles.
+TEST_CASE("DynamicWorld.CrateDroppedOnThePathInvalidatesIt") {
+    TriangleMeshProvider geo;
+    addFloor(geo, 6400);
+    geo.setWorldBounds(DAabb({0, 0, -400}, {6399, 6399, 6000}));
+    geo.build();
+    for (const LocomotionDomain kind : {LocomotionDomain::Ground, LocomotionDomain::Volumetric3D}) {
+        const bool air = kind == LocomotionDomain::Volumetric3D;
+        NavWorldDesc desc = deterministicWorld(geo);
+        desc.enableGround = !air;
+        desc.enableVolumetric = air;
+        desc.volumetric.maxDepth = 5;
+        NavWorld world(desc);
+        const INavDomain& domain = *world.domain(kind);
+        world.domain(kind)->buildTilesInRegion(geo.worldBounds());
+        world.update(1.0 / 60.0);
+        const double h = air ? 3000.0 : 0.0;
+        PathRequestDesc rq;
+        rq.start = {1000, 3100, h};
+        rq.goal = {5400, 3100, h};
+        rq.profile.domain = kind;
+        rq.profile.refineWindowTiles = 8;
+        const PathRequestId id = world.requestPath(rq);
+        const PathState* s = runRequest(world, id);
+        REQUIRE(s->stage == PathStage::Complete);
+        world.pathfinder().updateAgentPosition(id, {3000, 3100, h});
+
+        // Behind the agent: the path is left alone.
+        ObstacleDesc crate;
+        crate.halfExtents = {100, 100, 100};
+        crate.center = {2000, 3100, h + 50.0};
+        const ObstacleId behind = world.obstacles().add(crate);
+        for (int i = 0; i < 10; ++i) world.update(1.0 / 60.0);
+        CHECK_MSG(s->replans == 0 && s->stage == PathStage::Complete, "domain %s: %u replan(s)", toString(kind), s->replans);
+
+        // Ahead of the agent: planned again around it.
+        crate.center = {4200, 3100, h + 50.0};
+        world.obstacles().add(crate);
+        for (int i = 0; i < 30; ++i) world.update(1.0 / 60.0);
+        CHECK_MSG(s->replans == 1, "domain %s: %u replan(s)", toString(kind), s->replans);
+        CHECK(blockedSegments(domain, s->refined) == 0);
+        if (!air) { // in the air the crate still closes the whole octree leaf it touches
+            REQUIRE(s->stage == PathStage::Complete);
+            CHECK(distance(s->refined.front().position, DVec3{3000, 3100, h}) < 5.0);
+        }
+        (void)world.obstacles().remove(behind);
     }
 }
 

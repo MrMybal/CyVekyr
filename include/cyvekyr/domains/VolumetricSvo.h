@@ -56,6 +56,7 @@ public:
     void commitTile(std::unique_ptr<TileBuildData> data) override;
     void evictTile(const TileKey& key) override;
     cysokl::u32 syncObstacles() override;
+    [[nodiscard]] cysokl::u64 obstacleRevisionSynced() const override;
     [[nodiscard]] bool locate(const cyskalyr::DVec3& p, double maxDistance, NavLocation& out) const override;
     void fineNeighbors(const FineNodeRef& node, std::vector<FineEdge>& out) const override;
     [[nodiscard]] cyskalyr::DVec3 fineNodePosition(const FineNodeRef& node) const override;

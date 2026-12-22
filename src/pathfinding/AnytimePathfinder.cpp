@@ -3,6 +3,7 @@
 
 #include "cyvekyr/pathfinding/AnytimePathfinder.h"
 
+#include "cyvekyr/domains/DynamicObstacle.h"
 #include "cyvekyr/pathfinding/FineSearch.h"
 #include "cyvekyr/streaming/TileStreamer.h"
 
@@ -16,6 +17,7 @@ using cysokl::u8;
 using cysokl::u32;
 using cysokl::u64;
 using cyskalyr::Vec3;
+using cyskalyr::DAabb;
 using cyskalyr::DVec3;
 
 namespace cyvekyr {
@@ -69,7 +71,14 @@ struct Req {
     double windowDist = 0.0;
     u64 viewRevision = 0;
     u64 macroRevision = 0;
-    std::vector<ObstacleId> corridorObstacles;
+    u64 obstacleChange = 0;    ///< DynamicObstacleSet::changeRevision() the active path was checked against
+    u32 attempts = 0;          ///< failed refinements since the last plan made on fresh information
+    bool unrestricted = false; ///< the search window is lifted (last attempt of a belief agent)
+    bool escapes = false;      ///< the first refined segment backs out of the obstacle covering the agent
+    bool cut = false;          ///< the refined path crosses an obstacle: never keep it when the replan fails
+    bool staticFailure = false; ///< refused on the static map: no obstacle change can help
+    bool retryPending = false; ///< failed, and something changed since
+    u32 retryIn = 0, retryDelay = 0; ///< steps before the next retry (doubles up to 16 while it keeps failing)
 };
 } // namespace
 
@@ -187,9 +196,7 @@ struct AnytimePathfinder::Impl {
                 const SearchStatusMacro st = r.macroSearch.stepUntil(deadline);
                 if (st == SearchStatusMacro::Running) return account(JobResult::Yield);
                 if (st != SearchStatusMacro::Found) {
-                    r.s.stage = PathStage::Failed;
-                    r.s.feasibility = FeasibilityState::DefinitelyBlocked;
-                    ++r.s.version;
+                    fail(r);
                     return account(JobResult::Done);
                 }
                 r.s.macro = r.macroSearch.result();
@@ -205,6 +212,14 @@ struct AnytimePathfinder::Impl {
                 break;
             }
             case PathStage::Macro: {
+                // A door of the route closed while it was being searched.
+                if (std::any_of(r.s.macro.obstacles.begin(), r.s.macro.obstacles.end(),
+                                [&](ObstacleId o) { return d->obstacleBlocks(o, r.s.desc.view); })) {
+                    r.s.stage = PathStage::Estimated;
+                    r.macroBegun = false;
+                    if (PathQueue::Clock::now() >= deadline) return account(JobResult::Yield);
+                    break;
+                }
                 // The macro route crossed territory that has been streamed since: refresh it.
                 if (r.s.macro.usesUnknown && d->revision() != r.macroRevision) {
                     r.s.stage = PathStage::Estimated;
@@ -249,9 +264,7 @@ struct AnytimePathfinder::Impl {
                 }
                 if (!located) return account(onRefineFailure(r));
                 if (enclosed) { // an obstacle covers the agent and leaves it no way out
-                    r.s.stage = PathStage::Failed;
-                    r.s.feasibility = FeasibilityState::DefinitelyBlocked;
-                    ++r.s.version;
+                    fail(r);
                     return account(JobResult::Done);
                 }
                 if (r.windowGoal) {
@@ -263,9 +276,7 @@ struct AnytimePathfinder::Impl {
                     }
                     for (double rad = lr; rad <= lr * 4.0 && !located; rad *= 2.0) located = d->locate(r.s.desc.goal, rad, r.goalLoc);
                     if (!located) {
-                        r.s.stage = PathStage::Failed;
-                        r.s.feasibility = FeasibilityState::DefinitelyBlocked;
-                        ++r.s.version;
+                        fail(r);
                         return account(JobResult::Done);
                     }
                 }
@@ -297,7 +308,7 @@ struct AnytimePathfinder::Impl {
                     }
                     r.goalLoc.position = fp.goalPos;
                 }
-                fp.allowedTiles = tiles;
+                if (!r.unrestricted) fp.allowedTiles = tiles;
                 r.fine.begin(fp);
                 r.fineBegun = true;
                 r.searchDone = false;
@@ -317,15 +328,12 @@ struct AnytimePathfinder::Impl {
                 const auto& corr = r.fine.corridor();
                 const DVec3 end = r.windowGoal ? r.goalLoc.position : r.graph->position(corr.back());
                 smoothMixedPath(*d, *r.graph, corr, r.startLoc.position, end, wps, r.s.desc.view);
+                const std::size_t before = wps.size();
                 prependEscape(*d, r.agentLoc, wps);
-                r.corridorObstacles.clear();
-                for (const FineNodeRef& n : corr) {
-                    if (isUnknownCellRef(n)) continue;
-                    const ObstacleId o = d->fineNodeObstacle(n);
-                    if (o != kNoObstacle && std::find(r.corridorObstacles.begin(), r.corridorObstacles.end(), o) == r.corridorObstacles.end()) {
-                        r.corridorObstacles.push_back(o);
-                    }
-                }
+                r.escapes = wps.size() != before;
+                r.cut = false;
+                r.unrestricted = false;
+                r.retryDelay = r.retryIn = 0;
                 if (r.s.desc.profile.minTurnRadius > 0.0f) applyTurnRadius(wps, r.s.desc.profile.minTurnRadius);
                 if (!r.windowGoal && !wps.empty()) wps.back().flags &= ~static_cast<u32>(Waypoint_Goal);
                 r.s.refined.swap(wps);
@@ -350,30 +358,122 @@ struct AnytimePathfinder::Impl {
         return account(JobResult::Yield);
     }
 
-    /// Knowledge changed (perception / shared memory): validate the active path against what the
-    /// agent now believes. Broken => PathInvalidatedByDiscovery + incremental replan.
-    void checkKnowledge(Req& r) {
-        const INavKnowledgeView* view = r.s.desc.view;
-        if (!view) return;
-        const u64 rev = view->revision();
-        if (rev == r.viewRevision) return;
-        r.viewRevision = rev;
+    void fail(Req& r) {
+        r.s.stage = PathStage::Failed;
+        r.s.feasibility = FeasibilityState::DefinitelyBlocked;
+        if (r.cut) { // nothing left to follow into the obstacle that cut it
+            r.s.refined.clear();
+            r.s.refinedReachesGoal = false;
+        }
+        ++r.s.version;
+    }
+
+    void restart(Req& r) {
+        r.s.stage = PathStage::Estimated;
+        r.unrestricted = false;
+        r.macroBegun = false;
+        requeue(r);
+    }
+
+    /// True if an obstacle that the request's view blocks cuts the refined path ahead of the agent. `regions`
+    /// limits the test to the segments near them (nullptr: every segment).
+    bool pathCut(const Req& r, const INavDomain& d, const std::vector<DAabb>* regions) const {
+        const auto& w = r.s.refined;
+        const DynamicObstacleSet* obs = d.obstacles();
+        if (w.size() < 2 || !obs || obs->size() == 0) return false;
+        std::size_t seg = 1;
+        double best = 1e300;
+        DVec3 at = w[0].position;
+        for (std::size_t i = 1; i < w.size(); ++i) {
+            const DVec3 ab = w[i].position - w[i - 1].position;
+            const double l2 = lengthSquared(ab);
+            const double t = l2 > 0.0 ? std::clamp(dot(r.s.agentPos - w[i - 1].position, ab) / l2, 0.0, 1.0) : 0.0;
+            const DVec3 q = w[i - 1].position + ab * t;
+            const double dd = distance(q, r.s.agentPos);
+            if (dd < best) {
+                best = dd;
+                seg = i;
+                at = q;
+            }
+        }
+        const double margin = d.tileSize(0) * 0.25; // generous: beyond any agent radius
+        std::vector<ObstacleId> near;
+        for (std::size_t i = seg; i < w.size(); ++i) {
+            if (i == 1 && r.escapes) continue;
+            if (w[i - 1].flags & Waypoint_OffMeshLink) continue;
+            const DVec3 a = i == seg ? at : w[i - 1].position;
+            DAabb box;
+            box.expand(a);
+            box.expand(w[i].position);
+            box = cyskalyr::inflated(box, margin);
+            if (regions && std::none_of(regions->begin(), regions->end(), [&](const DAabb& g) { return cyskalyr::overlaps(g, box); })) continue;
+            near.clear();
+            obs->query(box, near);
+            if (std::none_of(near.begin(), near.end(), [&](ObstacleId o) { return d.obstacleBlocks(o, r.s.desc.view); })) continue;
+            const NavRaycastHit hit = d.raycast(a, w[i].position, r.s.desc.view, 1u << 16);
+            if (hit.blocked && hit.obstacle != kNoObstacle) return true;
+        }
+        return false;
+    }
+
+    /// Regions changed since a given obstacle revision, shared by the requests of one step.
+    struct Changes {
+        u64 since = ~0ull;
+        const DynamicObstacleSet* set = nullptr;
+        bool known = false;
+        std::vector<DAabb> regions;
+    };
+
+    /// The world (an obstacle opened, closed, appeared, moved) or the agent's knowledge (perception, shared
+    /// memory) changed: validate the active path against what the agent now believes. Broken =>
+    /// PathInvalidatedByDiscovery + incremental replan. A failed request is searched again.
+    void checkWorld(Req& r, Changes& changes) {
         INavDomain* d = domainOf(r);
         if (!d) return;
+        const INavKnowledgeView* view = r.s.desc.view;
+        const DynamicObstacleSet* obs = d->obstacles();
+        const u64 rev = view ? view->revision() : 0;
+        const bool knowledge = rev != r.viewRevision;
+        // Obstacle geometry counts once the domain has cut it into its tiles (syncObstacles).
+        const bool world = obs && obs->changeRevision() != r.obstacleChange && d->obstacleRevisionSynced() == obs->revision();
+        r.viewRevision = rev;
+        const std::vector<DAabb>* regions = nullptr;
+        if (world) {
+            if (changes.set != obs || changes.since != r.obstacleChange) {
+                changes.set = obs;
+                changes.since = r.obstacleChange;
+                changes.regions.clear();
+                changes.known = obs->changedRegionsSince(r.obstacleChange, changes.regions);
+            }
+            if (changes.known && (!knowledge || (view && view->isOmniscient()))) regions = &changes.regions;
+            r.obstacleChange = obs->changeRevision();
+        }
         if (r.s.stage == PathStage::Failed) { // maybe reachable now
-            r.s.stage = PathStage::Estimated;
-            r.macroBegun = false;
+            if (knowledge || (world && !r.staticFailure)) r.retryPending = true;
+            if (!r.retryPending) return;
+            if (r.retryIn > 0) {
+                --r.retryIn;
+                return;
+            }
+            r.retryPending = false;
+            r.retryDelay = std::min(16u, std::max(1u, r.retryDelay * 2));
+            r.retryIn = r.retryDelay;
+            r.staticFailure = false;
             r.banned.clear();
+            r.attempts = 0;
             r.s.replans = 0;
-            requeue(r);
+            restart(r);
             return;
         }
+        if (!knowledge && !world) return;
         bool invalid = false;
-        for (ObstacleId o : r.s.macro.obstacles) invalid = invalid || view->obstacleBlocks(o);
-        for (ObstacleId o : r.corridorObstacles) invalid = invalid || view->obstacleBlocks(o);
+        if (!r.s.refinedReachesGoal) { // the macro route still leads the way beyond the refined window
+            for (ObstacleId o : r.s.macro.obstacles) invalid = invalid || d->obstacleBlocks(o, view);
+        }
+        invalid = invalid || pathCut(r, *d, regions);
         bool revealed = false;
         const auto& w = r.s.refined;
-        for (std::size_t i = 0; i < w.size() && !invalid; ++i) {
+        for (std::size_t i = 0; i < w.size() && !invalid && knowledge; ++i) {
             if (!(w[i].flags & Waypoint_Unknown)) continue;
             if (!view->isCellKnown(d->kind(), d->memoryCellAt(w[i].position))) continue;
             revealed = true;
@@ -386,22 +486,21 @@ struct AnytimePathfinder::Impl {
         if (invalid) {
             r.s.flags |= PathFlag_PathInvalidatedByDiscovery | PathFlag_Replanned;
             ++r.s.replans;
+            r.attempts = 0;
+            r.cut = true;
             r.banned.clear();
-            r.s.stage = PathStage::Estimated;
-            r.macroBegun = false;
             ++r.s.version;
-            requeue(r);
+            restart(r);
         } else if (revealed && (r.s.stage == PathStage::Refined || r.s.stage == PathStage::Complete)) {
-            r.s.stage = PathStage::Estimated; // quiet incremental re-plan with the new knowledge
-            r.macroBegun = false;
-            requeue(r);
+            restart(r); // quiet incremental re-plan with the new knowledge
         }
     }
 
     JobResult onRefineFailure(Req& r) {
         ++r.s.replans;
+        ++r.attempts;
         r.s.flags |= PathFlag_Replanned;
-        if (r.s.replans <= cfg.maxReplans && domainOf(r)->revision() != r.macroRevision) {
+        if (r.attempts <= cfg.maxReplans && domainOf(r)->revision() != r.macroRevision) {
             r.s.stage = PathStage::Estimated; // tiles changed since the macro: plain replan
             r.macroBegun = false;
             return JobResult::Yield;
@@ -416,10 +515,16 @@ struct AnytimePathfinder::Impl {
                 banned = true;
             }
         }
-        if (!banned || r.s.replans > cfg.maxReplans) {
-            r.s.stage = PathStage::Failed;
-            r.s.feasibility = FeasibilityState::DefinitelyBlocked;
-            ++r.s.version;
+        // In unknown territory the macro route is a straight guess: its window may miss the way around what the
+        // agent has just discovered. Search every known tile once before giving up.
+        const INavKnowledgeView* view = r.s.desc.view;
+        if (!banned && r.windowGoal && !r.unrestricted && view && !view->isOmniscient()) {
+            r.unrestricted = true;
+            r.s.stage = PathStage::Macro;
+            return JobResult::Yield;
+        }
+        if (!banned || r.attempts > cfg.maxReplans) {
+            fail(r);
             return JobResult::Done;
         }
         r.s.stage = PathStage::Estimated;
@@ -456,6 +561,7 @@ PathRequestId AnytimePathfinder::request(const PathRequestDesc& desc) {
     r->viewRevision = desc.view ? desc.view->revision() : 0;
     INavDomain* d = impl_->domains[static_cast<u32>(desc.profile.domain)];
     if (d) {
+        if (d->obstacles()) r->obstacleChange = d->obstacles()->changeRevision();
         r->s.estimate = quickPassabilityProbe(*d, impl_->hpas[static_cast<u32>(desc.profile.domain)], desc.start, desc.goal,
                                               desc.profile, desc.view);
         r->s.feasibility = r->s.estimate.state;
@@ -465,6 +571,7 @@ PathRequestId AnytimePathfinder::request(const PathRequestDesc& desc) {
     const bool failed = r->s.estimate.state == FeasibilityState::DefinitelyBlocked && r->s.estimate.confidence >= 0.99f;
     if (failed || !d) {
         r->s.stage = PathStage::Failed;
+        r->staticFailure = true;
         CYI_LOG(Debug, "CyVekyr.Path", "Request rejected: destination blocked or navigation domain unavailable");
     }
     impl_->reqs[id] = std::move(r);
@@ -507,6 +614,7 @@ void AnytimePathfinder::invalidate(PathRequestId id, u32 reasonFlags) {
     CYI_EVENT("CyVekyr.Path.invalidated");
     r.s.flags |= reasonFlags | PathFlag_Replanned;
     ++r.s.replans;
+    r.attempts = 0;
     r.banned.clear();
     r.s.stage = PathStage::Estimated;
     r.macroBegun = false;
@@ -521,7 +629,8 @@ void AnytimePathfinder::step(double budgetMs) {
     // Note: connectivity components are NOT rebuilt here (unbounded cost); the host calls
     // updateComponents() (NavWorld does it after streaming bursts). Stale components only make
     // FastEstimate more cautious, never wrong.
-    for (auto& [id, r] : impl_->reqs) impl_->checkKnowledge(*r);
+    Impl::Changes changes;
+    for (auto& [id, r] : impl_->reqs) impl_->checkWorld(*r, changes);
     impl_->queue.step(budgetMs, impl_->cfg.sliceMs, [&](PathRequestId id, PathQueue::Clock::time_point deadline) {
         auto it = impl_->reqs.find(id);
         if (it == impl_->reqs.end()) return JobResult::Done;

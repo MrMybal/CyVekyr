@@ -441,6 +441,8 @@ void SurfaceNavGraph::evictTile(const TileKey& key) {
     ++impl_->revision;
 }
 
+u64 SurfaceNavGraph::obstacleRevisionSynced() const { return impl_->obstacleRevisionSeen; }
+
 u32 SurfaceNavGraph::syncObstacles() {
     CYI_SCOPE("CyVekyr.SurfaceNavGraph.syncObstacles");
 

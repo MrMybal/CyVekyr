@@ -84,7 +84,7 @@ ObstacleId DynamicObstacleSet::add(const ObstacleDesc& desc) {
     else slots_[idx] = s;
     ++count_;
     ++revision_;
-    dirty_.push_back({revision_, s.bounds});
+    dirty_.push_back({revision_, changeRevision(), s.bounds});
     return static_cast<ObstacleId>(idx + 1);
 }
 
@@ -93,7 +93,7 @@ bool DynamicObstacleSet::remove(ObstacleId id) {
     slots_[id - 1].alive = false;
     --count_;
     ++revision_;
-    dirty_.push_back({revision_, slots_[id - 1].bounds});
+    dirty_.push_back({revision_, changeRevision(), slots_[id - 1].bounds});
     return true;
 }
 
@@ -102,6 +102,12 @@ bool DynamicObstacleSet::setState(ObstacleId id, ObstacleState st) {
     if (slots_[id - 1].desc.state != st) {
         slots_[id - 1].desc.state = st;
         ++stateRevision_;
+        if (stateDirty_.size() >= kMaxStateHistory) {
+            const std::size_t half = kMaxStateHistory / 2;
+            trimmedChange_ = std::max(trimmedChange_, stateDirty_[half - 1].change);
+            stateDirty_.erase(stateDirty_.begin(), stateDirty_.begin() + static_cast<std::ptrdiff_t>(half));
+        }
+        stateDirty_.push_back({revision_, changeRevision(), slots_[id - 1].bounds});
     }
     return true;
 }
@@ -114,8 +120,8 @@ bool DynamicObstacleSet::setTransform(ObstacleId id, const DVec3& center, const 
     s.desc.rotation = cyskalyr::normalizeOr(rotation, cyskalyr::DQuat::identity(), 0.0);
     s.bounds = bounds(s.desc);
     ++revision_;
-    dirty_.push_back({revision_, old});
-    dirty_.push_back({revision_, s.bounds});
+    dirty_.push_back({revision_, changeRevision(), old});
+    dirty_.push_back({revision_, changeRevision(), s.bounds});
     return true;
 }
 
@@ -171,9 +177,25 @@ void DynamicObstacleSet::dirtyRegionsSince(u64 sinceRevision, std::vector<DAabb>
     }
 }
 
+bool DynamicObstacleSet::changedRegionsSince(u64 sinceChange, std::vector<DAabb>& out) const {
+    if (sinceChange < trimmedChange_) return false;
+    for (const auto* history : {&dirty_, &stateDirty_}) {
+        for (const Dirty& d : *history) {
+            if (d.change > sinceChange) out.push_back(d.region);
+        }
+    }
+    return true;
+}
+
 void DynamicObstacleSet::trimDirtyHistory(u64 revision) {
-    dirty_.erase(std::remove_if(dirty_.begin(), dirty_.end(), [&](const Dirty& d) { return d.revision <= revision; }),
-                 dirty_.end());
+    for (auto* history : {&dirty_, &stateDirty_}) {
+        const auto first = std::remove_if(history->begin(), history->end(), [&](const Dirty& d) {
+            if (d.revision > revision) return false;
+            trimmedChange_ = std::max(trimmedChange_, d.change);
+            return true;
+        });
+        history->erase(first, history->end());
+    }
 }
 
 void DynamicObstacleSet::ids(std::vector<ObstacleId>& out) const {
@@ -271,6 +293,11 @@ bool INavDomain::locateFree(const DVec3& p, double maxDistance, const INavQueryF
         return true;
     }
     return false;
+}
+
+u64 INavDomain::obstacleRevisionSynced() const {
+    const DynamicObstacleSet* obs = obstacles();
+    return obs ? obs->revision() : 0;
 }
 
 bool INavDomain::obstacleBlocks(ObstacleId id, const INavQueryFilter* filter) const {

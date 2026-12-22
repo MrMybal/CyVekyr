@@ -1454,6 +1454,8 @@ void GroundNavMesh::evictTile(const TileKey& key) {
     ++impl_->revision;
 }
 
+u64 GroundNavMesh::obstacleRevisionSynced() const { return impl_->obstacleRevisionSeen; }
+
 u32 GroundNavMesh::syncObstacles() {
     CYI_SCOPE("CyVekyr.GroundNavMesh.syncObstacles");
 
