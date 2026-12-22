@@ -31,7 +31,7 @@ struct MacroPath {
     bool found = false;
     std::vector<MacroNodeId> nodes;
     std::vector<cyskalyr::DVec3> points; ///< start, node positions..., goal
-    double cost = 0.0;
+    double cost = 0.0; ///< length, times the multipliers of unknown territory, links and remembered dangers
     bool usesUnknown = false;
     bool usesEstimated = false;
     std::vector<ObstacleId> obstacles; ///< Obstacles crossed while believed passable.
@@ -100,6 +100,7 @@ public:
             bool closed = false;
             cysokl::u8 edgeFlags = 0;
             ObstacleId edgeObstacle = kNoObstacle;
+            float danger = 0.0f; ///< 0: not known yet
         };
         struct OpenEntry {
             double f;
@@ -110,7 +111,8 @@ public:
                 return order > o.order;
             }
         };
-        void neighbors(const MacroNodeId& n, std::vector<MacroEdge>& out) const;
+        void neighbors(const MacroNodeId& n, std::vector<MacroEdge>& out);
+        [[nodiscard]] float dangerOf(const MacroNodeId& n);
         [[nodiscard]] cyskalyr::DVec3 pos(const MacroNodeId& n) const;
         void finish(const MacroNodeId& end);
         [[nodiscard]] bool isUnknownForView(const MacroNodeId& n) const;
@@ -122,7 +124,7 @@ public:
         MacroNodeId startNode_{}, goalNode_{};
         std::unordered_map<MacroNodeId, NodeData, MacroNodeIdHash> nodes_;
         std::priority_queue<OpenEntry> open_;
-        mutable std::vector<MacroEdge> scratch_;
+        std::vector<MacroEdge> scratch_;
         std::vector<MacroEdge> edges_;
         MacroPath path_;
         SearchStatusMacro status_ = SearchStatusMacro::Idle;

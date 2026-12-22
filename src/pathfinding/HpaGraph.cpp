@@ -7,6 +7,7 @@
 
 #include "cyvekyr/domains/DynamicObstacle.h"
 #include "cyvekyr/geometry/GravityField.h"
+#include "pathfinding/MacroDanger.h"
 #include "pathfinding/MacroEdgeCache.h"
 
 #include <cyskalyr/core/Math.h>
@@ -175,7 +176,14 @@ void HpaGraph::Search::begin(const HpaGraph& graph, const MacroSearchParams& par
     status_ = SearchStatusMacro::Running;
 }
 
-void HpaGraph::Search::neighbors(const MacroNodeId& n, std::vector<MacroEdge>& out) const {
+float HpaGraph::Search::dangerOf(const MacroNodeId& n) {
+    if (!heedsDanger(p_.view)) return 1.0f;
+    float& danger = nodes_[n].danger;
+    if (danger == 0.0f) danger = macroDanger(g_->domain_, *p_.view, n);
+    return danger;
+}
+
+void HpaGraph::Search::neighbors(const MacroNodeId& n, std::vector<MacroEdge>& out) {
     const INavDomain& d = g_->domain_;
     const INavKnowledgeView* view = p_.view;
     const float unk = view ? view->unknownCostMultiplier() : p_.unknownCostMultiplier;
@@ -185,14 +193,20 @@ void HpaGraph::Search::neighbors(const MacroNodeId& n, std::vector<MacroEdge>& o
     auto banned = [&](const MacroNodeId& m) {
         return std::find(p_.banned.begin(), p_.banned.end(), m) != p_.banned.end();
     };
-    auto pushEdge = [&](const MacroNodeId& to, u8 flags, ObstacleId obstacle) {
+    const DVec3 center = d.macroNodeInfo(n).position;
+    // `extra`: what the edge costs beyond its length.
+    auto pushEdge = [&](const MacroNodeId& to, u8 flags, ObstacleId obstacle, float extra) {
         if (to == n || banned(to)) return;
-        for (auto& e : out) {
-            if (e.to == to) return;
-        }
         const bool unknown = n.isUnknown() || to.isUnknown();
-        const float base = static_cast<float>(distance(self, pos(to)));
-        out.push_back({to, unknown ? base * unk : base, static_cast<u8>(flags | (unknown ? MacroEdge_Estimated : 0)), obstacle});
+        const float base = static_cast<float>(distance(self, pos(to))) + extra;
+        const MacroEdge edge{to, base * (unknown ? unk : edgeDanger(dangerOf(n), dangerOf(to))),
+                             static_cast<u8>(flags | (unknown ? MacroEdge_Estimated : 0)), obstacle};
+        for (auto& e : out) {
+            if (e.to != to) continue;
+            if (edge.cost < e.cost) e = edge;
+            return;
+        }
+        out.push_back(edge);
     };
     for (const MacroEdge& e : scratch_) {
         if (e.obstacle != kNoObstacle && d.obstacleBlocks(e.obstacle, view)) continue;
@@ -201,7 +215,7 @@ void HpaGraph::Search::neighbors(const MacroNodeId& n, std::vector<MacroEdge>& o
             const ObstacleId o = d.macroNodeInfo(to).obstacle;
             if (o != kNoObstacle && d.obstacleBlocks(o, view)) continue;
         }
-        pushEdge(to, e.flags, e.obstacle);
+        pushEdge(to, e.flags, e.obstacle, std::max(0.0f, e.cost - static_cast<float>(distance(center, d.macroNodeInfo(e.to).position))));
     }
     // Freespace jump through contiguous unknown territory toward the goal.
     if (p_.allowUnknownJumps && n.isUnknown() && d.kind() != LocomotionDomain::Surface) {
@@ -223,7 +237,7 @@ void HpaGraph::Search::neighbors(const MacroNodeId& n, std::vector<MacroEdge>& o
             last = MacroNodeId{place, kUnknownIsland};
         }
         const MacroNodeId target = (reachedGoal && goalNode_.isUnknown()) ? goalNode_ : last;
-        if (target != n && !banned(target)) pushEdge(target, MacroEdge_Estimated, kNoObstacle);
+        if (target != n && !banned(target)) pushEdge(target, MacroEdge_Estimated, kNoObstacle, 0.0f);
     }
 }
 

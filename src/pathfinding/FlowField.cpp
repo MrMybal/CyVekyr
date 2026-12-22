@@ -3,12 +3,15 @@
 
 #include "cyvekyr/pathfinding/FlowField.h"
 
+#include "cyvekyr/core/Hash.h"
 #include "cyvekyr/domains/DynamicObstacle.h"
+#include "pathfinding/MacroDanger.h"
 #include "pathfinding/MacroEdgeCache.h"
 
 #include <cyskalyr/core/Math.h>
 
 #include <algorithm>
+#include <bit>
 #include <functional>
 #include <queue>
 
@@ -27,6 +30,43 @@ u64 FlowField::obstacleStateRevision() const {
     if (view_ && !view_->isOmniscient()) return 0; // unseen changes do not exist for this field
     const DynamicObstacleSet* obs = domain_.obstacles();
     return obs ? obs->stateRevision() : 0;
+}
+
+u64 FlowField::dangerRevision() const { return heedsDanger(view_) ? view_->dangerRevision() : 0; }
+
+float FlowField::dangerOf(u32 n) {
+    if (!heedsDanger(view_)) return 1.0f;
+    if (n >= dangers_.size()) dangers_.resize(edges_->nodeCount(), 0.0f);
+    if (dangers_[n] == 0.0f) dangers_[n] = macroDanger(domain_, *view_, edges_->id(n));
+    return dangers_[n];
+}
+
+float FlowField::dangerAt(const DVec3& p) const {
+    return heedsDanger(view_) ? std::max(1.0f, view_->cellCostMultiplier(domain_.kind(), domain_.memoryCellAt(p))) : 1.0f;
+}
+
+bool FlowField::dangerIn(const std::vector<TileKey>& places) const {
+    if (!heedsDanger(view_)) return false;
+    float cells[64];
+    u32 count = 0;
+    return std::any_of(places.begin(), places.end(), [&](const TileKey& k) { return placeDangers(domain_, *view_, k, cells, count); });
+}
+
+u64 FlowField::dangersAround(const TileFlow& t) const {
+    if (!heedsDanger(view_)) return 0;
+    std::vector<TileKey> places;
+    for (const Seen& s : t.islands) places.push_back(s.id.tile.withLevel(0));
+    std::sort(places.begin(), places.end());
+    places.erase(std::unique(places.begin(), places.end()), places.end());
+    u64 h = 0;
+    for (const TileKey& k : places) {
+        float cells[64];
+        u32 count = 0;
+        if (!placeDangers(domain_, *view_, k, cells, count)) continue;
+        h = hashCombine(h, TileKeyHash{}(k));
+        for (u32 i = 0; i < count; ++i) h = hashCombine(h, std::bit_cast<u32>(cells[i]));
+    }
+    return h;
 }
 
 bool FlowField::stale() const {
@@ -97,6 +137,7 @@ void FlowField::upToDate() {
     domainRevision_ = idsRevision_ = domain_.revision();
     obstacleStateRevision_ = obstacleStateRevision();
     viewRevision_ = view_ ? view_->revision() : 0;
+    dangerRevision_ = dangerRevision();
     contentSeen_ = edges_->content();
     exact_ = true;
 }
@@ -125,6 +166,7 @@ void FlowField::computeWhole() {
     macro_.assign(edges_->nodeCount(), MacroEntry{});
     reached_ = 0;
     macroDoors_.clear();
+    dangers_.clear();
     open_.clear();
     numbering_ = edges_->numbering();
     givenUp_ = edges_->givenUp().size();
@@ -167,7 +209,7 @@ void FlowField::spread(bool onlyMarked, std::vector<OpenEntry>* changes) {
         for (u32 k = node.begin; k < node.middle; ++k) {
             const MacroEdgeCache::Edge& e = edges_->edge(k);
             if (!passes(e.obstacle) || (onlyMarked && !marked(e.to))) continue;
-            const float nd = d + e.cost, was = distOf(e.to);
+            const float nd = d + e.cost * edgeDanger(dangerOf(e.to), dangerOf(u)), was = distOf(e.to);
             if (!offer(e.to, nd, u, d, upos)) continue;
             if (changes) changes->emplace_back(was, e.to);
             open_.emplace_back(nd, e.to);
@@ -250,7 +292,8 @@ bool FlowField::repair(const std::vector<TileKey>& near, u32 limit, std::vector<
             if (!next.exists || !passes(next.obstacle)) continue;
             for (u32 b = next.begin; b < next.middle; ++b) {
                 const MacroEdgeCache::Edge& e = edges_->edge(b);
-                if (e.to == n && passes(e.obstacle)) (void)offer(n, d + e.cost, to, d, to == goalIndex_ ? goal_ : next.position);
+                if (e.to != n || !passes(e.obstacle)) continue;
+                (void)offer(n, d + e.cost * edgeDanger(dangerOf(n), dangerOf(to)), to, d, to == goalIndex_ ? goal_ : next.position);
             }
         }
         if (distOf(n) < 3.0e38f) open_.emplace_back(distOf(n), n);
@@ -311,6 +354,7 @@ bool FlowField::followNumbers() {
             ++reached;
         }
         macro_.swap(now);
+        dangers_.clear();
         reached_ = reached;
         goalIndex_ = known && goalValid_ ? moved[goalIndex_] : MacroEdgeCache::kNone;
         for (auto& [k, t] : tiles_) {
@@ -363,13 +407,21 @@ u32 FlowField::refresh(u32 budget, std::vector<TileKey>& again, std::vector<Tile
     } else {
         for (auto it = tiles_.begin(); it != tiles_.end();) it = follow(it);
     }
+    const bool sameDangers = dangerRevision_ == dangerRevision();
     if (obstacleStateRevision_ != obstacleStateRevision() || viewRevision_ != (view_ ? view_->revision() : 0)) {
         for (auto it = tiles_.begin(); it != tiles_.end(); ++it) {
-            if (!sameDoors(it->second.doors)) outdate(it);
+            if (!sameDoors(it->second.doors) || (!sameDangers && it->second.dangers != dangersAround(it->second))) outdate(it);
         }
     }
-    const bool sameGraph = exact_ && known && sameDoors(macroDoors_);
-    if (sameGraph && contentSeen_ == edges_->content()) { // the change does not touch the macro graph
+    if (!sameDangers || !known) dangers_.clear();
+    for (const TileKey& k : near) { // islands may reach other cells now
+        const u32 p = edges_->placeIndex(k);
+        if (p == MacroEdgeCache::kNone) continue;
+        const MacroEdgeCache::Place& place = edges_->places()[p];
+        for (u32 i = place.first; i < place.first + place.capacity && i < dangers_.size(); ++i) dangers_[i] = 0.0f;
+    }
+    const bool sameGraph = exact_ && known && sameDangers && sameDoors(macroDoors_);
+    if (sameGraph && contentSeen_ == edges_->content() && !dangerIn(near)) { // the change does not touch the macro graph
         goalNode_ = nodeOfGoal();
         upToDate();
         outdateGoal(goalWas);
@@ -459,7 +511,7 @@ bool FlowField::computeTile(const TileKey& tile) {
             const float d2 = distanceOf(domain_.macroNodeOf(e.to));
             if (blocks(e.obstacle)) continue;
             if (!(d2 < islandDist[n.node])) continue;
-            const float c = e.cost + d2;
+            const float c = e.cost * dangerAt(domain_.fineNodePosition(e.to)) + d2;
             if (c < tf.dist[n.node]) {
                 aim(n.node, c, e.to, domain_.fineNodePosition(e.to), e);
                 any = true;
@@ -474,13 +526,14 @@ bool FlowField::computeTile(const TileKey& tile) {
         if (d > tf.dist[u]) continue;
         const FineNodeRef uref{tile, u};
         const DVec3 upos = (goalNode_.valid() && uref == goalNode_) ? goal_ : domain_.fineNodePosition(uref);
+        const float danger = dangerAt(domain_.fineNodePosition(uref));
         edges.clear();
         domain_.fineIncoming(uref, edges);
         for (const FineEdge& e : edges) {
             if (e.to.tile != tile || e.to.node > maxIdx) continue;
             if (blocks(e.obstacle)) continue;
             if (island[e.to.node] != island[u] && !(islandDist[u] < islandDist[e.to.node])) continue;
-            const float nd = d + e.cost;
+            const float nd = d + e.cost * danger;
             if (nd < tf.dist[e.to.node]) {
                 aim(e.to.node, nd, uref, upos, e);
                 open.push({nd, e.to.node});
@@ -496,6 +549,7 @@ bool FlowField::computeTile(const TileKey& tile) {
         tf.hop[n] = static_cast<u32>(tf.hops.size());
         tf.target[n] = tf.hops.back().from;
     }
+    tf.dangers = dangersAround(tf);
     tiles_[tile] = std::move(tf);
     return true;
 }

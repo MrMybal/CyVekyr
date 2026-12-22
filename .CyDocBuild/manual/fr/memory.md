@@ -23,7 +23,7 @@ Sans vue, la planification est omnisciente. L’espace inconnu reste une hypoth�
 
 Conservez des `NavMemoryLayer` persistantes pour les connaissances personnelles, d’escouade, de faction et de carte de base. `LayeredKnowledgeView` référence jusqu’à quatre couches sans copie. L’exploration les combine ; les observations d’obstacles les plus récentes gagnent. À date égale, la couche la plus personnelle prime.
 
-`setAllStaticKnown(true)` crée une carte de base. Les dangers mémorisés et `unknownAreaCostMultiplier` orientent les trajets vers l’exploration ou les zones connues. Couches et vues doivent survivre aux requêtes qui les référencent.
+`setAllStaticKnown(true)` crée une carte de base. Les dangers mémorisés et `unknownAreaCostMultiplier` orientent les trajets vers l’exploration ou les zones connues ; les dangers comptent pour les chemins et pour les champs de flux créés avec la vue, sauf en mode `Omniscient`. Couches et vues doivent survivre aux requêtes qui les référencent.
 
 ## Observer et replanifier {#observations}
 

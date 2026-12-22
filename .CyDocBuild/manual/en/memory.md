@@ -23,7 +23,7 @@ A missing view means omniscient planning. Unknown space is an assumption, so an 
 
 Keep persistent `NavMemoryLayer` objects for personal, squad, faction and base-map knowledge. `LayeredKnowledgeView` references up to four layers without copies. Exploration combines layers; freshest obstacle observations win. Timestamp ties favor the more personal layer.
 
-`setAllStaticKnown(true)` makes a base-map layer. Danger memories and `unknownAreaCostMultiplier` bias routing toward exploration or known areas. Layers and views must outlive every request referencing them.
+`setAllStaticKnown(true)` makes a base-map layer. Danger memories and `unknownAreaCostMultiplier` bias routing toward exploration or known areas; dangers count for paths and for flow fields made with the view, except in `Omniscient` mode. Layers and views must outlive every request referencing them.
 
 ## Observe and replan {#observations}
 

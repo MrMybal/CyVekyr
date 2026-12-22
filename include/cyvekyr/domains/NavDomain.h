@@ -44,8 +44,14 @@ public:
     [[nodiscard]] virtual float unknownCostMultiplier() const = 0;
     /// Learned danger / cost multiplier of a memory cell (1 = neutral).
     [[nodiscard]] virtual float cellCostMultiplier(LocomotionDomain domain, const MemoryCellKey& cell) const = 0;
+    /// The same for the first `count` memory cells of a level-0 tile. Default: one call per cell.
+    virtual void tileCostMultipliers(LocomotionDomain domain, const TileKey& tile, float* out, cysokl::u32 count) const {
+        for (cysokl::u32 i = 0; i < count; ++i) out[i] = cellCostMultiplier(domain, MemoryCellKey{tile, static_cast<cysokl::u8>(i)});
+    }
     /// Bumped whenever any underlying memory layer changes.
     [[nodiscard]] virtual cysokl::u64 revision() const = 0;
+    /// Changes at least whenever a cost multiplier does: a flow field is then computed again as a whole.
+    [[nodiscard]] virtual cysokl::u64 dangerRevision() const { return revision(); }
 };
 
 enum NavWaypointFlags : cysokl::u32 {

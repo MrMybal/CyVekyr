@@ -110,12 +110,12 @@ bool NavMemoryLayer::setDanger(LocomotionDomain d, const MemoryCellKey& cell, fl
             x.costMultiplier = mult;
             x.observedTime = time;
             x.confidence = confidence;
-            ++revision_;
+            touch();
             return true;
         }
     }
     dangers_.push_back({d, cell, mult, time, confidence});
-    ++revision_;
+    touch();
     return true;
 }
 
@@ -197,6 +197,21 @@ float LayeredKnowledgeView::cellCostMultiplier(LocomotionDomain domain, const Me
     float m = 1.0f;
     for (u32 i = 0; i < count_; ++i) m = std::max(m, layers_[i]->danger(domain, cell));
     return m;
+}
+
+void LayeredKnowledgeView::tileCostMultipliers(LocomotionDomain domain, const TileKey& tile, float* out, u32 count) const {
+    std::fill(out, out + count, 1.0f);
+    for (u32 i = 0; i < count_; ++i) {
+        for (const DangerMemory& d : layers_[i]->dangers()) {
+            if (d.domain == domain && d.cell.sub < count && d.cell.tile == tile) out[d.cell.sub] = std::max(out[d.cell.sub], d.costMultiplier);
+        }
+    }
+}
+
+u64 LayeredKnowledgeView::dangerRevision() const {
+    u64 h = hashCombine(localRevision_, static_cast<u64>(mode_));
+    for (u32 i = 0; i < count_; ++i) h = hashCombine(h, layers_[i]->dangerRevision() * 1315423911ull + i);
+    return h;
 }
 
 u64 LayeredKnowledgeView::revision() const {

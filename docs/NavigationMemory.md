@@ -23,11 +23,17 @@ Obstacles: freshest observation wins (ties: the most personal layer).
 ## Planning with beliefs
 
 - **Macro (HpaGraph)**: islands of tiles the agent has not explored (< half of the cells) become the
-  tile's unknown node; obstacles block only if believed so.
+  tile's unknown node; obstacles block only if believed so. An edge costs its length, times the cost
+  of the link it takes, times the danger of the islands on either side: the geometric mean over the
+  cells that the island reaches (a deadly cell can be walked round, a zone under fire cannot).
 - **Fine (`KnowledgeSearchGraph`)**: real nodes in known cells, one optimistic node per unknown cell,
   frontier edges from known nodes into adjacent unknown cells; danger multiplies known edges.
   Corridors mixing both are smoothed by `smoothMixedPath` (unknown stretches flagged
   `Waypoint_Unknown`).
+- **Flow fields** made with a view follow the same dangers, on the macro graph and in their tiles.
+  They are computed again when `INavKnowledgeView::dangerRevision()` changes.
+- Dangers do not count for `Omniscient` views. A danger learned later does not interrupt a finished
+  path; it counts from the next plan on.
 - **FastEstimate** never uses truth the agent does not have.
 
 ## Discovery and replanning

@@ -2091,12 +2091,16 @@ void GroundNavMesh::macroEdges(const MacroNodeId& node, bool incoming, std::vect
     const Impl& I = *impl_;
     const MacroNodeInfo self = macroNodeInfo(node);
     auto push = [&](const MacroNodeId& to, u8 flags, ObstacleId obstacle, float extraCost) {
-        for (auto& e : out) {
-            if (e.to == to) return;
-        }
+        const auto known = std::find_if(out.begin(), out.end(), [&](const MacroEdge& e) { return e.to == to; });
+        if (known != out.end() && (known->flags & MacroEdge_OffMesh) == 0) return;
         const MacroNodeInfo ti = macroNodeInfo(to);
         if (!ti.exists) return;
-        out.push_back({to, static_cast<float>(distance(self.position, ti.position)) + extraCost, flags, obstacle});
+        const MacroEdge edge{to, static_cast<float>(distance(self.position, ti.position)) + extraCost, flags, obstacle};
+        if (known == out.end()) {
+            out.push_back(edge);
+        } else if (edge.cost < known->cost || (flags & MacroEdge_OffMesh) == 0) { // on foot, or by a cheaper link
+            *known = edge;
+        }
     };
     const TileKey place = node.tile.withLevel(0);
     const Impl::Sides nks = I.neighborKeys(place);

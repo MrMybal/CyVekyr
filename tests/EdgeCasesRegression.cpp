@@ -10,6 +10,8 @@
 #include "cyvekyr/domains/ZoneGraph.h"
 #include "cyvekyr/geometry/GravityField.h"
 #include "cyvekyr/geometry/NavGeometryProvider.h"
+#include "cyvekyr/memory/KnowledgeView.h"
+#include "cyvekyr/memory/NavMemory.h"
 #include "cyvekyr/pathfinding/FineSearch.h"
 #include "cyvekyr/world/NavWorld.h"
 
@@ -280,6 +282,122 @@ TEST_CASE("EdgeCases.BackAwayFromAnObstacle") {
     (void)nav.syncObstacles();
     const DVec3 through = walk({1480, 1600, 0}, {1, 0, 0}, 10.0, 20, [](const DVec3&, const DVec3&) {});
     CHECK_MSG(through.x > 1670.0, "x %.0f through the open door", through.x);
+}
+
+// B17: the macro route saw every edge as a plain distance, so it led to a link 100 times dearer than another one.
+TEST_CASE("EdgeCases.RoutesAvoidDearLinks") {
+    TriangleMeshProvider geo;
+    geo.addQuad({0, 0, 0}, {3000, 0, 0}, {3000, 12000, 0}, {0, 12000, 0}, 4, 4);
+    geo.addQuad({3400, 0, 0}, {6400, 0, 0}, {6400, 12000, 0}, {3400, 12000, 0}, 4, 4);
+    geo.build();
+    // The other link is far away, or between the same two tiles as the dear one.
+    for (const double y : {10000.0, 2900.0}) {
+        for (const bool dearFirst : {true, false}) {
+            NavWorld world(deterministicWorld(geo));
+            world.ground()->buildTilesInRegion(geo.worldBounds());
+            OffMeshLinkDesc dear, plain;
+            dear.start = {2900, 1500, 0};
+            dear.end = {3500, 1500, 0};
+            dear.costMultiplier = 100.0f;
+            plain.start = {2900, y, 0};
+            plain.end = {3500, y, 0};
+            (void)world.ground()->addOffMeshLink(dearFirst ? dear : plain);
+            (void)world.ground()->addOffMeshLink(dearFirst ? plain : dear);
+            world.update(1.0 / 60.0);
+            PathRequestDesc rq;
+            rq.start = {1000, 1500, 0};
+            rq.goal = {5000, 1500, 0};
+            const auto linkOf = [](const std::vector<NavWaypoint>& w) {
+                for (const NavWaypoint& p : w) {
+                    if (p.flags & Waypoint_OffMeshLink) return p.position.y;
+                }
+                return -1.0;
+            };
+            const FinePathResult exact = findFinePath(*world.ground(), rq.start, rq.goal);
+            CHECK_NEAR(linkOf(exact.waypoints), y, 1.0);
+            const PathRequestId id = world.requestPath(rq);
+            const PathState* s = world.pathfinder().get(id);
+            bool crossed = false;
+            for (int i = 0; i < 600 && s->stage != PathStage::Complete && s->stage != PathStage::Failed; ++i) {
+                world.update(1.0 / 60.0);
+                if (s->stage != PathStage::Refined) continue;
+                crossed = crossed || linkOf(s->refined) > 0.0;
+                world.pathfinder().updateAgentPosition(id, s->refined.back().position); // on to the next window
+            }
+            CHECK_MSG(s->stage == PathStage::Complete, "link at %.0f: stage %d", y, static_cast<int>(s->stage));
+            CHECK_MSG(s->macro.cost < 30000.0, "link at %.0f: macro cost %.0f", y, s->macro.cost);
+            if (!crossed) CHECK_NEAR(linkOf(s->refined), y, 1.0);
+
+            const FlowFieldId field = world.createFlowField(LocomotionDomain::Ground, rq.goal);
+            NavLocation at;
+            REQUIRE(world.ground()->locate(rq.start, 100.0, at));
+            const float dist = world.flowFields().get(field)->distanceToGoal(at.node);
+            CHECK_MSG(dist > 0.0f && dist < 30000.0f, "link at %.0f: %.0f cm to the goal", y, dist);
+        }
+    }
+}
+
+// B17: only the fine search knew the dangers that an agent remembers, inside a corridor chosen without them.
+TEST_CASE("EdgeCases.RoutesAvoidDangers") {
+    TriangleMeshProvider geo;
+    addFloor(geo, 12790);
+    geo.addBox({6400, 1000 / 2.0, 150}, {50, 1000 / 2.0, 150}); // openings at y 1000..2600 and 8000..9600
+    geo.addBox({6400, 5300, 150}, {50, 2700, 150});
+    geo.addBox({6400, 11195, 150}, {50, 1595, 150});
+    geo.build();
+    const DVec3 start{1500, 1800, 0}, goal{11300, 1800, 0};
+    for (const bool wholePassage : {false, true}) {
+        NavMemoryLayer memory;
+        NavWorldDesc desc = deterministicWorld(geo);
+        desc.enableCrowd = true;
+        NavWorld world(desc);
+        LayeredKnowledgeView view(KnowledgeMode::KnownMap_DynamicFog, &world.obstacles());
+        REQUIRE(view.pushLayer(&memory));
+        world.ground()->buildTilesInRegion(geo.worldBounds());
+        world.update(1.0 / 60.0);
+        // Under fire: the whole passage, or a single place that can be walked round.
+        for (int i = 0; i < 4; ++i) {
+            for (int j = 0; j < 5; ++j) {
+                if (!wholePassage && (i != 0 || j != 0)) continue;
+                const DVec3 p = wholePassage ? DVec3{5200.0 + i * 800, 400.0 + j * 800, 0} : DVec3{4400, 400, 0};
+                CHECK(memory.setDanger(LocomotionDomain::Ground, world.ground()->memoryCellAt(p), 50.0f, 1.0));
+            }
+        }
+        const auto underFire = [&](const DVec3& p) { return wholePassage && p.x > 4900 && p.x < 7900 && p.y < 3900; };
+        PathRequestDesc rq;
+        rq.start = start;
+        rq.goal = goal;
+        rq.view = &view;
+        rq.profile.refineWindowTiles = 20;
+        const PathRequestId id = world.requestPath(rq);
+        const PathState* s = world.pathfinder().get(id);
+        for (int i = 0; i < 200 && s->stage != PathStage::Complete && s->stage != PathStage::Failed; ++i) world.update(1.0 / 60.0);
+        CHECK(s->stage == PathStage::Complete);
+        const double length = waypointsLength(s->refined);
+        CHECK_MSG(wholePassage ? length > 15000.0 : length < 10500.0, "whole passage %d: length %.0f cm", wholePassage, length);
+
+        // The same for those who follow a field, and once the danger is over.
+        const FlowFieldId field = world.createFlowField(LocomotionDomain::Ground, goal, &view);
+        for (const bool over : {false, true}) {
+            if (over) {
+                for (const DangerMemory& d : std::vector<DangerMemory>(memory.dangers())) CHECK(memory.setDanger(d.domain, d.cell, 1.0f, 2.0));
+            }
+            CrowdAgentDesc a;
+            a.position = start;
+            a.flowField = field;
+            a.maxSpeed = 400.0f;
+            const AgentId agent = world.crowd()->addAgent(a);
+            int frames = 0, fire = 0;
+            for (; frames < 60 * 90 && distance(world.crowd()->agentPosition(agent), goal) > 200.0; ++frames) {
+                world.update(1.0 / 60.0);
+                fire += underFire(world.crowd()->agentPosition(agent)) ? 1 : 0;
+            }
+            CHECK_MSG(frames < 60 * 90, "whole passage %d, over %d: the agent did not arrive", wholePassage, over);
+            CHECK_MSG(over || fire == 0, "whole passage %d: %d frames under fire", wholePassage, fire);
+            if (over || !wholePassage) CHECK_MSG(frames < 60 * 33, "whole passage %d, over %d: %d frames", wholePassage, over, frames);
+            world.crowd()->removeAgent(agent);
+        }
+    }
 }
 
 CYV_TEST_MAIN()

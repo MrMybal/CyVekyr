@@ -88,7 +88,10 @@ public:
 
     // ---- Bookkeeping -------------------------------------------------------------------------
     [[nodiscard]] cysokl::u64 revision() const noexcept { return revision_; }
-    void touch() noexcept { ++revision_; }
+    /// Bumped by setDanger() and touch().
+    [[nodiscard]] cysokl::u64 dangerRevision() const noexcept { return dangerRevision_; }
+    /// To call after a change made through obstaclesMutable() or dangersMutable().
+    void touch() noexcept { ++revision_, ++dangerRevision_; }
     /// Approximate memory footprint in bytes.
     [[nodiscard]] std::size_t memoryBytes() const noexcept;
 
@@ -107,6 +110,7 @@ private:
     std::vector<DangerMemory> dangers_;
     bool allStatic_ = false;
     cysokl::u64 revision_ = 1;
+    cysokl::u64 dangerRevision_ = 1;
 };
 
 } // namespace cyvekyr

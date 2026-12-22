@@ -86,6 +86,7 @@ private:
         cysokl::u32 own = 0;     ///< islands of the tile itself, first in `islands`
         bool goal = false;       ///< the goal is here
         float shift = 0.0f;      ///< to add to dist
+        cysokl::u64 dangers = 0; ///< dangersAround()
         bool outdated = false;   ///< still right about its own ground, waiting to be computed again
     };
     using OpenEntry = std::pair<float, cysokl::u32>; ///< distance, node
@@ -125,6 +126,12 @@ private:
     void meet(std::vector<std::pair<ObstacleId, bool>>& doors, ObstacleId id) const;
     [[nodiscard]] FineNodeRef nodeOfGoal() const;
     [[nodiscard]] cysokl::u64 obstacleStateRevision() const;
+    // Dangers that the view remembers. A field without a view, or that knows everything, has none.
+    [[nodiscard]] cysokl::u64 dangerRevision() const;
+    [[nodiscard]] float dangerOf(cysokl::u32 n); ///< multiplier of a macro node
+    [[nodiscard]] float dangerAt(const cyskalyr::DVec3& p) const;
+    [[nodiscard]] bool dangerIn(const std::vector<TileKey>& places) const;
+    [[nodiscard]] cysokl::u64 dangersAround(const TileFlow& t) const; ///< hash of what the costs of a tile depend on
 
     const INavDomain& domain_;
     cyskalyr::DVec3 goal_;
@@ -142,6 +149,8 @@ private:
     cysokl::u64 domainRevision_ = 0;
     cysokl::u64 obstacleStateRevision_ = 0; ///< true states; stays 0 for a field that follows beliefs
     cysokl::u64 viewRevision_ = 0;
+    cysokl::u64 dangerRevision_ = 0;        ///< INavKnowledgeView::dangerRevision() of macro_
+    std::vector<float> dangers_;            ///< by node of edges_, 0 when not known yet
     cysokl::u64 idsRevision_ = 0;           ///< the nodes in macro_ and tiles_ are valid up to this revision
     cysokl::u64 contentSeen_ = ~0ull;       ///< MacroEdgeCache::content(), numbering() and givenUp() of macro_
     cysokl::u64 numbering_ = 0;

@@ -60,7 +60,9 @@ public:
     [[nodiscard]] cysokl::u32 knownCellCount(LocomotionDomain domain, const TileKey& tile) const override;
     [[nodiscard]] float unknownCostMultiplier() const override { return unknownMult_; }
     [[nodiscard]] float cellCostMultiplier(LocomotionDomain domain, const MemoryCellKey& cell) const override;
+    void tileCostMultipliers(LocomotionDomain domain, const TileKey& tile, float* out, cysokl::u32 count) const override;
     [[nodiscard]] cysokl::u64 revision() const override;
+    [[nodiscard]] cysokl::u64 dangerRevision() const override;
 
 private:
     KnowledgeMode mode_;

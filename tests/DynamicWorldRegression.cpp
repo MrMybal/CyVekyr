@@ -10,6 +10,7 @@
 #include "cyvekyr/geometry/GravityField.h"
 #include "cyvekyr/geometry/NavGeometryProvider.h"
 #include "cyvekyr/memory/KnowledgeView.h"
+#include "cyvekyr/memory/NavMemory.h"
 #include "cyvekyr/pathfinding/FineSearch.h"
 #include "cyvekyr/world/NavWorld.h"
 
@@ -180,8 +181,8 @@ int wrongComponents(const HpaGraph& graph) {
 }
 
 /// Largest difference between the distances of a field and of one that has just been made, over all the nodes.
-float wrongDistance(const INavDomain& domain, const FlowField& field, bool fine) {
-    FlowField fresh(domain, field.goal());
+float wrongDistance(const INavDomain& domain, const FlowField& field, bool fine, const INavKnowledgeView* view = nullptr) {
+    FlowField fresh(domain, field.goal(), view);
     fresh.computeMacro();
     if (fine) (void)fresh.computeAllBuiltTiles();
     std::vector<TileKey> tiles;
@@ -782,8 +783,6 @@ TEST_CASE("DynamicWorld.CrateOnlyClosesTheAirAroundIt") {
     fly({7000, 3200, 3200}, {12000, 3200, 3200}, "tile built after the crate");
 }
 
-CYV_TEST_MAIN()
-
 namespace {
 
 /// Follows a field without fine tiles and one with all of them, plus the components, against new ones.
@@ -792,10 +791,11 @@ struct FollowedFields {
     HpaGraph graph;
     FlowFieldManager fields;
     FlowFieldId macro, fine;
+    const INavKnowledgeView* view;
 
-    FollowedFields(const INavDomain& d, const DVec3& goal) : domain(d), graph(d) {
-        macro = fields.create(d, goal);
-        fine = fields.create(d, goal);
+    FollowedFields(const INavDomain& d, const DVec3& goal, const INavKnowledgeView* v = nullptr) : domain(d), graph(d), view(v) {
+        macro = fields.create(d, goal, view);
+        fine = fields.create(d, goal, view);
         (void)fields.get(fine)->computeAllBuiltTiles();
         (void)graph.updateComponents();
     }
@@ -815,7 +815,8 @@ struct FollowedFields {
         for (const TileKey& k : tiles) { // agents ask for those that did not lead anywhere
             if (!fields.get(fine)->hasTile(k)) (void)fields.get(fine)->computeTile(k);
         }
-        const float wrongMacro = wrongDistance(domain, *fields.get(macro), false), wrongFine = wrongDistance(domain, *fields.get(fine), true);
+        const float wrongMacro = wrongDistance(domain, *fields.get(macro), false, view);
+        const float wrongFine = wrongDistance(domain, *fields.get(fine), true, view);
         CHECK_MSG(wrongMacro == 0.0f, "%s, step %d: macro distances wrong by %.2f cm", what, step, wrongMacro);
         CHECK_MSG(wrongFine < 0.5f, "%s, step %d: fine distances wrong by %.2f cm", what, step, wrongFine);
     }
@@ -1023,3 +1024,54 @@ TEST_CASE("DynamicWorld.TileRequestsWaitForTheirTurn") {
     CHECK(fields.processRequests(10) == 6);
     CHECK(fields.get(id)->tileCount() == 16);
 }
+
+// B17: the same with dangers that are learned and forgotten while the ground changes.
+TEST_CASE("DynamicWorld.FieldsFollowDangers") {
+    TriangleMeshProvider geo;
+    addFloor(geo, 38390);
+    for (int i = 0; i < 240; ++i) geo.addBox({(i * 7919) % 37000 + 600.0, (i * 104729) % 37000 + 600.0, 150}, {300.0 + (i * 37) % 500, 200, 150});
+    geo.build();
+    DynamicObstacleSet obstacles;
+    const UniformGravity gravity({0, 0, 1});
+    GroundNavMesh mesh(geo, gravity, {}, &obstacles);
+    mesh.buildTilesInRegion(geo.worldBounds());
+    ObstacleDesc desc;
+    desc.halfExtents = {150, 150, 60};
+    desc.center = {4000, 4000, 60};
+    const ObstacleId crate = obstacles.add(desc);
+    (void)mesh.syncObstacles();
+    NavMemoryLayer memory;
+    LayeredKnowledgeView view(KnowledgeMode::KnownMap_DynamicFog, &obstacles);
+    REQUIRE(view.pushLayer(&memory));
+    const auto dangerAt = [&](const DVec3& p, float multiplier, double time) {
+        for (int i = 0; i < 25; ++i) {
+            const DVec3 q = p + DVec3{(i % 5) * 800.0, (i / 5) * 800.0, 0.0};
+            (void)memory.setDanger(LocomotionDomain::Ground, mesh.memoryCellAt(q), multiplier * (multiplier > 1.0f ? 1 + i % 3 : 1), time);
+        }
+    };
+    dangerAt({15000, 3000, 0}, 6.0f, 0.0);
+    for (const cysokl::u32 budget : {8192u, 1u}) {
+        FollowedFields followed(mesh, {30000, 3000, 0}, &view);
+        for (int step = 0; step < 16; ++step) {
+            const char* what = "crate among dangers";
+            // Also in and out of the dangerous cells.
+            REQUIRE(obstacles.setTransform(crate, {step % 2 == 0 ? 15500.0 + step * 150 : 3000.0 + step * 1997, 3500.0 + step * 90, 60}, {}));
+            if (step % 4 == 1) {
+                what = "danger learned";
+                dangerAt({3000.0 + step * 2000, 9000, 0}, 2.0f + step, 1.0 + step + budget);
+            } else if (step % 4 == 3) {
+                what = "danger over";
+                dangerAt({3000.0 + (step - 2) * 2000, 9000, 0}, 1.0f, 1.0 + step + budget);
+            } else if (step % 4 == 2) {
+                what = "danger that moves inside a tile"; // its mean stays the same
+                const DVec3 from{29200.0 + (step / 4 % 2) * 800, 13200, 0}, to{29200.0 + (1 - step / 4 % 2) * 800, 13200, 0};
+                (void)memory.setDanger(LocomotionDomain::Ground, mesh.memoryCellAt(from), 1.0f, 1.0 + step + budget);
+                (void)memory.setDanger(LocomotionDomain::Ground, mesh.memoryCellAt(to), 9.0f, 1.0 + step + budget);
+            }
+            (void)mesh.syncObstacles();
+            followed.check(what, step, budget);
+        }
+    }
+}
+
+CYV_TEST_MAIN()
